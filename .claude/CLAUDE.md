@@ -345,6 +345,75 @@ nothing makes grouped safe.) Interleaving costs rows, which is the trade
 there is no trade left to make. M6's grouped-or-interleaved question is
 closed; what remains is drawing it.
 
+
+**DD-18 - Each branch's DAC switches get a driver of their own, as deep as
+that branch's own load.**
+The switches are binary-sized -- branch `k` is `2**k` units wide -- so the
+gate a driver has to charge runs from 0.5 um on the LSB branch to 512 um on
+the MSB's PMOS. That is 512 to 1 across one bus, and what the decision is
+really about is where the taper lives.
+
+**Not on the digital side.** The macro would have to charge the widest
+branch's gate itself, across a tile-crossing route, and the bus's ten bits
+would be ten different loads for STA to close against. **Nor one depth for
+the whole bus**: sized for the MSB it is four stages of delay and area on a
+branch whose switch is half a micrometre wide, and sized for the LSB it does
+not drive the MSB at all. So each branch's chain is as deep as its own load
+asks and no deeper -- `_taper_exponent` solving `fanout**(e+1) * unit >=
+load`, which is nothing cleverer than the usual taper applied per branch
+instead of per bus. It comes out at zero stages on the four lightest
+branches, where the NOR that forms the gate is the driver, and five on the
+MSB's reference switch.
+
+**What the digital half sees of it is one number.** 4.00 um of gate on every
+bit -- one NOR input and the bit's own inverter -- the same on bit 0 as on
+bit 9 (`analog.dac_bit_load`, measured rather than asserted of itself:
+`test_every_bit_of_the_bus_carries_the_same_load` reads the widths out of
+the netlist). The 512-to-1 spread is entirely behind the drivers, which is
+the point: the boundary carries a load, not a distribution.
+
+**The logic is two NORs and an inverter a branch**, off the conversion line
+inverted. The switch to ground wants the line up and the bit down, which is
+`NOR(cnv_n, bit)` and already the polarity its gate wants; the switch to the
+reference wants both up, which is that same gate against the bit's
+complement, and its gate wants the opposite polarity. So one taper is even
+and the other odd, and where a load's depth comes out the wrong parity the
+extra stage goes at the *front*, where it is a unit inverter, rather than at
+the back, where it would be the widest device in the block. Which is the
+phase generator's own complement-line trick, mirrored -- there the chain is
+shortened by one and started a step larger to end inverted at the same
+width.
+
+**What it replaced**, and why the replacement was overdue: a pair of
+B-sources computing each gate as a product of the two lines. They converted
+correctly, and they are what ended ngspice 46's full-scale stalls, so they
+earned their place. But a gate with no width has no delay and no load, so
+everything about this boundary went unmeasured behind them -- both of the
+open findings it closes were open for that reason and not for want of
+attention.
+
+**And it cost the ordering guarantee**, which is an open finding below
+rather than a footnote here. DD-11's phases hold their order because each
+watches the line the switches' gates actually hang on; these gates now sit
+behind a taper and the generator still watches `phi_conv`. The order holds
+at every corner measured, by 114 to 310 ps -- but by arithmetic on two
+independent delays rather than by construction, and 5 pF on the MSB's gate
+line loses it.
+
+**What it did not cost is the shape of the error**, which was an open
+question for three weeks because only one side of the comparison was ever
+run. Measured against the pre-change module kept beside it
+(`build/dacdrv/oldmod`, byte-identical to the commit before this one;
+`build/dacdrv/shape.py`, both logs beside it), every threshold away from the
+top of the range is *identical to five decimals* -- 60.56262, 252.56262,
+508.57043, 892.58606 -- and so is the offset, -3.4296 LSB. Only the top code
+moves, and the bend at full scale goes 0.6992 -> 0.7383 LSB, a margin of
+1.43x -> 1.35x against the 1.0 where a code is lost. So the bend is a
+property of the block and not of the drivers, which add 5.6% to it; what is
+thin at full scale was thin before. The one axis to watch is that this is
+the thinnest margin anywhere in the block, which is why it is an open
+finding below rather than a line here.
+
 ---
 
 ## Environment
@@ -831,11 +900,13 @@ Step 4d (`sim/analog.py`, `model/injection.py:beyond_a_line`,
   taken with ideal conversion switches.
 - Bottom-plate DAC switches are transistors in the designed block
   (`NonOverlap`): NMOS to ground, PMOS to Vref per branch
-  (`w_dac_n`/`w_dac_p`, binary-sized), gates as smooth B-source functions of
-  c_cnv and the bit. This is what ended the full-scale "timestep too small /
-  bvcm#branch" stalls in ngspice 46 (conversion 21 of 23, vin 1023.5 LSB,
-  where the top plate sits ~0 V and the top switch conducts while ideal
-  switches snap). Gapped keeps ideal DAC switches (its results are verified).
+  (`w_dac_n`/`w_dac_p`, binary-sized). Their gates were smooth B-source
+  functions of c_cnv and the bit, and that is what ended the full-scale
+  "timestep too small / bvcm#branch" stalls in ngspice 46 (conversion 21 of
+  23, vin 1023.5 LSB, where the top plate sits ~0 V and the top switch
+  conducts while ideal switches snap). Since DD-18 they are driven by logic
+  and a per-branch taper instead, and those stalls have not returned.
+  Gapped keeps ideal DAC switches (its results are verified).
   Gotcha found on the way: a node named `gnd` IS ground in ngspice -- the
   dummy's gate "g" + "n" + "d" collided; gate nodes are gate_n{tag}.
 - Generator: `phi_bot_n` from `bot_pre` through a 3-stage buffer starting
@@ -1273,7 +1344,62 @@ Delete each one when it is fixed.
   offset ten times inside tolerance and still sees what only that bench can:
   a kick that varies with the code, a latch that cannot resolve against a
   floating node, a flag raised.
-- **`dac_b` load imbalance** — see Verification. Needs buffer chains + `set_load`.
+- ~~**`dac_b` load imbalance.**~~ Designed, and it is DD-18: the 512-to-1
+  spread sits behind per-branch drivers and the bus carries 4.00 um of gate
+  on every bit. What it cost is the ordering finding below, and what it
+  leaves open is the wire half of the `set_load` figure.
+
+- **The committed corner acceptance table measures the defect the acceptance
+  was fixed for.** `sim/corner_baseline.txt` reports `wrong=1 of 23` at
+  ss/1.62/125/high at the shared clock, and 0 only once the clock is doubled.
+  That is the withdrawn reference-pin finding, and the reason it is still in
+  the artifact is that the fix landed in one of the two places that needed
+  it. `designed_block_disagreements` (the acceptance) places each input at
+  `(k +- 0.5)*step + offset` and calls `straddles` on the result;
+  `corner_study.inputs_at` (the study that writes the table) still places
+  them at `(k +- 0.5)*step` on the ideal grid and grades them against a model
+  shifted by the measured offset. At that corner the offset is 0.52 LSB, so
+  the shift walks the model's threshold onto the input and the two straddle
+  it by hundredths of an LSB -- a margin of 0.021 against an error of 0.055.
+  The circuit is fine; the table is the instrument.
+
+  **So a reader who trusts the committed artifact over the passing test
+  reaches the conclusion the record has already withdrawn**, and the
+  `MULTIPLES` column reads as evidence that doubling the clock fixes
+  something. Fix is `inputs_at`'s one line plus the `straddles` check the
+  acceptance already has, then `make corners` (about an hour) to regenerate.
+  Until then the table's `wrong` column cannot be read at that corner.
+
+  The general form is the one already written twice above: a measurement and
+  the study that draws it must be the same experiment. `bench.at_corner`
+  exists because that lesson was learned for the *block*; it has not been
+  learned for the *inputs*.
+
+- **At full scale the generic block bends by 0.74 LSB, which is its thinnest
+  margin anywhere.** A code is lost at 1.0, so 1.35x -- against 32x for every
+  other code in the sweep, whose worst deviation from mid-scale is 0.0156 LSB.
+  Measured on the generic designed block at its own law clock
+  (`build/dacdrv/shape.py`); DD-18 is not the cause, since the same
+  measurement on the pre-change module reads 0.6992 LSB and 1.43x.
+
+  **What it is has not been identified, and the obvious candidate is wrong.**
+  It is not the reference pin recovering: that was measured at 2.7-4.9 ns
+  against a 137 ns clock, and `r_vref = 0` moves a threshold 0.063 LSB. Nor
+  is it the offset, which is flat to 0.0078 LSB from code 64 to 896 and is
+  removed in the field anyway. Whatever it is appears only in the top code,
+  where every branch sits at the reference and the top plate is furthest from
+  Vcm -- which is also where the top switch conducts and where DD-16's
+  leakage finding puts its worst case. Those two want checking against each
+  other.
+
+  **It has never been measured with sky130 devices**, which is the gap that
+  matters most: every figure here is generic BSIM4, and the committed
+  sky130 table (`sim/threshold_baseline.txt`) probes code 1000 and 1023 but
+  reads the bend as 0.039 LSB at tt and 0.227 at ff/125 -- an order of
+  magnitude smaller. Either the generic devices overstate it or the sky130
+  sweep's clock (225 ns, over-settled) hides it. Settle that before treating
+  1.35x as the number, because the two measurements disagree by 3x and only
+  one of them is of the process being taped out.
 - ~~**Array pitch vs analog strip height.**~~ Answered, and it binds. The
   rules are read now, and a square array plus a dummy ring comes to 97.00 um
   on a side, 99.68 once unrelated metal is held off the plates, against a
@@ -1575,6 +1701,46 @@ Delete each one when it is fixed.
   ~36 minutes to about an hour. That trade is undecided; the measurement
   says the 19-code set would pass at 4.6x.
 
+- **The conversion switches' gates sit behind a taper, and the generator
+  still watches the line in front of it.** DD-11's guarantee is that a phase
+  cannot move until the switches it waits on are really off, read by an
+  off-detector on the line those switches' gates hang on. For the top and
+  input switches that line *is* the generator's output, so the guarantee is
+  whole. For the conversion switches it stopped being whole at DD-18: their
+  gates are driven per branch now, and the heaviest branch's lags `phi_conv`
+  by 364 ps at the fast corner and 676 ps at the slow one.
+
+  **Nothing fails, and what separates them is two independent delays.**
+  Measured on the MSB at every supply and temperature corner, its switches
+  let go 114 to 310 ps before the input switches start turning on, and 384
+  to 779 ps on the PMOS side. Load those gate lines and the margin is spent:
+  2 pF leaves 103 ps, 5 pF loses the order by 8 ps, 10 pF by 51 ps. Five
+  picofarads is some twenty times a plausible gate wire, which is why this is
+  a margin rather than a defect -- but a margin is what the off-detectors
+  exist to replace, and the generator's first version failed a slowed-line
+  test for exactly this before they were put in.
+
+  **The fix is the one the generator already made once**: move the conversion
+  off-detectors onto the heaviest branch's two real gate lines -- `_still_on`
+  on the NMOS one, `_still_on_p` on the PMOS one, `nor_bot` widened to three
+  inputs, which is the pattern the input switches' PMOS line already uses.
+  Both detectors are needed, because which of the two switches conducts
+  during a conversion depends on the bit. What it costs is two input ports on
+  a frozen symbol, and `phase_gen.py` carries `ARRANGEMENT = "drawn"`, so the
+  sheet would be regenerated under `FORCE` and arranged again by hand. Left
+  undecided for that reason and not because the race is comfortable.
+
+  **The test that should have caught this did not, until it was pointed at
+  the gate.** `test_the_generator_orders_every_edge_*` reads `phi_conv`,
+  which was the conversion switches' control right up to DD-18 and is now
+  the line in front of their drivers -- so it would report the order holding
+  however late the gates were. It is about the lines now and says so, and
+  `sim/tests/test_dac_drivers.py` carries the same question for the gates:
+  the margin per corner, and `test_enough_load_on_a_gate_line_loses_the_
+  order`, which fails if the margin is eaten *and* if the mechanism changes.
+  So a detector that moves onto the gate breaks that test, which is the right
+  way for this finding to be deleted.
+
 - **The reset distribution does not meet max slew.** All 109 of the LibreLane
   run's max-slew violations name `rst_n` or `RESET_B`, at 2.518 ns against a
   0.75 ns limit at `ss_100C_1v60`. The flow did build a reset tree -- each
@@ -1584,11 +1750,21 @@ Delete each one when it is fixed.
   rather than a datapath failure. Buffer `rst_n` at the tile top, or model the
   real driver in the SDC, and re-run.
 
-- **The SDC's load on `dac_b_o` is a placeholder.** A uniform 0.0334 pF on
-  every bit, which is the right shape -- the macro drives one inverter per
-  branch and the 512:1 taper is on the analog side -- attached to a number
-  nobody measured. The buffers it should be measured from are the undesigned
-  ones in the `dac_b` finding above, so the two close together.
+- **Half of the SDC's load on `dac_b_o` is measured now, and it is the
+  smaller half.** The gate the bus reaches inside the analog block is the
+  4.00 um of DD-18, which measures 3.07 to 4.15 fF across process, supply
+  and temperature -- worst at ff and 125 C, through the same netlister the
+  benches use (`build/dacdrv/busload.py`). The SDC declares 33.4 fF.
+
+  **That is not an eight-fold error, in either direction.** What is measured
+  is the gate; the route from the macro's output across the die to the array
+  edge is not drawn, and on a route of a few hundred micrometres the wire
+  would plausibly dominate the total. So what the measurement settles is the
+  *shape* -- one uniform load per bit, because the taper is behind the
+  drivers -- and the gate term. The figure itself cannot be closed until the
+  route exists, and until then the declared number being the larger one is
+  the safe direction for STA. Resolve it with the committed config the
+  floorplan finding asks for, not before.
 
 - **Values still restated in docs:** `docs/floorplan.md`'s die is read out of
   the vendored template by a test, and the height it splits that die at is

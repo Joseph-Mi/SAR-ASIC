@@ -30,7 +30,17 @@ from measure import first_trial_error, law_clock
 from protocol import SAMPLE, conversion_sequence
 from sar import VCM_FRACTION, ideal_units, sar_convert, top_plate_voltage
 from settling import settle_time
-from sweep import EDGE_OFFSET_LSB, VDD, VREF, carry_codes, either_side, lsb
+from sweep import (
+    EDGE_OFFSET_LSB,
+    MID_CODE,
+    VDD,
+    VREF,
+    acceptance_inputs,
+    carry_codes,
+    either_side,
+    lsb,
+    straddles,
+)
 from tb_common import rtl
 from tb_common.runner import BUILD_DIR
 from threshold_study import locate
@@ -350,44 +360,12 @@ def designed(sampling) -> Block:
 #: This is the third time this bench family has graded on a margin finer than
 #: the thing it measures -- see the sampling open finding, where a criterion
 #: of 0.05 LSB *was* the offset it was supposed to be blind to.
-MID_CODE = 0.5
 
 
 def sampling_offset(workdir, block: Block, clock: float) -> float:
     """The top plate's error at mid-scale, in volts, at the clock the loop
     runs at: the constant a calibration removes."""
     return first_trial_error(workdir, block, VCM_FRACTION * VREF, clock)
-
-
-def straddles(carries, want) -> None:
-    """Refuse a bench whose inputs do not sit either side of a threshold.
-
-    Every pair here is meant to be half a code below a carry and half a code
-    above it, so the model must answer `k - 1` then `k`. When it answers the
-    same code twice the pair is not on a threshold at all and those two
-    conversions cannot fail, whatever the circuit does -- and a bench that
-    cannot fail still reports a pass.
-
-    It is checked rather than trusted because it has already not been true.
-    The generic designed block sits 3.4 LSB low, and at the top of the range
-    the model, told that offset, saturated at the last code for every input
-    the bench offered it: four conversions agreeing on 1023 because 1023 is
-    as high as the number goes. That bench passed for two years of commits
-    and passed for nothing.
-
-    Pure arithmetic on the model, so it costs nothing and runs before the
-    conversions rather than after -- there is no reason to spend twenty
-    minutes of simulation to grade inputs that cannot grade anything.
-    """
-    pairs = {k: want[2 * i : 2 * i + 2] for i, k in enumerate(carries)}
-    vacuous = {k: v for k, v in pairs.items() if len(v) == 2 and v[0] == v[1]}
-    if vacuous:
-        raise ValueError(
-            f"inputs do not straddle their carries: {vacuous} -- the model gives one "
-            "code on both sides, so these conversions cannot disagree with it. Either "
-            "the pair has fallen off the end of the range (the code saturates) or the "
-            "offset has moved the threshold outside the pair."
-        )
 
 
 def designed_block_disagreements(controller, workdir, block: Block, clock=None) -> list[str]:
@@ -401,8 +379,7 @@ def designed_block_disagreements(controller, workdir, block: Block, clock=None) 
     # Shifted by the offset the model below is told about, so each input is
     # half a code from the threshold it is actually graded against rather
     # than from the ideal one the converter does not have.
-    codes = [(k + side * MID_CODE) for k in carry_codes(N_BITS) for side in (-1, +1)]
-    inputs = [c * step + offset for c in codes + [MID_CODE]]
+    inputs = acceptance_inputs(offset, N_BITS)
     units = ideal_units(N_BITS)
     # A top plate that sits high reads as an input that sits low.
     want = [sar_convert(vin, units, VREF, cmp_offset=-offset)[0] for vin in inputs]
