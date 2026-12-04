@@ -56,6 +56,65 @@ def either_side(codes, n_bits: int, vref: float = VREF) -> list[float]:
     ] + [EDGE_OFFSET_LSB * step]
 
 
+#: Where in a code the designed block's inputs sit. Mid-code, because a
+#: criterion whose margin is finer than the offset it is measuring reports the
+#: measurement rather than the circuit.
+MID_CODE = 0.5
+
+
+def acceptance_inputs(offset: float, n_bits: int, vref: float = VREF) -> list[float]:
+    """Mid-code inputs either side of every carry, and mid-scale, shifted by
+    `offset` volts.
+
+    The shift is the whole point and was missing from one of the two callers
+    for a while. These inputs are graded against a model told the block's
+    measured offset, so an input placed on the *ideal* grid is not half a code
+    from the threshold it is actually judged against -- it is half a code from
+    a threshold the converter does not have. At the slow corner the offset is
+    0.52 LSB, which walks the model's decision point onto the input and leaves
+    hundredths of an LSB of margin while grading an error of 0.055.
+
+    Here rather than in either caller for the same reason `bench.at_corner` is
+    in `bench`: the gate and the table drawn from it have to be one
+    experiment. They were not, and the committed table reported a wrong code
+    that was its own input placement.
+    """
+    step = lsb(n_bits, vref)
+    codes = [k + side * MID_CODE for k in carry_codes(n_bits) for side in (-1, +1)]
+    return [c * step + offset for c in codes + [MID_CODE]]
+
+
+def straddles(carries, want) -> None:
+    """Refuse a bench whose inputs do not sit either side of a threshold.
+
+    Every pair is meant to be half a code below a carry and half a code above
+    it, so the model must answer `k - 1` then `k`. When it answers the same
+    code twice the pair is not on a threshold at all and those two conversions
+    cannot fail, whatever the circuit does -- and a bench that cannot fail
+    still reports a pass.
+
+    It is checked rather than trusted because it has already not been true.
+    The generic designed block sits 3.4 LSB low, and at the top of the range
+    the model, told that offset, saturated at the last code for every input
+    the bench offered it: four conversions agreeing on 1023 because 1023 is as
+    high as the number goes. That bench passed for two years of commits and
+    passed for nothing.
+
+    Pure arithmetic on the model, so it costs nothing and runs before the
+    conversions rather than after -- there is no reason to spend an hour of
+    simulation to grade inputs that cannot grade anything.
+    """
+    pairs = {k: want[2 * i : 2 * i + 2] for i, k in enumerate(carries)}
+    vacuous = {k: v for k, v in pairs.items() if len(v) == 2 and v[0] == v[1]}
+    if vacuous:
+        raise ValueError(
+            f"inputs do not straddle their carries: {vacuous} -- the model gives one "
+            "code on both sides, so these conversions cannot disagree with it. Either "
+            "the pair has fallen off the end of the range (the code saturates) or the "
+            "offset has moved the threshold outside the pair."
+        )
+
+
 def convert(
     inputs,
     n_bits: int,

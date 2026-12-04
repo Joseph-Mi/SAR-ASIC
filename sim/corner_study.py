@@ -36,17 +36,13 @@ from bench import SKY130_CORNERS, SLOWEST_SAMPLING, Block, at_corner
 from interface import N_BITS
 from measure import first_trial_error, law_clock, sampling_tau
 from sar import VCM_FRACTION, ideal_units, sar_convert
-from sweep import EDGE_OFFSET_LSB, VREF, carry_codes, lsb
+from sweep import EDGE_OFFSET_LSB, VREF, acceptance_inputs, carry_codes, lsb, straddles
 
 REPO = next(p for p in pathlib.Path(__file__).resolve().parents if (p / "pyproject.toml").exists())
 CONTROLLER = REPO / "hdl" / "rtl" / "sar_fsm.v"
 BASELINE = pathlib.Path(__file__).with_name("corner_baseline.txt")
 
 FEMTO, PICO, NANO = 1e-15, 1e-12, 1e-9
-
-#: Where in a code the inputs sit. Mid-code, because a criterion whose margin
-#: is finer than the offset it is measuring reports the measurement.
-MID_CODE = 0.5
 
 #: Multiples of the shared clock the failing corner is retried at. They
 #: bracket the answer rather than find it exactly: what the figure has to
@@ -77,18 +73,6 @@ COLUMNS = (
 )
 
 
-def inputs_at(n_bits: int) -> list[float]:
-    """Mid-code inputs either side of every carry, and mid-scale.
-
-    The acceptance's own inputs: the carries are where a conversion changes
-    the most bits at once, so they are where a settling shortfall shows first.
-    """
-    step = lsb(n_bits)
-    return [(k + side * MID_CODE) * step for k in carry_codes(n_bits) for side in (-1, +1)] + [
-        MID_CODE * step
-    ]
-
-
 def wrong_codes(library, workdir: pathlib.Path, block: Block, clock: float) -> tuple[int, int]:
     """How many of the acceptance's codes the loop gets wrong, and of how many.
 
@@ -97,10 +81,17 @@ def wrong_codes(library, workdir: pathlib.Path, block: Block, clock: float) -> t
     left once a calibration has removed the part it can.
     """
     offset = first_trial_error(workdir, block, VCM_FRACTION * VREF, clock)
-    vins = inputs_at(N_BITS)
-    got = loop.convert(vins, library, workdir, block, clock)
+    # Placed at the offset the model below is told about, so each input is half
+    # a code from the threshold it is graded against rather than from the ideal
+    # one the converter does not have. This line is why the committed table
+    # once reported a wrong code at the slow corner that was the bench's own.
+    vins = acceptance_inputs(offset, N_BITS)
     units = ideal_units(N_BITS)
     want = [sar_convert(vin, units, VREF, cmp_offset=-offset)[0] for vin in vins]
+    # Before the hour of simulation, not after: inputs that cannot disagree
+    # with the model grade nothing, and an hour spent proving that is an hour.
+    straddles(carry_codes(N_BITS), want)
+    got = loop.convert(vins, library, workdir, block, clock)
     return sum(a != b for a, b in zip(got.codes, want, strict=True)), len(vins)
 
 
