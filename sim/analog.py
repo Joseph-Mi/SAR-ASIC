@@ -224,6 +224,64 @@ def _buffer(dev, name: str, a: str, y: str, stages: int, g: GateSizes, first: in
     return lines
 
 
+def _nor_input_width(inputs: int, g: GateSizes) -> float:
+    """What one input of an `inputs`-input NOR presents, micrometres of gate.
+
+    One device of the series pull-up and one of the parallel pull-down, and
+    the pull-up's devices are each as many times wider as there are inputs,
+    which is what makes the stack pull up as hard as a single inverter.
+    """
+    return inputs * g.w_p + g.w_n
+
+
+def _taper_exponent(load: float, g: GateSizes) -> int:
+    """Which taper step ends a chain that charges `load` micrometres of gate.
+
+    A stage at step `e` is `fanout**e` unit gates wide, and what a stage
+    charges within one taper step of itself is `fanout` times its own input.
+    So the last step is the smallest `e` with `fanout**(e+1)` unit gates at
+    least the load, which is the logarithm rounded up, and never below the
+    unit stage however light the load.
+    """
+    unit = g.w_n + g.w_p
+    return max(math.ceil(math.log(load / (g.fanout * unit), g.fanout)), 0)
+
+
+def _taper_stages(load: float, g: GateSizes, odd: bool) -> int:
+    """How many stages `_taper` puts between its ends. Separate from the chain
+    itself because a caller has to name the node the chain starts on, and at
+    zero stages that node is the chain's far end."""
+    end = _taper_exponent(load, g)
+    return end if end % 2 == int(odd) else end + 1
+
+
+def _taper(dev, name: str, a: str, y: str, load: float, g: GateSizes, odd: bool) -> list[str]:
+    """A chain from `a` to `y` sized for `load` micrometres of gate, ending at
+    the polarity `odd` asks for.
+
+    The depth is the load's taper step, and the parity is forced: an NMOS
+    switch's line has to end high where the logic driving it is high, a PMOS
+    switch's has to end low, and an inverter chain's polarity is its length.
+    Where the depth the load asks for is the wrong parity the chain takes one
+    extra stage **at the front**, where a stage is a unit inverter, rather
+    than at the back, where it would be the widest device in the block. Which
+    is the trick the phase generator's own complement line uses, mirrored:
+    there the chain is shortened by one and started a step larger to end
+    inverted at the same width.
+
+    Zero stages is a real answer and means the logic drives the switch
+    itself, which is what every low branch of the array wants.
+    """
+    end = _taper_exponent(load, g)
+    stages = _taper_stages(load, g, odd)
+    # The chain has to *end* at `end`, and `_buffer`'s steps run from `first`
+    # upward: so a chain as long as `end` starts one step up and a chain one
+    # longer starts at the unit stage. Both end on the same width, which is
+    # what makes the extra stage cost a unit inverter instead of the widest
+    # device in the block.
+    return _buffer(dev, name, a, y, stages, g, first=end + 1 - stages)
+
+
 def _still_on(dev, name: str, line: str, out: str, g: GateSizes) -> list[str]:
     """`out` is high until `line` has fallen to where its switch is off.
 
@@ -334,33 +392,81 @@ def _generator(scheme: NonOverlap) -> list[str]:
     ]
 
 
+def conversion_fan_in(n_bits: int = N_BITS, scheme: NonOverlap | None = None) -> float:
+    """What the inverted conversion line charges, micrometres of gate.
+
+    Two NOR inputs for each weighted branch -- one driver per switch -- and
+    the first stage of the dummy's chain, which has no bit and so no NOR.
+    Arithmetic on the gate sizes rather than a constant, because it is what
+    that line's taper is read from, and a constant would stop agreeing with
+    the sizes the moment either of them moved.
+    """
+    g = (NonOverlap() if scheme is None else scheme).gates
+    return n_bits * 2 * _nor_input_width(2, g) + (g.w_n + g.w_p)
+
+
+def dac_bit_load(scheme: NonOverlap | None = None) -> float:
+    """What one bit of `dac_b` charges inside the analog block, micrometres of
+    gate -- the same for every bit.
+
+    One input of the NOR that makes the switch to ground, and the inverter
+    that makes the complement the other NOR reads. The 512-to-1 taper is
+    behind both of them, on this side of the boundary, which is the whole
+    point of the arrangement: what the digital half drives is a fixed small
+    load per bit whatever the branch weighs, so its timing closes against one
+    number rather than ten.
+    """
+    g = (NonOverlap() if scheme is None else scheme).gates
+    return _nor_input_width(2, g) + (g.w_n + g.w_p)
+
+
 def _dac_switches(scheme: NonOverlap, tag: str, bottom: str, bit: str | None, units: int):
     """A branch's bottom plate driven to the reference or to ground by
-    transistors: an NMOS to ground, a PMOS to the reference, each its unit
-    width times the branch's units.
+    transistors, and the logic and taper that drive their gates.
 
-    Their gates are the conversion enable combined with the branch's bit,
-    formed as smooth functions of both lines, as the gate a logic cell drives
-    would be. An ideal switch here changes resistance by a dozen decades in
-    no time at all, and with a transistor on the array conducting at the same
-    instant the solver cannot always follow. The dummy has only the switch to
-    ground.
+    An NMOS to ground and a PMOS to the reference, each its unit width times
+    the branch's units -- so across ten bits the gate a driver has to charge
+    spans 512 to 1, and each branch's chain is as deep as its own load asks
+    rather than as deep as the widest branch needs.
+
+    Static CMOS off two lines, the inverted conversion line and the branch's
+    bit. The switch to ground wants the conversion up and the bit down, which
+    is `NOR(cnv_n, bit)` and already the polarity its gate wants, so its taper
+    is even and at the light branches is empty -- the NOR is the driver. The
+    switch to the reference wants both up, which is the same NOR against the
+    bit's complement, and its gate wants the opposite polarity, so that taper
+    is odd. The dummy has only the switch to ground and no bit, so it follows
+    the line alone, one inversion away.
+
+    What this replaces is a pair of B-sources that computed each gate as a
+    product of the two lines: a gate driven by arithmetic, with no width, no
+    delay, and no load on the bus feeding it. Everything about the boundary
+    was therefore unmeasured -- the 512-to-1 spread across `dac_b`, and the
+    load the digital half's timing is closed against.
     """
-    sw, dev = scheme.switches, scheme.devices
-    enable = "v(c_cnv,vss)"
-    selected = "0" if bit is None else f"v({bit},vss)/v(vdd,vss)"
-    lines = [
-        f"Bgn{tag} gate_n{tag} vss V = v(vdd,vss)*{enable}*(1-{selected})",
-        dev.nmos(f"dn{tag}", bottom, f"gate_n{tag}", "vss", "vss", sw.w_dac_n, sw.length, units),
-    ]
-    if bit is not None:
-        lines += [
-            f"Bgp{tag} gate_p{tag} vss V = v(vdd,vss)*(1-{enable}*{selected})",
-            dev.pmos(
-                f"dp{tag}", bottom, f"gate_p{tag}", "vref", "vdd", sw.w_dac_p, sw.length, units
-            ),
+    sw, dev, g = scheme.switches, scheme.devices, scheme.gates
+    gate_n, gate_p = f"gate_n{tag}", f"gate_p{tag}"
+    n_load = sw.w_dac_n * units
+
+    if bit is None:
+        lines = _taper(dev, f"tn{tag}", "cnv_n", gate_n, n_load, g, odd=True)
+    else:
+        pre_n = gate_n if _taper_stages(n_load, g, odd=False) == 0 else f"gn_pre{tag}"
+        lines = [
+            *_nor(dev, f"gn{tag}", ["cnv_n", bit], pre_n, g),
+            *_taper(dev, f"tn{tag}", pre_n, gate_n, n_load, g, odd=False),
         ]
-    return lines
+    lines.append(dev.nmos(f"dn{tag}", bottom, gate_n, "vss", "vss", sw.w_dac_n, sw.length, units))
+    if bit is None:
+        return lines
+
+    bit_n = f"bit_n{tag}"
+    return lines + [
+        *_inverter(dev, f"bn{tag}", bit, bit_n, g),
+        *_nor(dev, f"gp{tag}", ["cnv_n", bit_n], f"gp_pre{tag}", g),
+        *_taper(dev, f"tp{tag}", f"gp_pre{tag}", gate_p, sw.w_dac_p * units, g, odd=True),
+        dev.pmos(f"dp{tag}", bottom, gate_p, "vref", "vdd", sw.w_dac_p, sw.length, units),
+    ]
 
 
 #: Ideal capacitors of a round size: with ideal switches only the ratios reach
@@ -623,7 +729,26 @@ def subckt(
             lines += _generator(sampling)
             converting = level("phi_conv")
         lines.append(dev.nmos("top", "top", "phi_top", "vcm", "vss", sw.w_top, sw.length))
-    lines.append(f"Bc_cnv c_cnv vss V = {converting}")
+    if isinstance(sampling, NonOverlap):
+        # No ideal conversion level here: with real drivers the switches read
+        # the line through logic of their own, so a copy of it as a number
+        # would be a node nothing listens to.
+        # The DAC drivers read the conversion line inverted, because a branch's
+        # switch to ground is on while the line is up and its bit is down,
+        # which is a NOR of the complement with the bit. One copy serves the
+        # whole array, so it carries the array's whole fan-in and is tapered
+        # for it like any other line here.
+        lines += _taper(
+            sampling.devices,
+            "bcnvn",
+            "phi_conv",
+            "cnv_n",
+            conversion_fan_in(n_bits, sampling),
+            sampling.gates,
+            odd=True,
+        )
+    else:
+        lines.append(f"Bc_cnv c_cnv vss V = {converting}")
 
     capacitors = array_capacitors(n_bits, unit)
     for k, units in enumerate(branch_multipliers(n_bits)):

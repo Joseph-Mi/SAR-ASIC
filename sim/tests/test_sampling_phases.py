@@ -98,8 +98,14 @@ MOVING_LEVEL = 0.9
 P_OFF_LEVEL = 1 - OFF_LEVEL
 P_MOVING_LEVEL = 1 - MOVING_LEVEL
 
-#: Where the conversion switches let go: they read their line as a fraction of
-#: the supply and switch on their own hysteresis.
+#: Where the conversion *line* is read as down. Under an ideal scheme that is
+#: also where the conversion switches let go, because they read the line as a
+#: fraction of the supply and switch on their own hysteresis. Under the
+#: designed scheme it is not: those switches are transistors behind a
+#: per-branch taper, so this level says when the generator's line fell and
+#: nothing about when the switches did. `sim/tests/test_dac_drivers.py` reads
+#: their gates, and the separation between the two is a margin there rather
+#: than the construction the rest of this file checks.
 CONVERSION_OFF = analog.SWITCH_VT - analog.SWITCH_VH
 
 
@@ -234,13 +240,25 @@ def crossings(
 
 
 def assert_ordered(t: dict[str, float]):
-    """Each line starts to move only once the one it follows has finished."""
+    """Each of the generator's lines starts to move only once the line it
+    follows has finished.
+
+    About the lines and not about every switch on them: the input and top
+    switches' gates are these lines, so for those two the claim is the whole
+    claim. The conversion switches' gates are not -- they sit behind a taper
+    of their own -- so the last two assertions here are about the conversion
+    line, and `test_dac_drivers.py` carries the same question for the gates.
+    """
     assert t["top_off"] < t["bot_moving"], "input switches began opening before the top was off"
-    assert t["bot_off"] < t["cnv_moving"], "conversion began before the input switches were off"
-    assert t["cnv_off"] < t["bot_on_moving"], "sampling began before conversion had stopped"
+    assert t["bot_off"] < t["cnv_moving"], (
+        "the conversion line rose before the input switches were off"
+    )
+    assert t["cnv_off"] < t["bot_on_moving"], "sampling began before the conversion line had fallen"
     assert t["top_off"] < t["botn_moving"], "input PMOS began opening before the top was off"
-    assert t["botn_off"] < t["cnv_moving"], "conversion began before the input PMOS was off"
-    assert t["cnv_off"] < t["botn_on_moving"], "input PMOS turned on before conversion stopped"
+    assert t["botn_off"] < t["cnv_moving"], "the conversion line rose before the input PMOS was off"
+    assert t["cnv_off"] < t["botn_on_moving"], (
+        "the input PMOS turned on before the conversion line had fallen"
+    )
 
 
 @pytest.mark.parametrize("vdd", SUPPLIES)
