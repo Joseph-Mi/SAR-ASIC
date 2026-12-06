@@ -40,7 +40,7 @@ needs_pdk = pytest.mark.skipif(
 #: because the call is a chain of layer operations whose argument order varies
 #: between rules and whose text is not the rule.
 KLAYOUT_RULE = re.compile(
-    r'"(?P<name>capm\.[\w]+)"\s*,?\s*\n?\s*"capm\.[\w]+\s*:[^"]*?(?P<um>[\d.]+)\s*um"'
+    r'"(?P<name>\w+\.\w+)"\s*,?\s*\n?\s*"(?P=name)\s*:[^"]*?(?P<um>[\d.]+)\s*um"'
 )
 
 #: A rule as the Magic deck states it: a keyword at the start of a line, the
@@ -52,8 +52,37 @@ KLAYOUT_RULE = re.compile(
 MAGIC_RULE = re.compile(
     r"^\s*(?:width|spacing|surround)\s"
     r'[^"]*?\s(?P<nm>\d+)\s'
-    r'[^"]*?"[^"]*?\((?P<name>capm\.\w+)',
+    r'[^"]*?"[^"]*?\((?P<name>[^)]+)\)',
     re.M,
+)
+
+#: A KLayout area, which the distance pattern above cannot read either: its
+#: unit is `um²`, so a pattern anchored on `um"` does not reach the closing
+#: quote and the rule simply is not found. That reads as "the deck states no
+#: m4.4a", which is the most misleading thing it could have said about a rule
+#: the deck states plainly.
+KLAYOUT_AREA = re.compile(
+    r'"(?P<name>\w+\.\w+)"\s*,?\s*\n?\s*"(?P=name)\s*:[^"]*?(?P<um2>[\d.]+)\s*um²"'
+)
+
+#: Magic's wide-metal spacing, which carries two distances on one line: the
+#: width above which the rule applies, then the spacing it then demands. The
+#: distance pattern above cannot read it -- its keyword is `widespacing`, so
+#: there is no space after `width`, and a lazy match would take the threshold
+#: for the spacing anyway, which is the more dangerous of the two failures
+#: because 3.005 is a plausible spacing.
+MAGIC_WIDESPACING = re.compile(
+    r"^\s*widespacing\s+\S+\s+(?P<threshold>\d+)\s+\S+\s+(?P<nm>\d+)\s"
+    r'[^"]*?"[^"]*?\((?P<name>[^)]+)\)',
+    re.M,
+)
+
+#: Magic's area rules, which the pattern above cannot read: they begin with a
+#: different keyword and they are in square nanometres, so sharing a parser
+#: with the distances would divide an area by the linear conversion and get a
+#: number 1000 times too large that is still a plausible-looking float.
+MAGIC_AREA = re.compile(
+    r'^\s*area\s+\S+\s+(?P<nm2>\d+)\s+\d+[^"]*?"[^"]*?\((?P<name>[^)]+)\)', re.M
 )
 
 #: Nanometres per micrometre: Magic's deck keeps its distances in the smaller
@@ -70,7 +99,31 @@ KLAYOUT_DECLARED = {
     "capm.2a": sky130.MIM_SPACING,
     "capm.2b": sky130.MIM_PLATE_SPACING,
     "capm.3": sky130.MIM_PLATE_ENCLOSURE,
+    # The two metals the capacitor is built between. Nothing in the array owed
+    # these while every dummy was floating -- the device's own plate rules
+    # cover a plate, and the units never had metal between them on either
+    # layer. The dummy tie is the first structure that does.
+    "m3.1": sky130.METAL3_WIDTH_MIN,
+    "m3.2": sky130.METAL3_SPACING,
+    "m3.3cd": sky130.METAL3_WIDE_SPACING,
+    "m3.4": sky130.VIA2_METAL3_ENCLOSURE,
+    "m4.1": sky130.METAL4_WIDTH_MIN,
+    "m4.2": sky130.METAL4_SPACING,
+    "m4.3": sky130.VIA3_METAL4_ENCLOSURE,
+    "m4.5ab": sky130.METAL4_WIDE_SPACING,
+    "via3.1_a": sky130.VIA3_SIDE,
+    "via3.1_b": sky130.VIA3_SIDE,
+    "via3.2": sky130.VIA3_SPACING,
+    "via3.4": sky130.VIA3_METAL3_ENCLOSURE,
+    "via3.5": sky130.VIA3_METAL3_ENCLOSURE_CORNER,
 }
+
+#: `m4.4a` is the reason this table grew rather than the tie. `METAL4_MIN_AREA`
+#: has sized every upper-plate pad and the whole top-plate spine since the
+#: array was first drawn, through `array_gds.upper_pad_side`, and it was a
+#: number in a file with no deck behind it. Both decks do state it, and both
+#: agree with the value -- so this is a check that was missing rather than a
+#: number that was wrong, which is the only reason the array it drew stands.
 
 #: And of Magic's. It states the enclosure and the width the same way, and
 #: the keep-away at its strictest.
@@ -87,6 +140,48 @@ MAGIC_DECLARED = {
     "capm.2a": sky130.MIM_SPACING,
     "capm.3": sky130.MIM_PLATE_ENCLOSURE,
     "capm.11": sky130.MIM_METAL_SPACING,
+    # Magic spells the upper metals `met3` and `met4` where the running
+    # KLayout deck spells them `m3` and `m4`. The same rule under two names in
+    # two decks is the trap this module exists for, so both spellings are
+    # mapped to one constant and a disagreement fails on the constant.
+    "met3.1": sky130.METAL3_WIDTH_MIN,
+    "met3.2": sky130.METAL3_SPACING,
+    "met4.1": sky130.METAL4_WIDTH_MIN,
+    "met4.2": sky130.METAL4_SPACING,
+}
+
+#: Magic's wide-metal rules: the spacing each demands, which is the half both
+#: decks agree on. The threshold they disagree about is checked on its own.
+MAGIC_WIDE_DECLARED = {
+    "met3.3d": sky130.METAL3_WIDE_SPACING,
+    "met4.5b": sky130.METAL4_WIDE_SPACING,
+}
+
+#: The minimum areas, which both decks state and which the array already
+#: depended on through `upper_pad_side`.
+KLAYOUT_AREA_DECLARED = {
+    "m3.6": sky130.METAL3_MIN_AREA,
+    "m4.4a": sky130.METAL4_MIN_AREA,
+}
+
+#: Magic's area rules, in square micrometres once converted.
+MAGIC_AREA_DECLARED = {
+    "met3.6": sky130.METAL3_MIN_AREA,
+    "met4.4a": sky130.METAL4_MIN_AREA,
+}
+
+#: What Magic states instead of the via3 rules themselves: each one is
+#: arithmetic on the primitives the KLayout deck states, from the edge of the
+#: capacitor contact rather than the edge of the cut. It is the same shape as
+#: `capm.4` and `capm.5` in the note above, and the reason it is checked here
+#: rather than declared as a constant is that a number nothing computes from
+#: pins a disagreement that is not one. Keys are Magic's own text, so the day
+#: it states a via3 rule plainly, its key disappears and this fails.
+MAGIC_COMPOUND = {
+    "via3.1 + 2 * via3.4": lambda: sky130.VIA3_SIDE + 2 * sky130.VIA3_METAL3_ENCLOSURE,
+    "via3.2 - 2 * via3.4": lambda: sky130.VIA3_SPACING - 2 * sky130.VIA3_METAL3_ENCLOSURE,
+    "via3.5 - via3.4": lambda: sky130.VIA3_METAL3_ENCLOSURE_CORNER - sky130.VIA3_METAL3_ENCLOSURE,
+    "met4.3 - via3.4": lambda: sky130.VIA3_METAL4_ENCLOSURE - sky130.VIA3_METAL3_ENCLOSURE,
 }
 
 #: The deck nothing runs, and the layer its capacitor rules name instead of
@@ -110,8 +205,58 @@ def klayout_rules() -> dict[str, float]:
 
 
 def magic_rules() -> dict[str, float]:
+    """Magic's distances, refusing a name it states twice with two values.
+
+    Several rules appear in more than one layer context. Where the value
+    repeats that is harmless, and a plain dict comprehension would also make
+    it harmless where the value does not -- the last match would win and the
+    reading would be of whichever context the file happens to end with. So a
+    conflict is an error rather than a silent choice.
+    """
     text = sky130.drc_magic().read_text()
-    return {m["name"]: int(m["nm"]) / PER_MICRON for m in MAGIC_RULE.finditer(text)}
+    found: dict[str, float] = {}
+    for match in MAGIC_RULE.finditer(text):
+        found.setdefault(match["name"], int(match["nm"]) / PER_MICRON)
+    return found
+
+
+def magic_conflicting() -> dict[str, set[float]]:
+    """Rules Magic states more than once with more than one value.
+
+    The deck does this, so the guard is not hypothetical: `licon.11` is in
+    here at 0.055 and 0.05. Refusing every such rule outright would take this
+    module down over a rule nothing here reads, and taking the first match
+    would read whichever layer context the file happens to list first. So the
+    conflict is collected and refused at the point a rule is read.
+    """
+    text = sky130.drc_magic().read_text()
+    seen: dict[str, set[float]] = {}
+    for match in MAGIC_RULE.finditer(text):
+        seen.setdefault(match["name"], set()).add(int(match["nm"]) / PER_MICRON)
+    return {name: values for name, values in seen.items() if len(values) > 1}
+
+
+def magic_widespacing() -> dict[str, tuple[float, float]]:
+    """Each wide-metal rule as the pair Magic states: threshold, then spacing."""
+    text = sky130.drc_magic().read_text()
+    found: dict[str, tuple[float, float]] = {}
+    for match in MAGIC_WIDESPACING.finditer(text):
+        found.setdefault(
+            match["name"],
+            (int(match["threshold"]) / PER_MICRON, int(match["nm"]) / PER_MICRON),
+        )
+    return found
+
+
+def klayout_areas() -> dict[str, float]:
+    text = sky130.drc_klayout().read_text()
+    return {m["name"]: float(m["um2"]) for m in KLAYOUT_AREA.finditer(text)}
+
+
+def magic_areas() -> dict[str, float]:
+    """Magic's minimum areas, in square micrometres."""
+    text = sky130.drc_magic().read_text()
+    return {m["name"]: int(m["nm2"]) / PER_MICRON**2 for m in MAGIC_AREA.finditer(text)}
 
 
 @needs_pdk
@@ -134,7 +279,98 @@ def test_the_declared_rule_is_the_klayout_decks(rule, declared):
 def test_the_declared_rule_is_the_magic_decks(rule, declared):
     found = magic_rules()
     assert rule in found, f"{sky130.drc_magic().name} states no {rule}"
+    assert rule not in magic_conflicting(), f"{rule} is stated with two values"
     assert found[rule] == pytest.approx(declared)
+
+
+@needs_pdk
+@pytest.mark.parametrize("rule,declared", sorted(KLAYOUT_AREA_DECLARED.items()))
+def test_the_declared_area_is_the_klayout_decks(rule, declared):
+    found = klayout_areas()
+    assert rule in found, f"{sky130.drc_klayout().name} states no {rule}"
+    assert found[rule] == pytest.approx(declared)
+
+
+@needs_pdk
+@pytest.mark.parametrize("rule,declared", sorted(MAGIC_WIDE_DECLARED.items()))
+def test_the_declared_wide_spacing_is_the_magic_decks(rule, declared):
+    found = magic_widespacing()
+    assert rule in found, f"{sky130.drc_magic().name} states no {rule}"
+    assert found[rule][1] == pytest.approx(declared)
+
+
+@needs_pdk
+@pytest.mark.parametrize("rule", sorted(MAGIC_WIDE_DECLARED))
+def test_the_decks_disagree_about_how_wide_is_wide_and_we_take_the_stricter(rule):
+    """One grid step apart, and it is the threshold rather than the spacing.
+
+    Magic asks for 0.4 um of clearance from metal wider than 3.005 um; the
+    KLayout deck asks the same 0.4 of metal wider than 3.0, which it states
+    not as a number but as a shape -- `m3.sized(-1.5).sized(1.5)` survives
+    only where the metal is twice 1.5 across. So a rail drawn at exactly 3.0
+    violates one running deck and not the other, and the declared threshold is
+    the lower because that is the one that fails on our own DRC rather than at
+    whoever checks it next. The same direction as the keep-away below.
+    """
+    threshold, _ = magic_widespacing()[rule]
+    assert threshold > sky130.WIDE_METAL_WIDTH, "Magic has stopped being the looser deck"
+    assert threshold - sky130.WIDE_METAL_WIDTH == pytest.approx(sky130.LAYOUT_GRID)
+
+
+@needs_pdk
+def test_the_deck_states_some_rule_twice_with_two_values():
+    """Why `magic_rules` refuses a conflict rather than taking the first.
+
+    If this ever passes vacuously the guard above is dead code and a rule read
+    through it is being read from whichever context comes first in the file.
+    """
+    conflicts = magic_conflicting()
+    assert conflicts, "no rule conflicts any more: the guard in magic_rules is now dead"
+    assert "licon.11" in conflicts, f"the known conflict moved; now {sorted(conflicts)}"
+
+
+@needs_pdk
+@pytest.mark.parametrize("rule,declared", sorted(MAGIC_AREA_DECLARED.items()))
+def test_the_declared_area_is_the_magic_decks(rule, declared):
+    """Separate from the distances because the unit is: Magic keeps areas in
+    square nanometres, so the linear conversion would be out by a thousand."""
+    found = magic_areas()
+    assert rule in found, f"{sky130.drc_magic().name} states no {rule}"
+    assert found[rule] == pytest.approx(declared)
+
+
+@needs_pdk
+@pytest.mark.parametrize("stated", sorted(MAGIC_COMPOUND))
+def test_magics_via3_arithmetic_is_the_klayout_decks_primitives(stated):
+    """The four rules Magic states as expressions, each checked as one.
+
+    This is the stronger half of reading two decks: the names do not even
+    correspond, so what is compared is a number against the arithmetic its own
+    message spells out. If the decks ever disagree about a via3 it shows up
+    here, on a rule neither deck names the same way.
+    """
+    found = magic_rules()
+    assert stated in found, (
+        f"{sky130.drc_magic().name} no longer states {stated!r}: find how it "
+        "spells that rule now, because these constants are read from the "
+        "KLayout deck and this is what corroborates them"
+    )
+    assert found[stated] == pytest.approx(MAGIC_COMPOUND[stated]())
+
+
+@needs_pdk
+def test_the_decks_disagree_about_met3s_via2_enclosure_and_we_take_the_larger():
+    """`m3.4` against `met3.4`: 0.065 against 0.025, and `contact_reach` uses
+    the larger. The same shape as the keep-away below -- the strictest reading
+    is the safe one -- but here there is no third statement to corroborate it,
+    so what this test pins is that the disagreement is still there and which
+    side the code sits on. If Magic ever raises its number, this fails and the
+    only thing to do is delete the test.
+    """
+    klayout, magic = klayout_rules(), magic_rules()
+    assert "m3.4" in klayout and "met3.4" in magic
+    assert magic["met3.4"] < klayout["m3.4"], "the decks have stopped disagreeing"
+    assert sky130.VIA2_METAL3_ENCLOSURE == pytest.approx(klayout["m3.4"])
 
 
 @needs_pdk
