@@ -544,8 +544,8 @@ Two things that are easy to get wrong:
 ### A measurement has to be able to fail
 
 The recurring defect in this project is not a wrong circuit. It is a
-measurement that cannot report failure, and then reports a pass. Six so far,
-and every wrong conclusion the record has had to withdraw traces to one:
+measurement that cannot report failure, and then reports a pass. Seven so
+far, and every wrong conclusion the record has had to withdraw traces to one:
 
 | | Why it could not fail |
 |---|---|
@@ -555,6 +555,7 @@ and every wrong conclusion the record has had to withdraw traces to one:
 | the generic designed-block bench | both sides of every top carry saturated at 1023 |
 | `threshold_study.locate` | the window never bracketed the answer, so it returned the window |
 | `threshold_study.locate`, again | it bisected every code in one batch, so each reading's predecessor was a jump of hundreds of LSB |
+| `corner_study.inputs_at` | the inverse: it reported a failure that was its own, because the acceptance's input-placement fix landed in one of the two places that needed it |
 
 They do not look alike while you are writing them, and they all look like a
 pass afterwards. What they share is that the quantity reported is a property
@@ -577,6 +578,16 @@ of the instrument rather than of the circuit. So:
   column, a number that is exactly the setting -- all of these have been real
   here. The `gmin` sweep in the leakage finding is this rule applied to a
   solver floor; the window check above is the same rule applied to a search.
+- **A gate and the artifact drawn from it are one experiment, or they are two
+  results.** `corner_study` draws what the corner acceptance asserts, and for
+  a while it placed its inputs the way the acceptance had placed them *before*
+  the fix -- so the committed table reported a lost code the passing gate did
+  not, and the table is what a reader believes. `bench.at_corner` is in
+  `bench` because this was learned once for the *block*; the inputs and the
+  `straddles` check are in `sweep` because it had to be learned again for
+  them. The failure mode is not a wrong measurement, it is a fix applied to
+  one of two callers, so the test for it is that there is only one definition
+  to fix.
 - **Measure the quantity, not a correlate of it.** `first_trial_error` is a
   real measurement of the top plate at the *first* trial, where its excursion
   scales with the input; a *threshold* is decided by the last trials, where
@@ -1348,32 +1359,6 @@ Delete each one when it is fixed.
   spread sits behind per-branch drivers and the bus carries 4.00 um of gate
   on every bit. What it cost is the ordering finding below, and what it
   leaves open is the wire half of the `set_load` figure.
-
-- **The committed corner acceptance table measures the defect the acceptance
-  was fixed for.** `sim/corner_baseline.txt` reports `wrong=1 of 23` at
-  ss/1.62/125/high at the shared clock, and 0 only once the clock is doubled.
-  That is the withdrawn reference-pin finding, and the reason it is still in
-  the artifact is that the fix landed in one of the two places that needed
-  it. `designed_block_disagreements` (the acceptance) places each input at
-  `(k +- 0.5)*step + offset` and calls `straddles` on the result;
-  `corner_study.inputs_at` (the study that writes the table) still places
-  them at `(k +- 0.5)*step` on the ideal grid and grades them against a model
-  shifted by the measured offset. At that corner the offset is 0.52 LSB, so
-  the shift walks the model's threshold onto the input and the two straddle
-  it by hundredths of an LSB -- a margin of 0.021 against an error of 0.055.
-  The circuit is fine; the table is the instrument.
-
-  **So a reader who trusts the committed artifact over the passing test
-  reaches the conclusion the record has already withdrawn**, and the
-  `MULTIPLES` column reads as evidence that doubling the clock fixes
-  something. Fix is `inputs_at`'s one line plus the `straddles` check the
-  acceptance already has, then `make corners` (about an hour) to regenerate.
-  Until then the table's `wrong` column cannot be read at that corner.
-
-  The general form is the one already written twice above: a measurement and
-  the study that draws it must be the same experiment. `bench.at_corner`
-  exists because that lesson was learned for the *block*; it has not been
-  learned for the *inputs*.
 
 - **At full scale the generic block bends by 0.74 LSB, which is its thinnest
   margin anywhere.** A code is lost at 1.0, so 1.35x -- against 32x for every

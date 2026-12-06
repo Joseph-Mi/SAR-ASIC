@@ -168,6 +168,47 @@ METAL1_SPACING = 0.14
 METAL2_SPACING = 0.14
 MIM_VIA2_SPACING = 0.14
 
+#: The upper metals the capacitor itself is built between, and the via that
+#: stitches them. The array needed none of these while every dummy was left
+#: floating: the tie is the first structure drawn on met3 or met4 that is not
+#: part of a unit, so it is the first to owe them a spacing. Met3 carries the
+#: device's own bottom plate and met4 its upper, which is why these are read
+#: out of the deck rather than carried over from the lower-metal block above --
+#: the numbers are not the same (0.3 against 0.14) and the plate rules in
+#: `MIM_*` constrain the plate, not metal drawn beside it.
+#:
+#: `VIA3_SIDE` is one number for what the deck states as two, a minimum width
+#: and a maximum length that are both 0.2: a via3 is square by rule, not by
+#: choice, so a single constant is the honest spelling and the pair is checked.
+METAL3_WIDTH_MIN = 0.3
+METAL3_SPACING = 0.3
+METAL4_WIDTH_MIN = 0.3
+METAL4_SPACING = 0.3
+VIA3_SIDE = 0.2
+VIA3_SPACING = 0.2
+VIA3_METAL3_ENCLOSURE = 0.06
+VIA3_METAL3_ENCLOSURE_CORNER = 0.09
+VIA3_METAL4_ENCLOSURE = 0.065
+METAL3_MIN_AREA = 0.240
+
+#: Spacing owed by metal wider than `WIDE_METAL_WIDTH`, which both upper metals
+#: demand identically at 0.4. A tie rail around the perimeter is a long shape,
+#: and a long shape is not a wide one -- these bind on width, so a rail at the
+#: minimum width does not owe them. Declared because drawing a rail wide
+#: enough to carry the whole ring's current is the obvious next change to
+#: make, and it would cross this threshold without announcing it.
+#:
+#: The threshold is the one number here the two running decks disagree about,
+#: by a single grid step: Magic asks 0.4 of metal wider than 3.005, and the
+#: KLayout deck of metal wider than 3.0 -- which it states as a shape rather
+#: than a number, `m3.sized(-1.5).sized(1.5)` surviving only where the metal
+#: is twice 1.5 across. So a rail at exactly 3.0 violates one running deck and
+#: not the other. The lower is declared, because the lower is the one that
+#: fails on our own DRC instead of at whoever checks it next.
+WIDE_METAL_WIDTH = 3.0
+METAL3_WIDE_SPACING = 0.4
+METAL4_WIDE_SPACING = 0.4
+
 DIFF_EXT = 0.29
 
 #: Resistance of the NMOS that holds the top plate at the common mode, ohms,
