@@ -18,9 +18,12 @@ what the numbers have to be.
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 import ngspice
+import sky130
 
 #: Frequency a capacitance is read at. The devices are linear at the
 #: amplitudes used here, so one frequency is the whole measurement.
@@ -154,3 +157,84 @@ def fit_depletion(biases, capacitances) -> tuple[float, float, float, float]:
         if best is None or error < best[3]:
             best = (float(np.exp(intercept)), float(potential), float(-slope), error)
     return best
+
+
+#: How an off switch's width is turned into devices. `netlister` is what the
+#: benches run: `devices.Sky130` splits anything wider than a model bin into
+#: that many separate single-finger devices. `shared` is the same total width
+#: as one multi-finger device, which is what a drawn switch is -- adjacent
+#: fingers share a diffusion, so the junction geometry is about half.
+#: `single` is one finger at the full width, which the models do resolve.
+CONSTRUCTIONS = ("netlister", "shared", "single")
+
+#: Steps the sweep walks to its bias. An `.op` at these currents takes about a
+#: hundred seconds a point and a sweep reaches the same place in one.
+LEAK_STEPS = 40
+
+
+def off_leakage(
+    workdir,
+    devices,
+    width: float,
+    length: float,
+    passing: float,
+    temp: float = 27.0,
+    construction: str = "netlister",
+    gmin: float | None = None,
+) -> float:
+    """Current through an off switch, amperes, at its worst bias.
+
+    The gate and the body are at ground and the plate side is at ground too,
+    which is the worst case rather than an arbitrary one: that is where the
+    switch has the whole of `passing` across it and conducts subthreshold,
+    the same mechanism an all-zeros array showed when it drove the plate below
+    ground.
+
+    `construction` asks for the same total width built three ways, because
+    what the benches measure is not the only thing the width could mean. The
+    difference is not small and it is not a modelling subtlety: splitting into
+    separate devices gives every finger its own source and drain, which is
+    twice the junction a drawn switch has.
+
+    `gmin` sets the solver's own shunt conductance. It is a parameter and not
+    a constant because this measurement was wrong once by reading that shunt
+    instead of the device -- so a caller can vary it and show the answer does
+    not follow it, which is the only thing that makes a current this small
+    worth quoting.
+    """
+    if construction not in CONSTRUCTIONS:
+        raise ValueError(f"construction={construction!r} is not one of {CONSTRUCTIONS}")
+    if construction == "netlister":
+        device = devices.nmos("sw", "plate", "g", "vcm", "0", width, length)
+    else:
+        from devices import instance
+
+        fingers = math.ceil(width / sky130.W_FINGER_MAX) if construction == "shared" else 1
+        device = instance(sky130.NFET, "sw", "plate", "g", "vcm", "0", width, length, 1, nf=fingers)
+    lines = [
+        "* an off switch's leakage at the bias that maximises it",
+        *devices.header(),
+        *devices.models(),
+        device,
+        "Vg g 0 0",
+        "Vplate plate 0 0",
+        "Vvcm vcm 0 0",
+        f".temp {temp:g}",
+    ]
+    if gmin is not None:
+        lines.append(f".option gmin={gmin:g}")
+    lines += [
+        ".control",
+        "set nomodcheck",
+        # Walked rather than solved at the point: an operating point at these
+        # currents is a hundred seconds, and the sweep's last row is the same
+        # bias. The current is read at the plate, which is the node whose
+        # charge the leak is spending.
+        f"dc Vvcm 0 {passing:g} {passing / LEAK_STEPS:.12g}",
+        "let leak = abs(i(Vplate))",
+        "let last = leak[length(leak) - 1]",
+        "print last",
+        ".endc",
+        ".end",
+    ]
+    return _run(lines, workdir, "last")

@@ -1,0 +1,56 @@
+# an off switch's leakage, picoamperes, and what the finger split costs it
+# gate and body at ground, the plate side at ground, the other at 0.5 V -- the worst bias
+# L = 0.15 um, W_FINGER_MAX = 5.0 um
+
+# the same total width, three constructions. netlister = what the benches
+# run; shared = one multi-finger device, which is what a drawn switch is;
+# single = one finger at the full width
+#     corner     W um  fing    netlister       shared       single  net/shared
+       tt/27     8.00     2       1.4489       1.4489       0.1250     1.0000x
+       tt/27    20.00     4       3.9799       3.9799       0.3184     1.0000x
+       tt/27    50.00    10       9.9499       9.9499       0.8020     1.0000x
+       tt/27   512.00   103     101.7089     101.7090       8.2504     1.0000x
+      ff/125     8.00     2     649.5692     629.7511      35.2693     1.0315x
+      ff/125    20.00     4    1328.0890    1280.1330      87.0496     1.0375x
+      ff/125    50.00    10    3320.2220    3177.4900     216.5454     1.0449x
+      ff/125   512.00   103   35947.2600   34261.8600    2210.9100     1.0492x
+
+# leakage per micrometre against width, every point one finger, so only
+# the model band moves. The widths straddle every band edge declared.
+#     corner     W um      leak pA       per um      step
+       tt/27     0.95       0.0496      0.05225          
+       tt/27     2.00       0.2313      0.11564    2.213x
+       tt/27     2.90       0.4185      0.14433    1.248x
+       tt/27     3.10       0.4684      0.15108    1.047x
+       tt/27     4.00       0.7244      0.18111    1.199x
+       tt/27     4.90       0.9691      0.19777    1.092x
+       tt/27     5.10       0.8824      0.17302    0.875x
+       tt/27     6.00       0.3130      0.05216    0.301x
+       tt/27     6.90       0.1204      0.01745    0.335x
+       tt/27     7.10       0.1105      0.01556    0.891x
+       tt/27     8.00       0.1250      0.01562    1.004x
+       tt/27    10.00       0.1572      0.01572    1.006x
+       tt/27    20.00       0.3184      0.01592    1.013x
+      ff/125     0.95      42.7437     44.99337          
+      ff/125     2.00     131.9938     65.99690    1.467x
+      ff/125     2.90     211.8807     73.06231    1.107x
+      ff/125     3.10     234.0722     75.50716    1.033x
+      ff/125     4.00     324.7846     81.19615    1.075x
+      ff/125     4.90     351.1064     71.65437    0.882x
+      ff/125     5.10     295.9044     58.02047    0.810x
+      ff/125     6.00     101.0698     16.84497    0.290x
+      ff/125     6.90      32.9814      4.77991    0.284x
+      ff/125     7.10      31.3888      4.42095    0.925x
+      ff/125     8.00      35.2693      4.40867    0.997x
+      ff/125    10.00      43.8957      4.38957    0.996x
+      ff/125    20.00      87.0496      4.35248    0.992x
+
+# the worst case against the solver's own floor. A current that follows
+# this column is the shunt and not the device.
+#     corner       gmin      leak pA
+       tt/27      1e-12       1.4489
+       tt/27      1e-15       1.4489
+       tt/27      1e-18       1.4489
+      ff/125      1e-12     649.5692
+      ff/125      1e-15     649.5692
+      ff/125      1e-18     649.5692
