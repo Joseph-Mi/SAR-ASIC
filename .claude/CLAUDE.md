@@ -1515,23 +1515,55 @@ Delete each one when it is fixed.
   **And the leakage grows faster than the width**, which is the `/W` column:
   8.4x the width costs 15.2x the current at the hot corner and 29.2x at tt,
   so the smaller unit wins by more than the width ratio rather than by it.
-  Treat the superlinearity as an artifact of how the device is netlisted and
-  not as a property of the switch: a device wider than the models' bin is
-  split into equal fingers, each of which gets its own source and drain
-  diffusions at the models' default geometry, where a laid-out switch would
-  share them between adjacent fingers. The direction is safe, the exponent
-  is not.
+  The exponent is real and the explanation this once carried was not
+  (`sim/leakage_baseline.txt`, `make leakage`).
+
+  It said the superlinearity was an artifact of the netlisting -- a split
+  device giving every finger its own source and drain diffusions where a drawn
+  one shares them -- so the direction was safe and the exponent was not.
+  **The diffusions contribute none of it.** The same total width built as
+  separate devices and as one multi-finger device, which is what a drawn
+  switch is, leaks the same to four decimals at 27 C and within 5% at ff/125,
+  while carrying 1.9x the junction area (`test_finger_split` has the
+  geometry, which is 1.33x at the top switch and 1.91x over the whole block).
+  Subthreshold channel current scales with width and does not care what the
+  junctions look like.
+
+  **What the split actually decides is each finger's width, and that is worth
+  twelvefold.** Per micrometre, leakage climbs to a peak at about 5 um and
+  then falls to a plateau above 7 um: 0.052 at W_MIN, 0.198 at 4.9 um, 0.016
+  from 7.1 um out to 20. `W_FINGER_MAX` is 5.0, so every finger the netlister
+  makes lands on or just under that peak, and the same switch drawn as one
+  device would sit on the plateau -- 11.6x less at tt and 18.4x less at
+  ff/125. The bands are continuous at their edges, so this is a modelled
+  dependence and not a binning seam: the steps across 2.9/3.1, 4.9/5.1 and
+  6.9/7.1 are 1.047x, 0.875x and 0.891x, and the whole collapse happens
+  inside the 5-7 um band.
+
+  **Do not spend it.** It would take the hot-corner margin below from 1.5x to
+  about 28x and retire the thinnest axis of the size decision, which is
+  exactly why it wants more than a model's word. Over the same 2 to 12 um the
+  on-state resistance-width product is flat to 5% -- 1372, 1304, 1308
+  ohm.um, from the top switch's own sizing run -- and an off state that moves
+  twelvefold where the on state does not move at all is a coherent model
+  feature rather than a measured one. It also makes a layout question out of
+  something nobody has decided: whether a wide switch is drawn as fingers at
+  all. Both belong to M7 with the extracted switch, not to a table of models.
 
   **At the hot corner the margin is 1.5x at today's size.** Per DD-15 that
   corner is read as margin and not as pass or fail, and at the specified room
   temperature the thinnest margin is 676x, so nothing fails. What is open is
   that 1.5x is by a wide way the thinnest margin any axis of the size
-  decision has, that it is thin enough to be inside the factor of two the
-  measurement is worth, and that it rests on the models' default junction
-  geometry rather than a laid-out switch whose fingers share diffusions -- so
-  it cannot presently be told from no margin at all at that corner. Re-measure it from
-  the extracted switch at M7, and treat it as a reason to revisit DD-16 if
-  the specification ever widens to the industrial range.
+  decision has, and that it is thin enough to be inside the factor of two the
+  measurement is worth. What that factor is has changed: it was recorded as
+  the models' default junction geometry against a laid-out switch whose
+  fingers share diffusions, and sharing them is now measured to be worth 5% at
+  this corner and nothing at all at the specified one. So the margin can be
+  told from no margin, and the uncertainty that remains is the one above --
+  whether a wide switch is drawn as fingers, which is worth twelvefold and is
+  a model's claim rather than a measured one. Re-measure it from the extracted
+  switch at M7, and treat it as a reason to revisit DD-16 if the specification
+  ever widens to the industrial range.
 
   **What the first version of this measurement got wrong is worth more than
   the numbers.** ngspice shunts every junction with `gmin` to help it
@@ -1549,7 +1581,36 @@ Delete each one when it is fixed.
   always the worst case; the run was taking a maximum over three points, two
   of which were the solver. The general form: when a measured quantity is
   near a solver's floor, vary the floor and show the measurement does not
-  follow it. `build/leak/gmin.py` is that check.
+  follow it. `build/leak/gmin.py` is that check, and `make leakage` carries it
+  as a committed column rather than a scratch script.
+
+- **Every bench runs transistors with about twice the junction a drawn device
+  would have, and only leakage has been checked against it.** `devices.Sky130`
+  splits anything wider than `W_FINGER_MAX` into that many separate
+  single-finger devices. A drawn multi-finger device shares a diffusion
+  between neighbours and the PDK models exactly that -- `nf` is forwarded to
+  the transistor and the junction terms carry `int((nf+1)/2)` regions instead
+  of `nf` -- and the netlister never passes it. The gap is 1.33x at the top
+  switch, 1.91x over the whole block, 848 um2 of junction
+  (`sim/tests/test_finger_split.py` holds the arithmetic against the PDK's own
+  expressions).
+
+  **Leakage is now measured to be indifferent to it** (above), which was the
+  one quantity the record had blamed on it. What has not been re-checked is
+  everything the junction's *capacitance* feeds: the top plate's parasitic,
+  where the switch's diffusion is a term in a swing presently quoted at 0.999,
+  and the charge the switch dumps when it turns off, which is DD-11's whole
+  subject. Both are plausibly small -- the swing has room, and the dump is an
+  offset the field removes -- and neither has been run with the shared
+  construction, so that is a guess and not a result.
+
+  The fix is one argument, since `instance()` already takes `nf` and the
+  netlister already computes the finger count. What makes it a decision rather
+  than a typo is that it moves every transistor figure in the repository at
+  once, and the direction is not uniformly conservative: it would lower the
+  junction terms, so measurements that were pessimistic become tighter, and
+  the corner acceptance would want re-running to say by how much. Do it with
+  the fingering question above, at M7, not separately.
 
 - ~~**The corner acceptance has only ever run at the nominal capacitance
   corner.**~~ Fixed, and the diagnosis it came with was wrong in a way worth

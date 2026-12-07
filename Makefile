@@ -358,6 +358,13 @@ offset:
 corners:
 	@PYTHONPATH=$(TECH_DIR):$(FIG_DIR):$(REF_DIR):$(MODEL_DIR):$(SIM_DIR) $(PYTHON) $(SIM_DIR)/corner_study.py $(ARGS)
 
+## leakage: regenerate the off-switch leakage table -- commit the diff
+## 	What an off switch leaks at its worst bias, what the finger split costs
+## 	it, and the solver floor it is shown not to follow. Minutes; needs the
+## 	PDK and ngspice
+leakage:
+	@PYTHONPATH=$(TECH_DIR):$(FIG_DIR):$(REF_DIR):$(MODEL_DIR):$(SIM_DIR) $(PYTHON) $(SIM_DIR)/leak_study.py $(ARGS)
+
 ## thresholds: regenerate the located-threshold table -- commit the diff
 ## 	Where each code transition actually sits, bisected with the real
 ## 	controller. Says what the corner acceptance cannot: how large the error

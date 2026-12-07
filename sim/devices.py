@@ -43,6 +43,22 @@ class Generic:
         return f"M{name} {d} {g} {s} {b} gen_p W={w:.6g}u L={length:.6g}u m={mult}"
 
 
+def instance(model, name, d, g, s, b, w: float, length: float, mult: int, nf: int = 1) -> str:
+    """One PDK device instance line at an explicit geometry.
+
+    Pulled out of `Sky130` so a measurement can build a device the netlister
+    would not -- a multi-finger device whose diffusions are shared, which is
+    what a drawn switch has -- without a second copy of how an instance is
+    spelled. The netlister's own construction comes through here too, so a
+    counterfactual and the real thing cannot drift apart; that matters because
+    the whole question such a measurement asks is which of the two the benches
+    have been running.
+    """
+    each = sky130.mosfet(w, length, mult, nf=nf)
+    params = " ".join(f"{k}={v:.6g}" for k, v in each.items())
+    return f"X{name} {d} {g} {s} {b} {model} {params} m={mult}"
+
+
 def pdk_library() -> pathlib.Path:
     """The model library the PDK's own schematic setup selects.
 
@@ -79,9 +95,7 @@ class Sky130:
             raise ValueError(f"{name}: W={w} um is below the {sky130.W_MIN} um sky130 draws")
         fingers = math.ceil(w / sky130.W_FINGER_MAX)
         copies = mult * fingers
-        each = sky130.mosfet(w / fingers, length, copies)
-        params = " ".join(f"{k}={v:.6g}" for k, v in each.items())
-        return f"X{name} {d} {g} {s} {b} {model} {params} m={copies}"
+        return instance(model, name, d, g, s, b, w / fingers, length, copies)
 
     def probe(self, path: str, name: str, parameter: str, kind: str = "n") -> str:
         """One device's own model parameter, as a vector a run can save.
