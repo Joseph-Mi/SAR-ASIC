@@ -345,8 +345,28 @@ def mim_side() -> float:
     return math.sqrt(CAP_MIN_AREA_MIM)
 
 
+def mim_min_area() -> float:
+    """The smallest MiM plate the process will draw, square micrometres.
+
+    The MiM is parametric, and the only size rule either running deck states
+    for it is a minimum *width* -- asserted in `test_drc`, because the whole
+    standing of `CAP_MIN_AREA_MIM` rests on it. So the smallest drawable plate
+    is that width squared, and it is a quarter of the unit this project draws.
+    The two are different quantities and were conflated once: a figure that
+    takes the chosen unit for the process's floor claims every size between
+    them cannot be made, which is four times too strict.
+    """
+    return MIM_WIDTH_MIN**2
+
+
 def mim_unit(corner: str = "typical") -> float:
-    """The smallest unit capacitor the process will draw, in farads.
+    """The unit capacitor this project draws, in farads.
+
+    Not the smallest the process will draw, which this said until the claim
+    was checked: the floor is `mim_min_area` and this is DD-16's choice, four
+    times its area. Nothing measured here is wrong for having said otherwise
+    -- the value never moved -- but the sentence was how a floor nobody had
+    read came to be believed, twice.
 
     Square, because a unit that differs from its neighbours in shape differs
     from them in value: the bias acts on both dimensions, so two shapes of

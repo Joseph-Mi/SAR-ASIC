@@ -103,6 +103,23 @@ def read_table(
     return header, rows
 
 
+def buildable_area() -> float:
+    """The smallest capacitor the process will draw, square micrometres.
+
+    Over both flavours, each by its own rule, because they are not the same
+    kind of rule: the MiM is parametric and bounded by a minimum width, so its
+    floor is that width squared; the VPP ships as a menu of fixed drawn sizes,
+    so its floor is the smallest one shipped.
+
+    Named and returned rather than computed inside the figure so that a test
+    can disagree with it. It was `CAP_MIN_AREA_MIM` until the project's chosen
+    unit and the process's floor were told apart (DD-16), which put this at
+    3.24 um2 and drew four times too much of the sweep as unbuildable -- a
+    factor of 1.8 in sigma, which is most of the interesting range.
+    """
+    return min(sky130.mim_min_area(), sky130.CAP_MIN_AREA_VPP)
+
+
 def plot(path: pathlib.Path = BASELINE, out_dir: pathlib.Path = OUT_DIR):
     header, rows = read_table(path)
     trials = int(header["trials"])
@@ -112,7 +129,7 @@ def plot(path: pathlib.Path = BASELINE, out_dir: pathlib.Path = OUT_DIR):
     # The sweep runs in matching, but area is what gets drawn, and the process
     # will not draw one below a minimum. Everything to the left of this is
     # reachable; everything to the right asks for a device that cannot be made.
-    min_area = min(sky130.CAP_MIN_AREA_MIM, sky130.CAP_MIN_AREA_VPP)
+    min_area = buildable_area()
     buildable = sigma_from_area(min_area, sky130.CAP_A_C) * PERCENT
 
     fig, axes = house.canvas(2, 2, size=YIELD_PANEL)

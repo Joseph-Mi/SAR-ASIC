@@ -89,9 +89,21 @@ def test_every_ideal_capacitor_is_its_branch_in_units():
     assert values == pytest.approx([UNIT_FARADS * m for m in analog.branch_multipliers(N_BITS)])
 
 
-def test_a_mim_unit_is_the_smallest_drawable_square():
+def test_the_block_draws_the_unit_the_process_facts_declare():
+    """That the block takes its unit from `tech` rather than carrying its own.
+
+    The name said `the smallest drawable square` and that was false twice over:
+    the declared unit is DD-16's choice, four times the smallest plate the
+    rules allow, and this assertion could not have told the difference anyway
+    -- `Mim`'s default side is derived from the same constant it is compared
+    against, so it is the wiring under test and not the size. Which is worth
+    testing, and is all this tests; the size is held to the process's own rules
+    in `tech`, where both ends of the comparison are not the same number.
+    """
     unit = analog.Mim()
     assert unit.side**2 == pytest.approx(sky130.CAP_MIN_AREA_MIM)
+    # The half that is not circular: whatever the choice, it has to be drawable.
+    assert unit.side >= sky130.MIM_WIDTH_MIN
     text = analog.subckt(N_BITS, unit)
     assert len(re.findall(rf"^Xu\w+ top \S+ {sky130.MIM} ", text, re.M)) == N_BITS + 1
 
