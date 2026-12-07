@@ -267,6 +267,27 @@ below is confirmed against a real layout rather than the models' default
 junction geometry, this is reopened. Nothing downstream depends on the value
 except through this constant.
 
+**The floor the constant is not is now a separate quantity, and tested.** This
+decision rests on the process stating no minimum *area* for the MiM, only a
+1.0 um minimum width -- which was read once and then repeated in prose, a
+docstring and a test name without anything checking it. Both running decks are
+now asserted to state no `capm` area rule, with met3's and met4's own area
+rules as the control that proves the search works, and the smallest drawable
+plate is `sky130.mim_min_area()`, the width rule squared, which is a quarter of
+this constant. The test the comment here has been promising -- that the unit is
+held to a width rule rather than to a rule it invented -- exists.
+
+What it caught is that the yield figure was drawing the claim. Its boundary
+between matching an array can reach and matching it cannot was computed from
+`CAP_MIN_AREA_MIM`, so a committed panel declared unbuildable everything past
+0.26% when the real floor is 0.47% -- a factor of 1.8, since matching goes as
+the root of area, and most of the range the sizing argument happens in. The
+line is `plots.buildable_area()` now, each flavour by its own kind of rule, and
+a test disagrees with it. The VPP's own 3.24 um2 turned out to be right and
+merely unverified: that device is not parametric but a menu of fixed drawn
+sizes, so its smallest shipped cell is its floor, and a minimum area is a real
+quantity there and a category error here.
+
 **Three wrong answers preceded this one, and the pattern is worth more than
 the conclusion.** First 1.0 um, from reading `unit_study`'s committed "area is
 the constraint" as a measurement -- it had a passing test, but the test
@@ -544,7 +565,7 @@ Two things that are easy to get wrong:
 ### A measurement has to be able to fail
 
 The recurring defect in this project is not a wrong circuit. It is a
-measurement that cannot report failure, and then reports a pass. Seven so
+measurement that cannot report failure, and then reports a pass. Nine so
 far, and every wrong conclusion the record has had to withdraw traces to one:
 
 | | Why it could not fail |
@@ -556,6 +577,8 @@ far, and every wrong conclusion the record has had to withdraw traces to one:
 | `threshold_study.locate` | the window never bracketed the answer, so it returned the window |
 | `threshold_study.locate`, again | it bisected every code in one batch, so each reading's predecessor was a jump of hundreds of LSB |
 | `corner_study.inputs_at` | the inverse: it reported a failure that was its own, because the acceptance's input-placement fix landed in one of the two places that needed it |
+| `test_a_mim_unit_is_the_smallest_drawable_square` | it compared `Mim`'s default side against the constant that default is derived from, so the size was never under test -- and the name asserted a floor the process does not state |
+| the MiM area search, first version | `[^"]` matches newlines, so it joined two distant quotes through 116 lines of unrelated rules and reported a MiM area rule the deck does not have |
 
 They do not look alike while you are writing them, and they all look like a
 pass afterwards. What they share is that the quantity reported is a property

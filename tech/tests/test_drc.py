@@ -398,6 +398,52 @@ def test_the_keep_away_is_the_one_both_decks_agree_on():
 
 
 @needs_pdk
+def test_neither_deck_states_a_minimum_area_for_the_mim():
+    """What DD-16's whole standing rests on, asserted instead of recalled.
+
+    `CAP_MIN_AREA_MIM` is named like a process floor and is not one: it is the
+    unit this project chose, four times the smallest plate the rules allow.
+    That is only true while the decks state no area rule for the device, which
+    was read once in a container and then repeated in prose, a docstring and a
+    test name -- the exact route by which this project has twice come to
+    believe something it had not checked.
+
+    The metal rules are the control. Both decks *do* state minimum areas for
+    met3 and met4, so the search that finds nothing for `capm` is a search
+    that works. Without that half this test would pass just as well against a
+    pattern that matches nothing at all.
+    """
+    # One line at a time: `[^"]` matches newlines, so a pattern written that
+    # way joins two distant quotes through every rule between them and reports
+    # a match 116 lines long. It did, on the first run of this test.
+    both = re.compile(r'"[^"\n]*(?:capm[^"\n]*area|area[^"\n]*capm)[^"\n]*"', re.I)
+    for deck, name in ((sky130.drc_klayout(), "klayout"), (sky130.drc_magic(), "magic")):
+        found = both.findall(deck.read_text())
+        assert not found, f"{name} now states a MiM area rule: reopen DD-16 -- {found}"
+    # The control: a pattern that matches nothing at all would pass above.
+    area = re.compile(r'"[^"\n]*(?:m3|m4)[^"\n]*area[^"\n]*"', re.I)
+    assert area.findall(sky130.drc_klayout().read_text()), "the area search has stopped working"
+
+
+@needs_pdk
+def test_the_declared_unit_is_a_plate_the_process_will_draw():
+    """The test the constant's own comment has been promising.
+
+    It says the unit `stays written as an area so that the test below holds it
+    to the rule it has to obey -- a minimum width -- rather than to a rule it
+    invented`. There was no such test. This is it: the drawn side against the
+    two rules that actually bound a plate, and the floor stated as the width
+    rule squared so that the distance between the choice and the limit is
+    visible rather than asserted.
+    """
+    assert sky130.mim_side() >= sky130.MIM_WIDTH_MIN
+    assert sky130.mim_side() <= sky130.MIM_SIDE_MAX
+    assert sky130.mim_min_area() == pytest.approx(sky130.MIM_WIDTH_MIN**2)
+    # And the gap DD-16 is spending, named so a future size change reads it.
+    assert sky130.CAP_MIN_AREA_MIM > sky130.mim_min_area()
+
+
+@needs_pdk
 def test_the_largest_plate_is_a_rule_our_own_drc_would_not_catch():
     """`capm.6` exists and neither running deck codes it, which is why the
     bound is declared and checked in arithmetic instead. Read from the deck
