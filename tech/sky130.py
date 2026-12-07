@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 import os
 import pathlib
+import re
 
 import numpy as np
 
@@ -58,13 +59,78 @@ def drc_klayout() -> pathlib.Path:
     return pdk() / "libs.tech/klayout/drc" / f"{pdk().name}_mr.drc"
 
 
+def fet_model(device: str) -> pathlib.Path:
+    """The model file the simulation resolves a core FET from.
+
+    The `continuous` tree, because that is the one `sky130.lib.spice`'s own
+    sections include -- the micro-binned `libs.ref` tree beside it is
+    superseded, and its FET has 1980 model cards against this one's 48. A
+    width bound read from the wrong tree is a different number.
+    """
+    return pdk() / "libs.tech/combined/continuous/models_fet" / f"{device}.spice"
+
+
+def device_symbol(device: str) -> pathlib.Path:
+    """The PDK's own schematic template for a device.
+
+    It is an authority and not a convenience: its `template` carries the
+    junction geometry a FET is netlisted with, as expressions, so both the
+    arithmetic and the extension in it can be read back rather than recalled.
+    """
+    return pdk() / "libs.tech/xschem/sky130_fd_pr" / f"{device.removeprefix('sky130_fd_pr__')}.sym"
+
+
+def vpp_models() -> list[pathlib.Path]:
+    """Every vertical-parallel-plate capacitor the process ships.
+
+    Unlike the MiM, which is parametric and bounded by a minimum *width*, the
+    VPP comes as a fixed menu of drawn sizes whose dimensions are in their own
+    names -- `cap_vpp_01p8x01p8` is 1.8 um square. So "the smallest VPP" is a
+    real quantity for this device and a category error for the other one.
+    """
+    spice = pdk() / "libs.ref/sky130_fd_pr/spice"
+    return sorted(spice.glob("sky130_fd_pr__cap_vpp_*.model.spice")) if spice.is_dir() else []
+
+
+#: A VPP's drawn size, as its own name states it: `02p4x04p6` is 2.4 by 4.6
+#: micrometres, the `p` standing in for the decimal point a filename cannot
+#: carry.
+VPP_SIZE = re.compile(r"cap_vpp_(\d+)p(\d+)x(\d+)p(\d+)_")
+
+
+def vpp_areas() -> dict[str, float]:
+    """Each shipped VPP's drawn area in square micrometres, by cell name."""
+    areas = {}
+    for path in vpp_models():
+        found = VPP_SIZE.search(path.name)
+        if found:
+            w = float(f"{found[1]}.{found[2]}")
+            h = float(f"{found[3]}.{found[4]}")
+            areas[path.name.removesuffix(".model.spice")] = w * h
+    return areas
+
+
 #: The narrowest core device the PDK draws and has a model for, in
 #: micrometres. Below it the simulator finds no model at all.
 W_MIN = 0.42
 
-#: The widest single finger to ask the models for. Their size bins cover a
-#: bounded range of widths; anything wider is drawn, and modelled, as parallel
-#: fingers of equal width.
+#: The widest single finger a device is split into before it is netlisted.
+#:
+#: This is a *choice*, and the comment here used to say it was a limit: that
+#: the models' bins cover a bounded range and anything wider is unmodelled.
+#: They are bounded, at rather over a thousand micrometres -- this value is a
+#: band edge, which is why it read like a bound. Measured: an nfet at the MSB
+#: switch's 512 um resolves a model and solves unsplit, and only past the
+#: widest band does it fail. `test_provenance` asserts the gap, so the claim
+#: cannot be re-made.
+#:
+#: Splitting is kept because a wide switch really is drawn as fingers, and the
+#: netlister's job is the device the layout will have. But it is not free and
+#: it is not yet decided at this width: each finger carries its own source and
+#: drain diffusions at the models' default geometry, where a drawn switch
+#: shares them between neighbours, and that is where the leakage study's
+#: superlinear exponent comes from. Settling it needs the drawn switch, so it
+#: is an open question and not a constant with a reason.
 W_FINGER_MAX = 5.0
 
 #: Capacitor matching coefficient, percent-micrometres.
