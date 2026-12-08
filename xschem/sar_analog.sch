@@ -6,9 +6,10 @@ S {}
 F {}
 E {}
 T {sar_analog -- the analog tile, as the digital half sees it.} -600 -340 0 0 0.4 0.4 {}
-T {Drawn: the comparator, the capacitor array and the phase generator.
-Not yet drawn: the sampling and conversion switches. Their netlists are in
-sim/analog.py and they arrive on the sheet as each one is laid out.
+T {Drawn: the comparator, the capacitor array, the phase generator and the
+top switch. Not yet drawn: the input switches and the conversion switches
+with their per-branch drivers. Their netlists are in sim/analog.py and they
+arrive on the sheet as each one is laid out.
 The ports below are the frozen interface (reference/interface.py) and are
 declared whether or not anything is wired to them yet.} -600 -300 0 0 0.25 0.25 {}
 T {bottom plates, waiting for their switches} -480 170 0 0 0.25 0.25 {}
@@ -47,7 +48,8 @@ C {lab_pin.sym} -180 -180 0 0 {name=lg3 lab=phi_top}
 C {lab_pin.sym} -180 -160 0 0 {name=lg4 lab=phi_bot}
 C {lab_pin.sym} -180 -140 0 0 {name=lg5 lab=phi_bot_n}
 C {lab_pin.sym} -180 -120 0 0 {name=lg6 lab=phi_conv}
-T {the phases, waiting for the switches they drive} -180 -100 0 0 0.25 0.25 {}
+T {phi_top goes to the top switch below; the other three are still
+waiting for the switches they drive} -180 -100 0 0 0.25 0.25 {}
 C {cap_array.sym} -330 30 0 0 {name=Xarray}
 C {lab_pin.sym} -480 -70 0 0 {name=la0 lab=b0}
 C {lab_pin.sym} -480 -50 0 0 {name=la1 lab=b1}
@@ -60,3 +62,10 @@ C {lab_pin.sym} -480 70 0 0 {name=la7 lab=b7}
 C {lab_pin.sym} -480 90 0 0 {name=la8 lab=b8}
 C {lab_pin.sym} -480 110 0 0 {name=la9 lab=b9}
 C {lab_pin.sym} -480 130 0 0 {name=la10 lab=bd}
+C {top_switch.sym} -30 150 0 0 {name=Xtopsw}
+C {lab_pin.sym} 120 150 0 0 {name=lt0 lab=top}
+C {lab_pin.sym} -180 150 0 0 {name=lt1 lab=phi_top}
+C {lab_pin.sym} -60 190 0 0 {name=lt2 lab=vcm}
+C {lab_pin.sym} 0 190 0 0 {name=lt3 lab=vss}
+T {the top switch: returns the plate to vcm while sampling, and DD-11's
+first phase to let go} -180 230 0 0 0.25 0.25 {}

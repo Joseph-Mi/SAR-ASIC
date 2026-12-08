@@ -587,6 +587,9 @@ GENERATOR_NAME = "phase_gen"
 TOP_SWITCH_NAME = "top_switch"
 GENERATOR = "Xphases"
 
+#: The top switch, as the tile's sheet names its instance.
+TOP_SWITCH = "Xtopsw"
+
 
 def terminals(n_bits: int = N_BITS) -> list[str]:
     """Every terminal, in declaration order, the bus expanded MSB first.

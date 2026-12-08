@@ -229,6 +229,26 @@ def test_the_generator_on_the_sheet_is_the_generators_own_sheet(netlisted):
 
 
 @needs_xschem
+def test_the_top_switch_is_wired_the_way_the_benches_are(netlisted):
+    """The one instance whose nets are not interchangeable by inspection.
+
+    A MOS switch conducts both ways, so `top` and `vcm` swapped is a sheet
+    that draws identically and a circuit that dumps the switch's channel
+    charge on the driven node instead of the floating one -- which is the
+    whole of DD-11's reason for letting this switch go first, and which side
+    DD-13 has to shield. Checked as an order rather than as a set for the
+    reason `sar_analog.sym` was wrong once: an instance wires by position.
+    """
+    assert instance(netlisted, analog.TOP_SWITCH) == analog.top_switch_terminals()
+
+
+@needs_xschem
+def test_the_top_switch_on_the_sheet_is_the_top_switchs_own_sheet(netlisted):
+    """The instance resolves to the drawing that is held to the netlist."""
+    assert netlisted.count(f".subckt {analog.TOP_SWITCH_NAME} ") == 1
+
+
+@needs_xschem
 def test_nothing_floats_but_the_switches_that_are_not_drawn_yet(netlisted):
     """Every internal net reaches something at both ends, or is named here.
 
@@ -242,10 +262,16 @@ def test_nothing_floats_but_the_switches_that_are_not_drawn_yet(netlisted):
 
     What is left are the two halves of the switches that are missing: the
     array's bottom plates, which reach their branch and nothing else, and the
-    phases, which reach the generator that makes them and nothing they drive.
-    The top plate is no longer among them, and neither is `sample`, which is
-    this check tightening by itself as blocks arrive. When the switches are
-    drawn this set is empty and that is the assertion to leave behind.
+    phases that still drive nothing. The top plate is no longer among them,
+    nor `sample`, and nor `phi_top` since the top switch arrived -- which is
+    this check tightening by itself as blocks appear. When the switches are
+    all drawn this set is empty and that is the assertion to leave behind.
+
+    `phi_top` is subtracted from the phases by naming the switch that reads
+    it rather than the net, so that drawing the next switch moves this
+    expectation on its own and a phase that quietly stopped being driven
+    still fails. The generator's other three outputs wait on the input
+    switches and on the conversion switches' drivers.
     """
     once = {
         net
@@ -253,7 +279,8 @@ def test_nothing_floats_but_the_switches_that_are_not_drawn_yet(netlisted):
         if count == 1 and net not in _ports(netlisted)
     }
     plates = set(analog.array_terminals()) - {analog.COMPARATOR_NETS["inn"]}
-    phases = set(analog.generator_terminals()) - {"vdd", "vss", "sample"}
+    driven = set(analog.top_switch_terminals())
+    phases = set(analog.generator_terminals()) - {"vdd", "vss", "sample"} - driven
     assert once == plates | phases
 
 
