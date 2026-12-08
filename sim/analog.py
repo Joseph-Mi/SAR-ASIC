@@ -337,6 +337,37 @@ def generator_devices(scheme: NonOverlap | None = None) -> list[str]:
     return _generator(NonOverlap() if scheme is None else scheme)
 
 
+def top_switch_terminals() -> list[str]:
+    """The top switch's boundary, in the order its symbol declares it.
+
+    The device's own terminal order -- drain, gate, source, bulk -- because
+    this block *is* one device and any other order would be a second opinion
+    about it. Frozen for the reason every boundary here is frozen: a SPICE
+    instance wires by position, so a symbol whose pins were ordered by where
+    they looked best would tie the plate to the phase and draw correctly
+    doing it.
+
+    `top` and `vcm` are the two it connects and are not interchangeable even
+    though a MOS switch conducts both ways: the plate is the floating node
+    and `vcm` is driven, which is what decides where the channel charge goes
+    when it opens (DD-11) and which side the layout must shield (DD-13).
+    """
+    return ["top", "phi_top", "vcm", "vss"]
+
+
+def top_switch_devices(scheme: Gapped | NonOverlap | None = None) -> list[str]:
+    """The top switch itself, as the benches build it.
+
+    Here under a name rather than only inside `subckt` for the same reason
+    `generator_devices` is: its sheet is netlisted back and compared against
+    these very lines, so what the drawing is held to has to be what is
+    simulated rather than a second statement of it.
+    """
+    sampling = NonOverlap() if scheme is None else scheme
+    sw = sampling.switches
+    return [sampling.devices.nmos("top", "top", "phi_top", "vcm", "vss", sw.w_top, sw.length)]
+
+
 def _generator(scheme: NonOverlap) -> list[str]:
     """Three phases from `sample`, each able to change only after the one it
     must follow has finished, because it takes that one's own line as input.
@@ -549,6 +580,11 @@ ARRAY = "Xarray"
 #: The phase generator as a block, the same way: its own subcircuit's name,
 #: and the name the tile's sheet gives its one instance.
 GENERATOR_NAME = "phase_gen"
+
+#: The top switch, which is one transistor and still its own block: it is
+#: the device DD-11 orders every other phase around and the one DD-13's top
+#: plate hangs on, so it is drawn, laid out and extracted on its own.
+TOP_SWITCH_NAME = "top_switch"
 GENERATOR = "Xphases"
 
 
@@ -728,7 +764,7 @@ def subckt(
         else:
             lines += _generator(sampling)
             converting = level("phi_conv")
-        lines.append(dev.nmos("top", "top", "phi_top", "vcm", "vss", sw.w_top, sw.length))
+        lines += top_switch_devices(sampling)
     if isinstance(sampling, NonOverlap):
         # No ideal conversion level here: with real drivers the switches read
         # the line through logic of their own, so a copy of it as a number
