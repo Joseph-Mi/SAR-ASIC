@@ -2032,6 +2032,19 @@ Lives entirely in the digital half, costs near-zero area:
 5. Programmable conversion clock.
 6. Single-shot and continuous modes with a ready flag.
 
+**These are characterization DFT, and the initials are shared with a
+discipline this chip has none of.** Everything above exists so a person on a
+bench can measure INL, DNL and comparator offset on a part that already
+works, and so firmware can calibrate offset in the field. *Manufacturing*
+DFT -- scan, ATPG, compression, MBIST -- exists to prove a fabricated die
+carries no fabrication defect, in milliseconds, on a tester, over a volume
+where test time is a cost. There is no scan chain, no fault model and no
+memory to BIST anywhere in this tree, and at Tiny Tapeout volumes none of it
+pays for itself. `docs/dft.md` lists what could be added anyway and what each
+one would teach, with the pin and area budget counted; the two cheapest cost
+the die nothing, and one of them is already half-measured in the off-switch
+leakage finding.
+
 ---
 
 ## Repo conventions
