@@ -27,6 +27,17 @@ on:
   # By hand as well. Six hours of simulation is not something to debug by
   # waiting a week between attempts.
   workflow_dispatch:
+  # And whenever this file itself changes, on any branch. A workflow nothing
+  # exercises until its scheduled hour is a workflow whose first run is
+  # unattended, and `workflow_dispatch` cannot be used to rehearse it: GitHub
+  # offers that button only for workflows already on the default branch, so a
+  # change to this file is unrunnable until it is merged. Scoped to this path
+  # because the measurement does not depend on the rest of the tree -- it
+  # reads the committed instrument, and a change to that is what the schedule
+  # is for.
+  push:
+    paths:
+      - '.github/workflows/thresholds.yml'
 
 permissions:
   contents: read
@@ -197,6 +208,16 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # Unconditionally, and whatever the diff says. A run from a branch
+      # opens no pull request (below), so without this the only copy of a
+      # six-hour measurement would be inside a job that has ended.
+      - name: Keep the regenerated table
+        uses: actions/upload-artifact@v4
+        with:
+          name: threshold-baseline
+          path: sim/threshold_baseline.txt
+          if-no-files-found: error
+
       - name: Has it moved?
         id: moved
         run: |
@@ -213,6 +234,9 @@ jobs:
               echo '```diff'
               git diff -- sim/threshold_baseline.txt
               echo '```'
+              echo
+              echo 'Download it from the **threshold-baseline** artifact.'
+              echo 'A pull request is opened only by a run on the default branch.'
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
@@ -220,8 +244,15 @@ jobs:
       # regeneration supersedes the last one rather than adding to it. The
       # pull request is opened only if one is not already open, so an
       # unreviewed drift keeps its thread instead of spawning a new one weekly.
+      # Only from the default branch. Run from a feature branch -- which is
+      # how this file gets rehearsed -- a drift branch cut from here would
+      # carry that branch's own unmerged work into a pull request about the
+      # table, and its diff would be against the wrong baseline. There the
+      # artifact above is the output.
       - name: Open a pull request
-        if: steps.moved.outputs.changed == 'true'
+        if: >-
+          ${{ steps.moved.outputs.changed == 'true'
+          && github.ref_name == github.event.repository.default_branch }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
