@@ -16,6 +16,25 @@ of Vcm, and there the error is nearly constant: measured end to end it moves
 measures a real quantity that is not the one deciding codes, and reading it as
 though it were cost this project a wrong diagnosis and two wrong fixes.
 
+The quantity it is read for, beyond the thresholds themselves, is the *bend*
+at full scale -- `error(1023) - error(512)`. Mid-scale is what a one-point
+field calibration removes, so what is left at the top of the range is the
+part no calibration reaches, and at a whole LSB of it the top code is
+unreachable. It is the thinnest margin anywhere in the block, and it earned
+that reputation from a figure taken on generic BSIM4 devices: 0.73 LSB,
+1.36x. On sky130 at its worst corner it is 0.20 LSB and about 5x, so the
+thin number was never a number for this chip. One digit, because re-running
+this on another machine moved two of the sky130 rows by three and four
+counts of the bisection's own bracket -- `law_clock` is measured from the
+circuit each run, and the bend follows it.
+
+The generic block is still run, as a control and labelled one. The sky130
+bend at tt is four counts of this search's own final bracket, and this
+project has twice believed a small number that was an instrument reporting
+itself -- so a row where the same search, codes and grid read ninety-five
+counts is what distinguishes "the circuit is good" from "the ruler is
+blunt". See `CONTROL`.
+
 Expensive: every bisection round is a batch of closed-loop conversions with
 transistor switches and the controller compiled into the deck. It is a
 committed artifact for that reason, and `make thresholds` regenerates it.
@@ -24,12 +43,13 @@ committed artifact for that reason, and `make thresholds` regenerates it.
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import pathlib
 
 import cosim
 import loop
-from bench import SKY130_CORNERS, Block, at_corner
+from bench import DESIGNED, NOMINAL_TEMP, SKY130_CORNERS, Block, Corner, at_corner
 from interface import N_BITS
 from measure import first_trial_error, law_clock
 from ngspice import BATCH
@@ -39,6 +59,18 @@ from sweep import EDGE_OFFSET_LSB, VREF, lsb
 REPO = next(p for p in pathlib.Path(__file__).resolve().parents if (p / "pyproject.toml").exists())
 CONTROLLER = REPO / "hdl" / "rtl" / "sar_fsm.v"
 BASELINE = pathlib.Path(__file__).with_name("threshold_baseline.txt")
+
+#: Where a single row's measurement is kept until the table is assembled.
+#:
+#: The sweep is six independent measurements run one after another, and the
+#: whole of it used to be held in memory and written once at the end -- so a
+#: run killed in its sixth hour left nothing at all, which is what a laptop
+#: closing does to it. A row is the unit that is actually atomic: its clock,
+#: its offset and its thresholds all come from one process measuring one
+#: block, and no row reads anything from another. So each row may be measured
+#: on its own and kept, which makes the sweep restartable and lets the rows
+#: run at the same time.
+PARTS = pathlib.Path("build/thresholds-parts")
 
 #: How far either side of the model's threshold the search starts, in LSB.
 #: Wider than the short loop's bench uses, because the offset at the slow
@@ -84,7 +116,59 @@ CODES = (1, 64, 128, 256, 512, 768, 896, 1000, 1023)
 #: instead of averaging over an instrument that is still moving.
 SETTLE = 3
 
+#: The code the bend is read at, the code it is referred to, and where a
+#: code is lost.
+#:
+#: Mid-scale is the reference because that is the point a one-point field
+#: calibration is taken at (DFT mode 4), so subtracting it is what the part
+#: itself will do. What is left at full scale is therefore the error no
+#: calibration through mid-scale can remove -- INL at the top of the range,
+#: and a code is unreachable at a whole LSB of it. Graded against 1.0 rather
+#: than the half-LSB budget for that reason: half an LSB is what a code is
+#: allowed to be *wrong* by, a whole one is where it stops existing.
+FULL, MID, LOST = (1 << N_BITS) - 1, 1 << (N_BITS - 1), 1.0
+
+#: The generic designed block, measured beside the sky130 corners as a
+#: control rather than as a corner.
+#:
+#: It is not a figure for this chip and must never be read as one: generic
+#: BSIM4 is not the process being taped out, and quoting its bend as the
+#: design's margin is exactly the error this study's finding carried for
+#: three weeks. What it is for is the opposite question -- whether the
+#: sky130 column is a measurement at all.
+#:
+#: The bend at tt is 0.0313 LSB against a final bracket of 0.0078, which is
+#: four counts. A small number out of a bounded search is the shape this
+#: project has been fooled by more than once: it is indistinguishable from a
+#: search that cannot see the quantity, and `locate` has reported its own
+#: window before. On these devices the same search, the same codes and the
+#: same grid read 0.74 LSB -- ninety-five counts -- so the instrument
+#: demonstrably responds to a bend of this kind when one is in front of it,
+#: and the sky130 rows are small because the circuit is good rather than
+#: because the ruler is blunt.
+#:
+#: It is also the only measurement that holds DD-18's shape claim, which is a
+#: separate result: the pre-driver module reads 0.6992 LSB here against this
+#: one's 0.7383, so the per-branch drivers added 5.6% to the bend and did not
+#: create it.
+CONTROL = Corner("generic", DESIGNED.supplies.vdd, NOMINAL_TEMP)
+
+#: Every row of the table: the corners, then the control.
+ROWS = (*SKY130_CORNERS, CONTROL)
+
 COLUMNS = ("corner", "vdd", "temp", "caps", "code", "loop_lsb", "model_lsb", "error_lsb")
+
+SUMMARY_COLUMNS = (
+    "corner",
+    "vdd",
+    "temp",
+    "caps",
+    "clock_ns",
+    "offset_lsb",
+    "residual_lsb",
+    "bend_lsb",
+    "bend_margin",
+)
 
 
 def locate(
@@ -206,10 +290,22 @@ def model_threshold(k: int, n_bits: int = N_BITS) -> float:
     )
 
 
-def sweep(workdir: pathlib.Path, library, corners=SKY130_CORNERS) -> list[dict]:
+def block_at(corner: Corner) -> Block:
+    """The block one row is measured on: the control's devices, or a corner's.
+
+    Dispatched here and nowhere else because the control's whole value is
+    being the *same instrument* pointed at different devices. A second
+    construction of the block beside this one is a second experiment, which
+    is the reason `at_corner` was moved into `bench` in the first place -- a
+    figure of a slightly different block is worse than no figure.
+    """
+    return DESIGNED if corner.process == CONTROL.process else at_corner(corner)
+
+
+def sweep(workdir: pathlib.Path, library, corners=ROWS) -> list[dict]:
     rows = []
     for corner in corners:
-        block = at_corner(corner)
+        block = block_at(corner)
         step = lsb(N_BITS, VREF)
         clock = law_clock(workdir, block, EDGE_OFFSET_LSB * step)
         # Centred on this corner's own offset, so the window brackets what is
@@ -226,6 +322,7 @@ def sweep(workdir: pathlib.Path, library, corners=SKY130_CORNERS) -> list[dict]:
                     "temp": corner.temp,
                     "caps": corner.caps,
                     "code": k,
+                    "clock_ns": clock * 1e9,
                     "loop_lsb": found[k],
                     "model_lsb": model_threshold(k),
                     "error_lsb": found[k] - model_threshold(k),
@@ -244,43 +341,258 @@ def residual_after_offset(rows: list[dict], corner: str, caps: str) -> float:
     the calibration removes.
     """
     here = [r for r in rows if r["corner"] == corner and r["caps"] == caps]
-    mid = next(r["error_lsb"] for r in here if r["code"] == 2 ** (N_BITS - 1))
+    mid = next(r["error_lsb"] for r in here if r["code"] == MID)
     return max(abs(r["error_lsb"] - mid) for r in here)
 
 
-def format_table(rows: list[dict]) -> str:
+def bend(rows: list[dict], corner: str, caps: str) -> float:
+    """The error at full scale that a calibration through mid-scale leaves.
+
+    `error(FULL) - error(MID)`, in LSB, which is the quantity the finding
+    this study closes is about. Distinct from `residual_after_offset` in a
+    way worth stating, because the two were conflated once: that is the
+    *worst* departure from mid-scale anywhere in the sweep, graded against
+    the half-LSB budget, while this is the departure at one end, graded
+    against a whole LSB because that is where the code stops existing.
+
+    Signed on purpose. A positive bend widens the top step and a negative
+    one narrows it, and only the narrowing direction loses a code -- the same
+    asymmetry DD-17 found in the gradient, where a one-sided sweep measured
+    the gentle half and passed a placement that scraps wafers. The margin
+    below takes the magnitude; this returns what was measured.
+    """
+    here = {r["code"]: r["error_lsb"] for r in rows if r["corner"] == corner and r["caps"] == caps}
+    return here[FULL] - here[MID]
+
+
+def summarise(rows: list[dict]) -> list[dict]:
+    """One row a corner: the conditions it was measured at and what it cost.
+
+    The clock is in here because the table claimed `law_clock per corner`
+    without ever recording the values, so nothing could check the artifact
+    against its own stated condition without re-running it -- and the
+    finding this study closes went wrong in exactly that gap, by attributing
+    the acceptance's 225 ns clock to this sweep, which has never used it.
+    A committed measurement states the setting it was taken at.
+    """
+    out = []
+    for key in dict.fromkeys((r["corner"], r["caps"]) for r in rows):
+        corner, caps = key
+        here = [r for r in rows if r["corner"] == corner and r["caps"] == caps]
+        shape = bend(rows, corner, caps)
+        out.append(
+            {
+                "corner": corner,
+                "vdd": here[0]["vdd"],
+                "temp": here[0]["temp"],
+                "caps": caps,
+                "clock_ns": here[0]["clock_ns"],
+                "offset_lsb": next(r["error_lsb"] for r in here if r["code"] == MID),
+                "residual_lsb": residual_after_offset(rows, corner, caps),
+                "bend_lsb": shape,
+                "bend_margin": LOST / abs(shape) if shape else math.inf,
+            }
+        )
+    return out
+
+
+def _section(columns: tuple[str, ...], rows: list[dict]) -> list[str]:
     """Fixed-width and fixed-precision, because this file is diffed."""
-    widths = {c: max(len(c), len("-0.000000")) for c in COLUMNS}
-    out = [
-        f"# bits={N_BITS} window={WINDOW} resolution={RESOLUTION} clock=law_clock per corner",
-        "  ".join(c.rjust(widths[c]) for c in COLUMNS),
-    ]
+    widths = {c: max(len(c), len("-0.000000")) for c in columns}
+    out = ["  ".join(c.rjust(widths[c]) for c in columns)]
     for r in rows:
         cells = []
-        for c in COLUMNS:
+        for c in columns:
             v = r[c]
             cell = v if isinstance(v, str) else f"{v:d}" if isinstance(v, int) else f"{v:.6f}"
             cells.append(cell.rjust(widths[c]))
         out.append("  ".join(cells))
+    return out
+
+
+def format_table(rows: list[dict]) -> str:
+    """The located thresholds, then what they come to per corner."""
+    out = [
+        f"# bits={N_BITS} window={WINDOW} resolution={RESOLUTION} clock=law_clock per corner",
+        "# `generic` is a control and not a corner: generic BSIM4 devices are not",
+        "# the process being taped out, and its bend is not this design's margin.",
+        "# It is here because the bend at tt is four counts of this search's own",
+        "# final bracket, and a small number out of a bounded search cannot be",
+        "# told from a search that is blind to the quantity. See `CONTROL`.",
+        "",
+        "--- thresholds located ---",
+        *_section(COLUMNS, rows),
+        "",
+        "--- per corner: what the thresholds come to ---",
+        "# offset_lsb   the error at mid-scale, which the field removes (DFT mode 4)",
+        "# residual_lsb the worst departure from mid-scale anywhere: budget 0.5 LSB",
+        "# bend_lsb     the departure at full scale, which no mid-scale calibration",
+        "#              removes: a code is lost at 1.0, and bend_margin is 1.0/|bend|",
+        *_section(SUMMARY_COLUMNS, summarise(rows)),
+    ]
     return "\n".join(out) + "\n"
+
+
+def row_identity(corner: Corner) -> dict:
+    """Which row of the table a part file claims to be.
+
+    Written into the part and compared on merge, so a part left over from a
+    different corner set cannot be read as this one. The index alone would
+    not catch it: `ROWS` is a tuple whose order is free to change.
+    """
+    return {
+        "process": corner.process,
+        "vdd": corner.vdd,
+        "temp": corner.temp,
+        "caps": corner.caps,
+    }
+
+
+def row_settings() -> dict:
+    """The settings every row of one table has to share.
+
+    These are exactly what the artifact's own header states, which is why
+    they are checked rather than assumed: a table assembled from parts taken
+    at two resolutions would carry one `resolution=` over rows measured at
+    two, and the header would be a lie about some of them. The whole point of
+    recording a condition is that something can disagree with it.
+    """
+    return {
+        "n_bits": N_BITS,
+        "window": WINDOW,
+        "resolution": RESOLUTION,
+        "settle": SETTLE,
+        "codes": list(CODES),
+    }
+
+
+def part_path(parts: pathlib.Path, index: int) -> pathlib.Path:
+    return parts / f"row-{index:02d}.json"
+
+
+def measure_row(workdir: pathlib.Path, parts: pathlib.Path, index: int) -> None:
+    """Measure one row of the table and keep it.
+
+    `workdir` must be this row's own: the controller is compiled into it, and
+    two rows sharing one would race over the build and over the decks.
+    """
+    corner = ROWS[index]
+    workdir.mkdir(parents=True, exist_ok=True)
+    library = cosim.build(CONTROLLER, workdir / "rtl", {"N_BITS": N_BITS})
+    rows = sweep(workdir, library, corners=(corner,))
+    parts.mkdir(parents=True, exist_ok=True)
+    body = {
+        "index": index,
+        "corner": row_identity(corner),
+        "settings": row_settings(),
+        "rows": rows,
+    }
+    part_path(parts, index).write_text(json.dumps(body, indent=1) + "\n")
+    print(f"-> {part_path(parts, index)}", flush=True)
+
+
+def merge_rows(parts: pathlib.Path) -> list[dict]:
+    """Every row's own measurement, in `ROWS` order, or a refusal saying why.
+
+    Splitting the sweep by corner is sound because a row is wholly one run.
+    What would not be sound is a table that looks whole and is not, so this
+    refuses a missing row rather than writing the rows it has -- a five-row
+    table in the committed format is indistinguishable from a six-row one
+    unless something counts them, and the pessimistic row could be the
+    absent one.
+    """
+    want = row_settings()
+    rows: list[dict] = []
+    missing = []
+    for index, corner in enumerate(ROWS):
+        path = part_path(parts, index)
+        if not path.exists():
+            missing.append(f"{index} ({corner.process}/{corner.temp}C/{corner.caps})")
+            continue
+        part = json.loads(path.read_text())
+        if part["corner"] != row_identity(corner):
+            raise AssertionError(
+                f"{path} was measured on {part['corner']} and row {index} of this "
+                f"corner set is {row_identity(corner)}. The parts are from a "
+                "different corner set; delete them and measure again."
+            )
+        if part["settings"] != want:
+            raise AssertionError(
+                f"{path} was measured at {part['settings']} and this module now "
+                f"states {want}. Rows taken at different settings cannot share "
+                "one table: its header states the settings once. Delete the "
+                "parts and measure again."
+            )
+        rows.extend(part["rows"])
+    if missing:
+        raise AssertionError(
+            f"{len(missing)} of {len(ROWS)} rows have no measurement under {parts}: "
+            + ", ".join(missing)
+            + ". Measure them with `make thresholds ARGS='--rows <i> --work "
+            "build/thresholds-<i>'` -- each row is about eighty minutes."
+        )
+    return rows
+
+
+def write_table(rows: list[dict], out: pathlib.Path) -> None:
+    table = format_table(rows)
+    out.write_text(table)
+    print(table, end="")
+    for row in summarise(rows):
+        which = "control" if row["corner"] == CONTROL.process else "corner "
+        print(
+            f"{which} {row['corner']}/{row['caps']}: "
+            f"{row['residual_lsb']:.4f} LSB survives a one-point calibration, "
+            f"bend {row['bend_lsb']:+.4f} LSB ({row['bend_margin']:.2f}x to a lost code)"
+        )
+    print(f"-> {out}")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--work", type=pathlib.Path, default=pathlib.Path("build/thresholds"))
     parser.add_argument("--out", type=pathlib.Path, default=BASELINE)
+    parser.add_argument(
+        "--parts",
+        type=pathlib.Path,
+        default=PARTS,
+        help="where a single row's measurement is kept (see --rows and --merge)",
+    )
+    parser.add_argument(
+        "--rows",
+        help="measure only these rows of the table, by index, comma separated, "
+        "and keep each under --parts instead of writing the table. Give each "
+        "its own --work. --list prints the indices",
+    )
+    parser.add_argument(
+        "--merge",
+        action="store_true",
+        help="assemble the table from the rows kept under --parts, refusing "
+        "any that are missing or were measured at other settings",
+    )
+    parser.add_argument("--list", action="store_true", help="print the rows and their indices")
     args = parser.parse_args()
 
+    if args.list:
+        for index, corner in enumerate(ROWS):
+            which = "control" if corner.process == CONTROL.process else "corner "
+            print(f"{index}  {which}  {corner.process}/{corner.temp}C/{corner.caps}")
+        return
+
+    if args.merge:
+        write_table(merge_rows(args.parts), args.out)
+        return
+
+    if args.rows is not None:
+        for index in [int(i) for i in args.rows.split(",")]:
+            measure_row(args.work, args.parts, index)
+        return
+
+    # No row selected: the whole sweep in one process, which is what
+    # `make thresholds` has always meant.
     args.work.mkdir(parents=True, exist_ok=True)
     library = cosim.build(CONTROLLER, args.work / "rtl", {"N_BITS": N_BITS})
-    rows = sweep(args.work, library)
-    table = format_table(rows)
-    args.out.write_text(table)
-    print(table, end="")
-    for corner in SKY130_CORNERS:
-        left = residual_after_offset(rows, corner.process, corner.caps)
-        print(f"{corner.process}/{corner.caps}: {left:.4f} LSB survives a one-point calibration")
-    print(f"-> {args.out}")
+    write_table(sweep(args.work, library), args.out)
 
 
 if __name__ == "__main__":
