@@ -1418,19 +1418,33 @@ Delete each one when it is fixed.
   (`sim/threshold_baseline.txt`, `make thresholds`):
 
   ```
-    corner            bend LSB   margin to a lost code
-    tt                 0.0313      32.0x
-    ss 125 high        0.0391      25.6x
-    ss -40 typical     0.0078     128.0x
-    ff -40 low         0.0156      64.0x
-    ff 125 typical     0.1719       5.8x   <- the worst silicon corner
-    generic (control)  0.7383       1.35x  <- not this process
+    corner            bend LSB   margin to a lost code   clock ns
+    tt                 0.0313      32.0x                   112.99
+    ss 125 high        0.0625      16.0x                   224.11
+    ss -40 typical     0.0078     128.0x                   181.92
+    ff -40 low         0.0156      64.0x                    91.46
+    ff 125 typical     0.2031       4.9x   <- worst silicon 117.12
+    generic (control)  0.7344       1.36x  <- not this one  137.41
   ```
 
-  So the process being taped out has 5.8x at its worst corner. The 1.35x was
-  generic BSIM4, which overstates this curvature by 4.3x against sky130's
-  worst corner and by 24x at tt.
+  So the process being taped out has about 5x at its worst corner. The
+  control's 1.36x was generic BSIM4, which overstates this curvature by 3.6x
+  against sky130's worst corner and by 23x at tt.
 
+  **And the figure is quoted to about one significant digit on purpose,
+  because that is how well it reproduces.** The same code, the same corner
+  set and the same grid, run twice on different machines, moved `ss/125`
+  from 0.0391 to 0.0625 LSB and `ff/125` from 0.1719 to 0.2031 -- three and
+  four counts of the search's own 0.0078 LSB bracket, which is a 17% move in
+  the margin the design is graded on. The cause is visible now and was not
+  before: `law_clock` is *measured* from the circuit each run, and `ss/125`'s
+  came out 223.98 ns one time and 224.11 the other, while `tt`'s was
+  identical to five digits both times and so was its bend. So the clock is
+  the free variable and the bend follows it at the corners where the second
+  settling path matters. The older rows cannot be checked this way at all,
+  because that artifact did not record its clocks -- which is the whole
+  reason `clock_ns` is a column, demonstrated by the first run that had it.
+  Anything quoting this margin to three digits is quoting the run.
   **The clock was never the difference, and the finding said it was.** This
   text claimed the sky130 sweep might be hiding the bend at "225 ns,
   over-settled". `threshold_study` has never run at 225 ns: it derives
@@ -1458,7 +1472,7 @@ Delete each one when it is fixed.
   against 0.7383, so the drivers added 5.6% to the bend and did not create
   it.
 
-  **What stays open, at 5.8x rather than 1.35x.** The mechanism is still
+  **What stays open, at about 5x rather than 1.35x.** The mechanism is still
   unidentified, and the eliminations stand: not the reference pin
   (2.7-4.9 ns against a 137 ns clock; `r_vref = 0` moves a threshold
   0.063 LSB), not the offset (flat to 0.0078 LSB from code 64 to 896, and
@@ -1471,12 +1485,12 @@ Delete each one when it is fixed.
   (`docs/sar-primer.md`), and that margin is thinnest at slow devices, low
   supply and cold. If that were the bend, the ss/-40 row -- slow devices at
   0.9*VDD and the coldest temperature -- would be the worst of them.
-  It is the *best* row, by 22x over ff/125. So the bend is not the input
+  It is the *best* row, by 26x over ff/125. So the bend is not the input
   switch's drive.
 
   **What the ordering does track is temperature and fast devices**, which is
-  the leakage signature: 0.0078 at ss/-40 against 0.0391 at ss/125, and
-  0.0156 at ff/-40 against 0.1719 at ff/125 -- about 5x and 11x for
+  the leakage signature: 0.0078 at ss/-40 against 0.0625 at ss/125, and
+  0.0156 at ff/-40 against 0.2031 at ff/125 -- about 8x and 13x for
   temperature alone, with ff above ss at both. That is the same corner
   dependence, in the same direction, as DD-16's off-switch leakage, whose
   own worst case is ff/125 at exactly this operating point: the top code,
@@ -1486,7 +1500,7 @@ Delete each one when it is fixed.
   **It does not yet add up quantitatively, which is why this is a hypothesis
   and not a cause.** Over the same two corners the leak at today's 8 um
   switch goes 1.4489 pA to 649.5692 pA, a factor of 448, while the bend goes
-  5.5x. So leakage cannot be the whole of it unless it is a small term
+  6.5x. So leakage cannot be the whole of it unless it is a small term
   riding on something flatter. What the agreement in *direction* buys is
   that the cross-check this finding has always asked for is now the first
   thing to run rather than one idea among several, and the bend is the

@@ -280,7 +280,10 @@ jobs:
           record is built on:
 
           - the per-corner **bend** and its margin to a lost code, against
-            5.8x at `ff/125` and the control's 1.35x
+            about 5x at `ff/125` and the control's 1.36x. A few counts of the
+            0.0078 LSB bracket is ordinary run-to-run movement, because
+            `law_clock` is measured from the circuit; a change in the shape
+            of the column is not
           - the **clock** each row was taken at, which is that corner's own
             `law_clock` and is a committed column for the reason the previous
             version of this table was not trustworthy

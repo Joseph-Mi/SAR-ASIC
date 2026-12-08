@@ -21,9 +21,12 @@ at full scale -- `error(1023) - error(512)`. Mid-scale is what a one-point
 field calibration removes, so what is left at the top of the range is the
 part no calibration reaches, and at a whole LSB of it the top code is
 unreachable. It is the thinnest margin anywhere in the block, and it earned
-that reputation from a figure taken on generic BSIM4 devices: 0.74 LSB,
-1.35x. On sky130 at its worst corner it is 0.17 LSB and 5.8x, so the thin
-number was never a number for this chip.
+that reputation from a figure taken on generic BSIM4 devices: 0.73 LSB,
+1.36x. On sky130 at its worst corner it is 0.20 LSB and about 5x, so the
+thin number was never a number for this chip. One digit, because re-running
+this on another machine moved two of the sky130 rows by three and four
+counts of the bisection's own bracket -- `law_clock` is measured from the
+circuit each run, and the bend follows it.
 
 The generic block is still run, as a control and labelled one. The sky130
 bend at tt is four counts of this search's own final bracket, and this
