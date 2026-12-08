@@ -565,7 +565,7 @@ Two things that are easy to get wrong:
 ### A measurement has to be able to fail
 
 The recurring defect in this project is not a wrong circuit. It is a
-measurement that cannot report failure, and then reports a pass. Nine so
+measurement that cannot report failure, and then reports a pass. Ten so
 far, and every wrong conclusion the record has had to withdraw traces to one:
 
 | | Why it could not fail |
@@ -579,6 +579,7 @@ far, and every wrong conclusion the record has had to withdraw traces to one:
 | `corner_study.inputs_at` | the inverse: it reported a failure that was its own, because the acceptance's input-placement fix landed in one of the two places that needed it |
 | `test_a_mim_unit_is_the_smallest_drawable_square` | it compared `Mim`'s default side against the constant that default is derived from, so the size was never under test -- and the name asserted a floor the process does not state |
 | the MiM area search, first version | `[^"]` matches newlines, so it joined two distant quotes through 116 lines of unrelated rules and reported a MiM area rule the deck does not have |
+| the full-scale bend finding | it named a clock its own instrument has never used -- 225 ns, which is the acceptance's -- so the experiment it asked for had already been run, and the artifact stated `law_clock per corner` without the values, so nothing could check it against its own condition |
 
 They do not look alike while you are writing them, and they all look like a
 pass afterwards. What they share is that the quantity reported is a property
@@ -601,6 +602,21 @@ of the instrument rather than of the circuit. So:
   column, a number that is exactly the setting -- all of these have been real
   here. The `gmin` sweep in the leakage finding is this rule applied to a
   solver floor; the window check above is the same rule applied to a search.
+- **A committed artifact states the setting it was taken at, not the name of
+  the rule that chose it.** `threshold_baseline.txt` said `clock=law_clock
+  per corner` for months and never said what those clocks were, so a reader
+  -- including this one -- could attribute a different bench's 225 ns to it
+  and nothing in the repository could disagree. A named policy is not a
+  recorded condition: the policy can be read correctly and still applied to
+  the wrong artifact. The clock is a column now.
+- **A control is what makes a small number a measurement.** A bounded search
+  that reports four counts of its own final bracket is indistinguishable
+  from a search blind to the quantity, and the fix is not a tighter grid but
+  a row where the same instrument reads a large number. The generic device
+  library is that row for the bend; `gmin` was it for the leakage. Keep the
+  control committed beside the result, labelled as a control -- the
+  temptation is to delete it because it is not a figure for the chip, which
+  is exactly backwards.
 - **A gate and the artifact drawn from it are one experiment, or they are two
   results.** `corner_study` draws what the corner acceptance asserts, and for
   a while it placed its inputs the way the acceptance had placed them *before*
@@ -1383,31 +1399,99 @@ Delete each one when it is fixed.
   on every bit. What it cost is the ordering finding below, and what it
   leaves open is the wire half of the `set_load` figure.
 
-- **At full scale the generic block bends by 0.74 LSB, which is its thinnest
-  margin anywhere.** A code is lost at 1.0, so 1.35x -- against 32x for every
-  other code in the sweep, whose worst deviation from mid-scale is 0.0156 LSB.
-  Measured on the generic designed block at its own law clock
-  (`build/dacdrv/shape.py`); DD-18 is not the cause, since the same
-  measurement on the pre-change module reads 0.6992 LSB and 1.43x.
+- ~~**At full scale the generic block bends by 0.74 LSB, which is its
+  thinnest margin anywhere.**~~ Withdrawn: 1.35x was never a margin for this
+  chip, and the answer had been sitting in a committed file for weeks. What
+  kept it from being read is worth more than the finding was, because the
+  finding misdescribed its own instrument.
 
-  **What it is has not been identified, and the obvious candidate is wrong.**
-  It is not the reference pin recovering: that was measured at 2.7-4.9 ns
-  against a 137 ns clock, and `r_vref = 0` moves a threshold 0.063 LSB. Nor
-  is it the offset, which is flat to 0.0078 LSB from code 64 to 896 and is
-  removed in the field anyway. Whatever it is appears only in the top code,
-  where every branch sits at the reference and the top plate is furthest from
-  Vcm -- which is also where the top switch conducts and where DD-16's
-  leakage finding puts its worst case. Those two want checking against each
-  other.
+  **The quantity.** `bend = error(1023) - error(512)`, in LSB
+  (`threshold_study.bend`). Mid-scale is where a one-point field calibration
+  is taken (DFT mode 4), so subtracting it is what the part itself will do,
+  and what is left at the top of the range is the error no calibration
+  reaches -- INL at full scale. Graded against a whole LSB rather than the
+  half-LSB budget because half an LSB is what a code may be *wrong* by and a
+  whole one is where it stops existing. Signed, because only a narrowing top
+  step loses a code; DD-17 learned that on the gradient.
 
-  **It has never been measured with sky130 devices**, which is the gap that
-  matters most: every figure here is generic BSIM4, and the committed
-  sky130 table (`sim/threshold_baseline.txt`) probes code 1000 and 1023 but
-  reads the bend as 0.039 LSB at tt and 0.227 at ff/125 -- an order of
-  magnitude smaller. Either the generic devices overstate it or the sky130
-  sweep's clock (225 ns, over-settled) hides it. Settle that before treating
-  1.35x as the number, because the two measurements disagree by 3x and only
-  one of them is of the process being taped out.
+  **What it reads, same instrument throughout**
+  (`sim/threshold_baseline.txt`, `make thresholds`):
+
+  ```
+    corner            bend LSB   margin to a lost code
+    tt                 0.0313      32.0x
+    ss 125 high        0.0391      25.6x
+    ss -40 typical     0.0078     128.0x
+    ff -40 low         0.0156      64.0x
+    ff 125 typical     0.1719       5.8x   <- the worst silicon corner
+    generic (control)  0.7383       1.35x  <- not this process
+  ```
+
+  So the process being taped out has 5.8x at its worst corner. The 1.35x was
+  generic BSIM4, which overstates this curvature by 4.3x against sky130's
+  worst corner and by 24x at tt.
+
+  **The clock was never the difference, and the finding said it was.** This
+  text claimed the sky130 sweep might be hiding the bend at "225 ns,
+  over-settled". `threshold_study` has never run at 225 ns: it derives
+  `law_clock` per corner -- the *harsh* clock -- which the code does at
+  `sweep()` and the table's own header says. 225 ns belongs to the corner
+  acceptance, a different bench. Both figures were already at their own law
+  clock, so there was no confound to resolve and the experiment this finding
+  asked for had already been run.
+
+  **And it is one instrument, not two.** `build/dacdrv/shape.py` imports
+  `locate` from `threshold_study`, centres on the same measured offset,
+  bisects on the same grid and defines the bend the same way, so the two
+  numbers differ in the device library and in nothing else. That is what
+  makes the comparison worth committing rather than discarding.
+
+  **The generic row is kept, as a labelled control.** sky130's tt bend is
+  0.0313 LSB against a final bracket of 0.0078 -- four counts. A small
+  number out of a bounded search is a shape this project has believed twice
+  and been wrong twice (`locate` returning its own window; the leakage run
+  returning `gmin`), so a row where the same search reads ninety-five counts
+  is what separates "the circuit is good" from "the ruler is blunt".
+  `test_the_control_sees_a_bend_the_sky130_rows_do_not` fails if that
+  distinction is ever lost. It also carries DD-18's shape claim, which is a
+  separate result and generic-only: the pre-driver module reads 0.6992 LSB
+  against 0.7383, so the drivers added 5.6% to the bend and did not create
+  it.
+
+  **What stays open, at 5.8x rather than 1.35x.** The mechanism is still
+  unidentified, and the eliminations stand: not the reference pin
+  (2.7-4.9 ns against a 137 ns clock; `r_vref = 0` moves a threshold
+  0.063 LSB), not the offset (flat to 0.0078 LSB from code 64 to 896, and
+  removed in the field).
+
+  **A third candidate is now dead too, and the corner ordering is what kills
+  it.** The obvious mechanism for an error at one end of the range is the
+  input switch running out of drive there -- an NMOS passes worst at the top
+  of the range, which is the whole argument for the transmission gate
+  (`docs/sar-primer.md`), and that margin is thinnest at slow devices, low
+  supply and cold. If that were the bend, the ss/-40 row -- slow devices at
+  0.9*VDD and the coldest temperature -- would be the worst of them.
+  It is the *best* row, by 22x over ff/125. So the bend is not the input
+  switch's drive.
+
+  **What the ordering does track is temperature and fast devices**, which is
+  the leakage signature: 0.0078 at ss/-40 against 0.0391 at ss/125, and
+  0.0156 at ff/-40 against 0.1719 at ff/125 -- about 5x and 11x for
+  temperature alone, with ff above ss at both. That is the same corner
+  dependence, in the same direction, as DD-16's off-switch leakage, whose
+  own worst case is ff/125 at exactly this operating point: the top code,
+  where every branch sits at the reference, the top plate is furthest from
+  Vcm and the off top switch has the most across it.
+
+  **It does not yet add up quantitatively, which is why this is a hypothesis
+  and not a cause.** Over the same two corners the leak at today's 8 um
+  switch goes 1.4489 pA to 649.5692 pA, a factor of 448, while the bend goes
+  5.5x. So leakage cannot be the whole of it unless it is a small term
+  riding on something flatter. What the agreement in *direction* buys is
+  that the cross-check this finding has always asked for is now the first
+  thing to run rather than one idea among several, and the bend is the
+  loop-level observable it would show up in. Both want the extracted switch
+  at M7, so this is the natural regression target for that extraction.
 - ~~**Array pitch vs analog strip height.**~~ Answered, and it binds. The
   rules are read now, and a square array plus a dummy ring comes to 97.00 um
   on a side, 99.68 once unrelated metal is held off the plates, against a
