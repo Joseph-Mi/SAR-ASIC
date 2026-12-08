@@ -17,6 +17,7 @@ one code 0.69 LSB from its neighbours where the settled answer is 0.38.
 
 from __future__ import annotations
 
+import json
 import math
 
 import pytest
@@ -181,8 +182,16 @@ RESOLVED = 10
 
 
 def baseline() -> tuple[list[dict], list[dict]]:
-    """The committed table, as its two sections' rows."""
-    sections, current = {}, None
+    """The committed table, as its two sections' rows.
+
+    It says what is wrong with the file rather than failing on the shape of
+    the parse. A table written before this module's sections existed reads as
+    zero sections here, and `not enough values to unpack` names neither the
+    file nor the reason -- which is the whole complaint this study just
+    withdrew a finding over: a failure has to say what it saw.
+    """
+    sections: dict[str, list[dict]] = {}
+    current = columns = None
     for line in threshold_study.BASELINE.read_text().splitlines():
         if line.startswith("---"):
             current, columns = line.strip("- "), None
@@ -193,6 +202,14 @@ def baseline() -> tuple[list[dict], list[dict]]:
             columns = line.split()
         else:
             sections[current].append(dict(zip(columns, line.split(), strict=True)))
+    if len(sections) != 2:
+        raise AssertionError(
+            f"{threshold_study.BASELINE} has {len(sections)} sections and this "
+            f"module expects two ({sorted(sections) or 'none found'}). A table "
+            "written before the per-corner summary existed has only the located "
+            "thresholds and carries no clock, bend or control row. Regenerate "
+            "it with `make thresholds` -- it needs the PDK and takes hours."
+        )
     located, summary = sections.values()
     return located, summary
 
@@ -280,3 +297,103 @@ def test_the_control_sees_a_bend_the_sky130_rows_do_not():
     assert float(control["bend_margin"]) < min(
         float(r["bend_margin"]) for r in summary if r["corner"] != CONTROL.process
     ), "the control is no longer the pessimistic row, which is what it is for"
+
+
+def fabricate(parts, index, settings=None, corner=None):
+    """One row's part file, with no circuit run.
+
+    What these tests are about is the assembly, not the measurement: whether
+    six rows measured apart come back as one table, and whether a table that
+    is not whole can be written. Both are answerable from fabricated rows,
+    and the real ones cost eighty minutes each.
+    """
+    here = threshold_study.ROWS[index]
+    rows = [
+        {
+            "corner": here.process,
+            "vdd": here.vdd,
+            "temp": here.temp,
+            "caps": here.caps,
+            "code": k,
+            "clock_ns": 100.0 + index,
+            "loop_lsb": float(k) - 0.5,
+            "model_lsb": float(k),
+            "error_lsb": -0.5,
+        }
+        for k in threshold_study.CODES
+    ]
+    body = {
+        "index": index,
+        "corner": corner or threshold_study.row_identity(here),
+        "settings": settings or threshold_study.row_settings(),
+        "rows": rows,
+    }
+    threshold_study.part_path(parts, index).write_text(json.dumps(body))
+
+
+def test_the_rows_measured_apart_assemble_into_the_whole_table(tmp_path):
+    """Six independent runs are one table, in the corner set's own order.
+
+    A row is the unit that is atomic: its clock, its offset and its
+    thresholds all come from one process measuring one block, and no row
+    reads anything from another. That is what makes measuring them apart --
+    and at the same time -- the same experiment as measuring them in
+    sequence, which a split finer than a row would not be.
+    """
+    for index in range(len(threshold_study.ROWS)):
+        fabricate(tmp_path, index)
+    rows = threshold_study.merge_rows(tmp_path)
+    assert len(rows) == len(threshold_study.ROWS) * len(threshold_study.CODES)
+    assert [r["corner"] for r in rows[:: len(threshold_study.CODES)]] == [
+        c.process for c in threshold_study.ROWS
+    ], "the merged rows are not in the corner set's order"
+
+
+def test_a_table_missing_a_row_is_refused_rather_than_written(tmp_path):
+    """The failure this mechanism could introduce, and the guard against it.
+
+    A five-row table in the committed format is indistinguishable from a
+    six-row one unless something counts them -- and the row most likely to be
+    missing is the slowest, which is the pessimistic one. So a merge that
+    wrote what it had would quietly publish a table whose worst corner is
+    absent, which is the shape of every failure this project has had to
+    withdraw: a result that is a property of the run rather than the circuit.
+    """
+    for index in range(len(threshold_study.ROWS)):
+        fabricate(tmp_path, index)
+    threshold_study.part_path(tmp_path, 4).unlink()
+    with pytest.raises(AssertionError, match="no measurement"):
+        threshold_study.merge_rows(tmp_path)
+
+
+def test_rows_measured_at_different_settings_do_not_share_a_table(tmp_path):
+    """The artifact states its settings once, so every row must share them.
+
+    This is the rule the withdrawn bend finding was a lesson in: a committed
+    table said `clock=law_clock per corner` and nothing could check a row
+    against it. A header stating one resolution over rows bisected at two
+    would be the same defect with a different column, so the settings travel
+    with each row and a disagreement is refused.
+    """
+    for index in range(len(threshold_study.ROWS)):
+        fabricate(tmp_path, index)
+    coarse = threshold_study.row_settings() | {"resolution": RESOLUTION * 4}
+    fabricate(tmp_path, 2, settings=coarse)
+    with pytest.raises(AssertionError, match="settings"):
+        threshold_study.merge_rows(tmp_path)
+
+
+def test_a_part_measured_on_another_corner_is_refused(tmp_path):
+    """The index is not what identifies a row, because the order is free.
+
+    `ROWS` is a tuple this module may reorder or extend, so parts left under
+    the directory from an earlier corner set would be read into the wrong
+    rows by index alone -- a table of real measurements attributed to the
+    wrong corners, which is worse than no table.
+    """
+    for index in range(len(threshold_study.ROWS)):
+        fabricate(tmp_path, index)
+    wrong = threshold_study.row_identity(threshold_study.ROWS[3]) | {"temp": 125}
+    fabricate(tmp_path, 3, corner=wrong)
+    with pytest.raises(AssertionError, match="corner set"):
+        threshold_study.merge_rows(tmp_path)

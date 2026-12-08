@@ -40,6 +40,7 @@ committed artifact for that reason, and `make thresholds` regenerates it.
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import pathlib
 
@@ -55,6 +56,18 @@ from sweep import EDGE_OFFSET_LSB, VREF, lsb
 REPO = next(p for p in pathlib.Path(__file__).resolve().parents if (p / "pyproject.toml").exists())
 CONTROLLER = REPO / "hdl" / "rtl" / "sar_fsm.v"
 BASELINE = pathlib.Path(__file__).with_name("threshold_baseline.txt")
+
+#: Where a single row's measurement is kept until the table is assembled.
+#:
+#: The sweep is six independent measurements run one after another, and the
+#: whole of it used to be held in memory and written once at the end -- so a
+#: run killed in its sixth hour left nothing at all, which is what a laptop
+#: closing does to it. A row is the unit that is actually atomic: its clock,
+#: its offset and its thresholds all come from one process measuring one
+#: block, and no row reads anything from another. So each row may be measured
+#: on its own and kept, which makes the sweep restartable and lets the rows
+#: run at the same time.
+PARTS = pathlib.Path("build/thresholds-parts")
 
 #: How far either side of the model's threshold the search starts, in LSB.
 #: Wider than the short loop's bench uses, because the offset at the slow
@@ -417,17 +430,110 @@ def format_table(rows: list[dict]) -> str:
     return "\n".join(out) + "\n"
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--work", type=pathlib.Path, default=pathlib.Path("build/thresholds"))
-    parser.add_argument("--out", type=pathlib.Path, default=BASELINE)
-    args = parser.parse_args()
+def row_identity(corner: Corner) -> dict:
+    """Which row of the table a part file claims to be.
 
-    args.work.mkdir(parents=True, exist_ok=True)
-    library = cosim.build(CONTROLLER, args.work / "rtl", {"N_BITS": N_BITS})
-    rows = sweep(args.work, library)
+    Written into the part and compared on merge, so a part left over from a
+    different corner set cannot be read as this one. The index alone would
+    not catch it: `ROWS` is a tuple whose order is free to change.
+    """
+    return {
+        "process": corner.process,
+        "vdd": corner.vdd,
+        "temp": corner.temp,
+        "caps": corner.caps,
+    }
+
+
+def row_settings() -> dict:
+    """The settings every row of one table has to share.
+
+    These are exactly what the artifact's own header states, which is why
+    they are checked rather than assumed: a table assembled from parts taken
+    at two resolutions would carry one `resolution=` over rows measured at
+    two, and the header would be a lie about some of them. The whole point of
+    recording a condition is that something can disagree with it.
+    """
+    return {
+        "n_bits": N_BITS,
+        "window": WINDOW,
+        "resolution": RESOLUTION,
+        "settle": SETTLE,
+        "codes": list(CODES),
+    }
+
+
+def part_path(parts: pathlib.Path, index: int) -> pathlib.Path:
+    return parts / f"row-{index:02d}.json"
+
+
+def measure_row(workdir: pathlib.Path, parts: pathlib.Path, index: int) -> None:
+    """Measure one row of the table and keep it.
+
+    `workdir` must be this row's own: the controller is compiled into it, and
+    two rows sharing one would race over the build and over the decks.
+    """
+    corner = ROWS[index]
+    workdir.mkdir(parents=True, exist_ok=True)
+    library = cosim.build(CONTROLLER, workdir / "rtl", {"N_BITS": N_BITS})
+    rows = sweep(workdir, library, corners=(corner,))
+    parts.mkdir(parents=True, exist_ok=True)
+    body = {
+        "index": index,
+        "corner": row_identity(corner),
+        "settings": row_settings(),
+        "rows": rows,
+    }
+    part_path(parts, index).write_text(json.dumps(body, indent=1) + "\n")
+    print(f"-> {part_path(parts, index)}", flush=True)
+
+
+def merge_rows(parts: pathlib.Path) -> list[dict]:
+    """Every row's own measurement, in `ROWS` order, or a refusal saying why.
+
+    Splitting the sweep by corner is sound because a row is wholly one run.
+    What would not be sound is a table that looks whole and is not, so this
+    refuses a missing row rather than writing the rows it has -- a five-row
+    table in the committed format is indistinguishable from a six-row one
+    unless something counts them, and the pessimistic row could be the
+    absent one.
+    """
+    want = row_settings()
+    rows: list[dict] = []
+    missing = []
+    for index, corner in enumerate(ROWS):
+        path = part_path(parts, index)
+        if not path.exists():
+            missing.append(f"{index} ({corner.process}/{corner.temp}C/{corner.caps})")
+            continue
+        part = json.loads(path.read_text())
+        if part["corner"] != row_identity(corner):
+            raise AssertionError(
+                f"{path} was measured on {part['corner']} and row {index} of this "
+                f"corner set is {row_identity(corner)}. The parts are from a "
+                "different corner set; delete them and measure again."
+            )
+        if part["settings"] != want:
+            raise AssertionError(
+                f"{path} was measured at {part['settings']} and this module now "
+                f"states {want}. Rows taken at different settings cannot share "
+                "one table: its header states the settings once. Delete the "
+                "parts and measure again."
+            )
+        rows.extend(part["rows"])
+    if missing:
+        raise AssertionError(
+            f"{len(missing)} of {len(ROWS)} rows have no measurement under {parts}: "
+            + ", ".join(missing)
+            + ". Measure them with `make thresholds ARGS='--rows <i> --work "
+            "build/thresholds-<i>'` -- each row is about eighty minutes."
+        )
+    return rows
+
+
+def write_table(rows: list[dict], out: pathlib.Path) -> None:
     table = format_table(rows)
-    args.out.write_text(table)
+    out.write_text(table)
     print(table, end="")
     for row in summarise(rows):
         which = "control" if row["corner"] == CONTROL.process else "corner "
@@ -436,7 +542,54 @@ def main() -> None:
             f"{row['residual_lsb']:.4f} LSB survives a one-point calibration, "
             f"bend {row['bend_lsb']:+.4f} LSB ({row['bend_margin']:.2f}x to a lost code)"
         )
-    print(f"-> {args.out}")
+    print(f"-> {out}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--work", type=pathlib.Path, default=pathlib.Path("build/thresholds"))
+    parser.add_argument("--out", type=pathlib.Path, default=BASELINE)
+    parser.add_argument(
+        "--parts",
+        type=pathlib.Path,
+        default=PARTS,
+        help="where a single row's measurement is kept (see --rows and --merge)",
+    )
+    parser.add_argument(
+        "--rows",
+        help="measure only these rows of the table, by index, comma separated, "
+        "and keep each under --parts instead of writing the table. Give each "
+        "its own --work. --list prints the indices",
+    )
+    parser.add_argument(
+        "--merge",
+        action="store_true",
+        help="assemble the table from the rows kept under --parts, refusing "
+        "any that are missing or were measured at other settings",
+    )
+    parser.add_argument("--list", action="store_true", help="print the rows and their indices")
+    args = parser.parse_args()
+
+    if args.list:
+        for index, corner in enumerate(ROWS):
+            which = "control" if corner.process == CONTROL.process else "corner "
+            print(f"{index}  {which}  {corner.process}/{corner.temp}C/{corner.caps}")
+        return
+
+    if args.merge:
+        write_table(merge_rows(args.parts), args.out)
+        return
+
+    if args.rows is not None:
+        for index in [int(i) for i in args.rows.split(",")]:
+            measure_row(args.work, args.parts, index)
+        return
+
+    # No row selected: the whole sweep in one process, which is what
+    # `make thresholds` has always meant.
+    args.work.mkdir(parents=True, exist_ok=True)
+    library = cosim.build(CONTROLLER, args.work / "rtl", {"N_BITS": N_BITS})
+    write_table(sweep(args.work, library), args.out)
 
 
 if __name__ == "__main__":

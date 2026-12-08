@@ -1,0 +1,267 @@
+name: thresholds
+
+# Regenerate the committed threshold table and open a pull request if it moved.
+#
+# The table is a committed artifact because measuring it costs hours: six
+# corners, each eight bisection rounds of twenty-eight closed-loop conversions
+# with the controller compiled into the deck. PR CI therefore reads the table
+# and never regenerates it, which is the right trade -- but it leaves exactly
+# one thing unwatched, and this workflow is that thing. A device model, a
+# netlister fix or a sizing change can move these thresholds while every test
+# on the table keeps passing, because those tests check the table's own
+# internal claims and not whether it still describes the circuit.
+#
+# It never commits to main. The baseline is the kind of result the discipline
+# in CLAUDE.md says a person reads before it enters the record, so a change
+# arrives as a pull request with the diff to read.
+
+on:
+  schedule:
+    # Friday 07:00 UTC is 02:00 EST, inside the overnight window this is for.
+    # GitHub's cron carries no timezone and does not follow DST, so this is
+    # 03:00 local through the summer; the window is wide enough not to care.
+    # Note also that GitHub disables a scheduled workflow after sixty days
+    # without repository activity, which stops this silently rather than
+    # loudly -- if a quiet spell is expected, run it by hand once.
+    - cron: '0 7 * * 5'
+  # By hand as well. Six hours of simulation is not something to debug by
+  # waiting a week between attempts.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # One regeneration at a time, and never cancel one in flight: an overlapping
+  # run is six hours of runner apiece for the same answer, and cancelling the
+  # older one throws away corners that have already been measured.
+  group: thresholds
+  cancel-in-progress: false
+
+jobs:
+  # Which rows exist is `threshold_study.ROWS` and nothing else. Hardcoding the
+  # indices here would be a second definition to fix, and a corner added to the
+  # set would simply never be measured -- `merge_rows` would catch it, but as a
+  # missing row rather than as one nobody attempted.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      rows: ${{ steps.rows.outputs.rows }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      # `--list` needs no PDK and no simulator: it prints the corner set.
+      - name: Read the corner set
+        id: rows
+        run: |
+          make thresholds ARGS="--list" PYTHON=python3 | tee /dev/stderr \
+            | awk '$1 ~ /^[0-9]+$/ {print $1}' \
+            | jq -R 'tonumber' | jq -s -c . > rows.json
+          rows=$(cat rows.json)
+          [ "$rows" != "[]" ] || { echo "the corner set is empty" >&2; exit 1; }
+          echo "rows=$rows" >> "$GITHUB_OUTPUT"
+
+  # One corner per job, which is what makes this fit at all: six corners in one
+  # job is some ten hours against a hosted runner's six-hour limit, and a
+  # single corner is about ninety minutes.
+  #
+  # The split is sound because a row is wholly one measurement -- its clock,
+  # its offset and its thresholds all come from one process measuring one
+  # block, and no row reads anything from another. A split finer than a row
+  # would not be: a table stating a clock measured in a different run from the
+  # thresholds beside it is the defect that got the full-scale bend finding
+  # withdrawn. `threshold_study.merge_rows` enforces the boundary, refusing
+  # parts whose settings or corner identity disagree with this module's.
+  row:
+    needs: plan
+    strategy:
+      # One corner failing should not cost the other five their ninety minutes.
+      # The run still fails, because the merge refuses an incomplete table.
+      fail-fast: false
+      matrix:
+        row: ${{ fromJSON(needs.plan.outputs.rows) }}
+    runs-on: ubuntu-latest
+    # Above the measured ninety minutes with room for a slower runner and the
+    # image pull, and under the hosted limit so the job's own timeout is what
+    # trips rather than the platform's.
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Load tool versions
+        run: grep -E '^[A-Z0-9_]+=' versions.env >> "$GITHUB_ENV"
+
+      # The image is larger than a hosted runner's free disk. Same reasoning,
+      # and the same removals, as the analog job in ci.yml.
+      - name: Make room for the tool image
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune --all --force
+          df -h /
+          free -m
+
+      - name: Pull the pinned tool image
+        run: docker pull "hpretl/iic-osic-tools:${OSIC_TOOLS_TAG}"
+
+      - name: Build the image layer
+        run: make image
+
+      # ngspice reads *free* memory before allocating its output buffer and
+      # exits if it is short; unpacking a ~20 GB image leaves the runner with
+      # almost none free, reclaimable as page cache but not free. This matters
+      # more here than in ci.yml: a transient of this length is the biggest
+      # buffer anything in this repository asks for.
+      - name: Reclaim the pull's page cache
+        run: |
+          sync
+          sudo sh -c 'echo 3 > /proc/sys/vm/drop_caches' || true
+          free -m
+
+      # Its own --work, because the controller is compiled into it and two
+      # rows sharing one would race over the build and over the decks.
+      - name: Measure this corner
+        timeout-minutes: 200
+        run: |
+          sh scripts/in-image.sh make thresholds PYTHON=python3 \
+            ARGS="--rows ${{ matrix.row }} --work build/thresholds-${{ matrix.row }}"
+
+      # The whole directory rather than one computed filename: the part's name
+      # comes from `threshold_study.part_path` and reproducing that pattern
+      # here would be a second definition of it.
+      - name: Keep this row
+        uses: actions/upload-artifact@v4
+        with:
+          name: threshold-row-${{ matrix.row }}
+          path: build/thresholds-parts/
+          # A silent empty artifact would surface as a missing row at merge
+          # time, an hour and a half later, naming the wrong thing.
+          if-no-files-found: error
+
+  # Assembling and diffing needs numpy and this repository's Python, and no
+  # PDK and no simulator -- measured, by importing the module and merging a
+  # table with every PDK variable cleared. So it runs on a plain runner
+  # instead of pulling twenty gigabytes to spend thirty seconds.
+  merge:
+    needs: [plan, row]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Collect every row
+        uses: actions/download-artifact@v4
+        with:
+          pattern: threshold-row-*
+          merge-multiple: true
+          path: build/thresholds-parts
+
+      # Refuses a missing row, a part measured at other settings, and a part
+      # from another corner set. A table short of its pessimistic row looks
+      # exactly like a whole one unless something counts them.
+      - name: Assemble the table
+        run: make thresholds ARGS="--merge" PYTHON=python3 | tee build/merged.log
+
+      # Informative even when nothing moved, which is the common case: the
+      # run's own page carries the numbers, so reading them costs no download.
+      - name: Report what it measured
+        if: always()
+        run: |
+          {
+            echo '### Threshold table, regenerated'
+            echo
+            echo '```'
+            tail -n 20 build/merged.log 2>/dev/null || echo 'the merge did not run'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Has it moved?
+        id: moved
+        run: |
+          if git diff --quiet -- sim/threshold_baseline.txt; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "The committed table still describes the circuit." \
+              >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            {
+              echo
+              echo '### The table moved'
+              echo
+              echo '```diff'
+              git diff -- sim/threshold_baseline.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # A dedicated branch, force-pushed: nobody else writes it, and a week's
+      # regeneration supersedes the last one rather than adding to it. The
+      # pull request is opened only if one is not already open, so an
+      # unreviewed drift keeps its thread instead of spawning a new one weekly.
+      - name: Open a pull request
+        if: steps.moved.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          branch=thresholds/drift
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add sim/threshold_baseline.txt
+          cat > ../commit-msg.txt <<'MSG'
+          regenerate the threshold table
+
+          The scheduled regeneration measured thresholds that differ from the
+          committed table. Read the diff before merging: this file is what every
+          claim about the block's linearity is drawn from, so a change in it is a
+          change in the circuit, in the devices, or in the instrument.
+          MSG
+          git commit -F ../commit-msg.txt
+          git push --force origin "$branch"
+          cat > ../pr-body.md <<'BODY'
+          The scheduled regeneration measured a table that differs from the
+          committed one. The run's summary page carries the diff and the
+          per-corner numbers.
+
+          Worth checking before merging, because these are the quantities the
+          record is built on:
+
+          - the per-corner **bend** and its margin to a lost code, against
+            5.8x at `ff/125` and the control's 1.35x
+          - the **clock** each row was taken at, which is that corner's own
+            `law_clock` and is a committed column for the reason the previous
+            version of this table was not trustworthy
+          - whether the `generic` control still reads a bend the sky130 rows do
+            not. If it stopped, the search has lost the ability to resolve a
+            bend at all and the small numbers beside it mean nothing.
+          BODY
+          open=$(gh pr list --head "$branch" --state open --json number --jq 'length')
+          if [ "$open" -eq 0 ]; then
+            gh pr create --head "$branch" --base main \
+              --title "regenerate the threshold table" \
+              --body-file ../pr-body.md
+          else
+            echo "a pull request is already open for $branch; it has been updated"
+          fi
