@@ -435,6 +435,22 @@ thin at full scale was thin before. The one axis to watch is that this is
 the thinnest margin anywhere in the block, which is why it is an open
 finding below rather than a line here.
 
+**Do not reconcile the 0.7383 here with the 0.7344 in the committed
+`threshold_baseline.txt`.** They are the same quantity measured in two runs,
+and the committed one is not more correct -- it is differently timed. This pair was
+taken in one session against the module kept beside it, so the 5.6% is a
+*paired* result and substituting either half from another run destroys the
+only thing the comparison establishes. Which the two runs themselves show:
+every threshold away from the top agrees *exactly* -- 60.56262, 252.56262,
+508.57043, 892.58606 and the -3.4296 offset are the committed control row's
+figures to the digit -- and only code 1023 moves, by 0.0039 LSB. That is
+half of the search's 0.0078 bracket, and bisection cannot return half a
+bracket: `locate` has exactly one path that can, the early exit when an
+input's repeated readings straddle a code, which its docstring records as
+what the generic block's *top* transition does. So the least reproducible
+code in the sweep is the one the bend is measured at, by construction, and
+the figure to carry is the ratio rather than either endpoint.
+
 ---
 
 ## Environment
@@ -553,6 +569,35 @@ Two things that are easy to get wrong:
   PyYAML and no container packages, and a test that imports one has to skip
   rather than fail there (`pytest.importorskip`); check a new dependency
   against that job, not against the container, which has everything.
+- **The expensive measurements are committed artifacts, and a schedule is
+  what keeps them honest.** `threshold_baseline.txt` costs six corners of
+  closed-loop bisection to produce and half a second to check, so PR CI reads
+  it and never regenerates it -- which is the right trade and leaves exactly
+  one thing unwatched. The tests on a committed table check its *internal*
+  claims; none of them can notice that a device model, a netlister fix or a
+  sizing change has moved the circuit out from under it. The workflow
+  `thresholds.yml` is that check: Friday 02:00, a matrix over
+  `threshold_study.ROWS`, and a pull request when the numbers move. It never
+  commits -- the baseline is what every linearity claim is drawn from.
+  Four things about it that were decided by measuring rather than guessing.
+  **One corner per job**, because a corner is ninety minutes and fits a
+  hosted runner's six-hour cap while six in sequence do not; the split is
+  sound because a row is wholly one measurement and `merge_rows` refuses
+  parts whose settings or corner identity disagree. **The matrix comes from
+  `ROWS`**, so a corner added to the set is measured rather than silently
+  skipped. **`plan` and `merge` run on a bare runner**, because the assembly
+  needs numpy and neither the PDK nor the simulator -- checked by importing
+  the module and merging a table with every PDK variable cleared -- so they
+  do not pay twenty gigabytes to spend three minutes. And **it runs on a push
+  that touches it**, because `workflow_dispatch` is offered only for
+  workflows already on the default branch: without that trigger its first
+  execution would be its first unattended one.
+  What its first run found is the reason to have it. Two rows moved three and
+  four counts of the bisection's own bracket against the committed figures --
+  17% of the margin the design is graded on -- because `law_clock` is
+  measured from the circuit every run. Nothing had changed in the circuit.
+  The lesson is in the bend finding below: a margin quoted to three digits
+  where it reproduces to one is quoting the run.
 - **`make verify-analog` is not the regression.** It is `sim/`. The controller
   running in ngspice, the formal proofs and the full-converter benches are
   behind `verify-integration`, `verify-formal` and `verify-unit`/`-system`,

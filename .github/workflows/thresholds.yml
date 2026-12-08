@@ -27,17 +27,13 @@ on:
   # By hand as well. Six hours of simulation is not something to debug by
   # waiting a week between attempts.
   workflow_dispatch:
-  # And whenever this file itself changes, on any branch. A workflow nothing
-  # exercises until its scheduled hour is a workflow whose first run is
-  # unattended, and `workflow_dispatch` cannot be used to rehearse it: GitHub
-  # offers that button only for workflows already on the default branch, so a
-  # change to this file is unrunnable until it is merged. Scoped to this path
-  # because the measurement does not depend on the rest of the tree -- it
-  # reads the committed instrument, and a change to that is what the schedule
-  # is for.
-  push:
-    paths:
-      - '.github/workflows/thresholds.yml'
+  # Deliberately no `push` trigger. There was one, scoped to this file, to
+  # rehearse the workflow before its first unattended run -- `workflow_
+  # dispatch` offers its button only for workflows already on the default
+  # branch, so until this is merged there is no other way to start it. It
+  # worked and it is gone, because the price of keeping it is that editing a
+  # comment in this file spends six jobs of ngspice. Once this is on the
+  # default branch, the button is how it runs out of turn.
 
 permissions:
   contents: read
