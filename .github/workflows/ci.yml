@@ -156,7 +156,14 @@ jobs:
     # above the sum of the steps' own, so that one level wedging trips the
     # step that wedged; this is what is left to bound the bill when several
     # do at once.
-    timeout-minutes: 180
+    #
+    # That invariant is asserted by `tests/test_ci.py` now, because it was
+    # false and said so here regardless: the steps' caps summed to 190
+    # against this 180 and had done since before the closed loop needed
+    # longer. A wedged level would therefore have taken the job rather than
+    # naming itself, which is the one thing these numbers exist to prevent,
+    # and nothing could notice because the claim was in a comment.
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
 
@@ -251,8 +258,27 @@ jobs:
         timeout-minutes: 80
         run: sh scripts/in-image.sh make verify-analog PYTHON=python3
 
+      # Measured at 59:56 of passing tests against a 60 minute cap, which is
+      # how this was found: every test passed and the step was killed four
+      # seconds after pytest finished, so the log reads as a pass and the run
+      # reads as a failure. Where it goes, from that run's own durations:
+      # 34 minutes in the five-corner acceptance, 24 in the two bisections
+      # that measure what the block and the latch add, and 2 in everything
+      # else. So two tests and one parametrisation are 97% of it.
+      #
+      # Raised rather than split. Splitting is the tempting fix and it is the
+      # one with a recorded failure behind it: `verify-analog` is a narrow
+      # level that a comparator sizing once gated on, which left the real
+      # latch on a floating top plate never run against it. A new target
+      # carved out of this one is another narrow level to gate on by mistake,
+      # and `PYTEST_REPORT` keys on the target name, so two runs of this
+      # target would also clobber each other's report and under-report the
+      # summary. Whether a 34 minute corner acceptance belongs on every pull
+      # request at all is the same question `thresholds.yml` answered with a
+      # schedule, and it is a decision about what a pull request guarantees
+      # rather than a timeout to retune.
       - name: Closed loop
-        timeout-minutes: 60
+        timeout-minutes: 100
         run: sh scripts/in-image.sh make verify-integration PYTHON=python3
 
       # The run's own page then answers where the time went, so finding out

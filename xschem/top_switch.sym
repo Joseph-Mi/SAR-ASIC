@@ -1,0 +1,24 @@
+v {xschem version=3.4.8RC file_version=1.3}
+K {type=subcircuit
+format="@name @pinlist @symname"
+spectre_format="@name ( @pinlist ) @symname"
+template="name=x1"
+}
+V {}
+S {}
+E {}
+T {@symname} -63 -6 0 0 0.3 0.3 {}
+T {@name} 135 -32 0 0 0.2 0.2 {}
+P 4 5 130 -20 -130 -20 -130 20 130 20 130 -20 {}
+B 5 147.5 -2.5 152.5 2.5 {name=top dir=inout}
+L 4 150 0 130 0 {}
+T {top} 125 -4 0 1 0.2 0.2 {}
+B 5 -152.5 -2.5 -147.5 2.5 {name=phi_top dir=in}
+L 4 -150 0 -130 0 {}
+T {phi_top} -125 -4 0 0 0.2 0.2 {}
+B 5 -32.5 37.5 -27.5 42.5 {name=vcm dir=inout}
+L 4 -30 40 -30 20 {}
+T {vcm} -26 6 0 0 0.2 0.2 {}
+B 5 27.5 37.5 32.5 42.5 {name=vss dir=inout}
+L 7 30 40 30 20 {}
+T {vss} 34 6 0 0 0.2 0.2 {}

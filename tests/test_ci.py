@@ -1,0 +1,75 @@
+"""The workflow's own timeouts, against the rule they are chosen by.
+
+A step's timeout exists so that one level wedging trips *that step* and
+names itself, leaving the job's own limit to bound the bill when several
+wedge at once. That only works while the job's limit is above the sum of its
+steps', and in the analog job it was not: the caps summed to 190 minutes
+against a 180 minute job, so a wedged level would have taken the whole job
+and named nothing. The claim was written in a comment beside the number,
+which is why it could be false for months -- the same reason the MiM's area
+rule and the corner sections came to be believed here.
+"""
+
+from __future__ import annotations
+
+import pathlib
+
+import pytest
+
+yaml = pytest.importorskip("yaml")
+
+#: The repository root, found the way the prose test finds it.
+REPO = pathlib.Path(__file__).resolve().parents[1]
+
+WORKFLOWS = REPO / ".github" / "workflows"
+
+#: GitHub cancels a job on a hosted runner at six hours whatever the file
+#: says, so a limit above this is not a limit.
+HOSTED_CAP_MINUTES = 360
+
+
+def workflows() -> list[pathlib.Path]:
+    return sorted(WORKFLOWS.glob("*.yml"))
+
+
+def test_there_are_workflows_to_check():
+    """So that a move or a rename reads as a failure and not as a clean run."""
+    assert workflows(), f"no workflows under {WORKFLOWS}"
+
+
+@pytest.mark.parametrize("path", workflows(), ids=lambda p: p.name)
+def test_a_job_outlives_the_sum_of_its_steps(path):
+    """Each job's own limit is above the sum of its steps'.
+
+    Otherwise the job's limit is what trips and the run says only that the
+    job was too slow, not which level was. Jobs whose steps carry no limits
+    of their own are not in question: there is nothing to outlive.
+    """
+    spec = yaml.safe_load(path.read_text())
+    for name, job in (spec.get("jobs") or {}).items():
+        steps = sum(s.get("timeout-minutes", 0) for s in job.get("steps") or [])
+        if not steps:
+            continue
+        limit = job.get("timeout-minutes")
+        assert limit is not None, (
+            f"{path.name}: job {name} bounds its steps but not itself, so several "
+            f"wedging at once is unbounded"
+        )
+        assert limit > steps, (
+            f"{path.name}: job {name} allows {limit} min while its steps allow "
+            f"{steps}, so a wedged step cannot trip before the job does and the "
+            f"run names the job instead of the level"
+        )
+
+
+@pytest.mark.parametrize("path", workflows(), ids=lambda p: p.name)
+def test_no_limit_is_above_the_one_the_platform_enforces(path):
+    """A number above the hosted cap reads as a limit and is not one."""
+    spec = yaml.safe_load(path.read_text())
+    for name, job in (spec.get("jobs") or {}).items():
+        limit = job.get("timeout-minutes")
+        if limit is not None:
+            assert limit <= HOSTED_CAP_MINUTES, (
+                f"{path.name}: job {name} allows {limit} min, above the "
+                f"{HOSTED_CAP_MINUTES} the runner enforces"
+            )
