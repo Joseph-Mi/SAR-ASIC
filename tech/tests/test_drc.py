@@ -116,6 +116,19 @@ KLAYOUT_DECLARED = {
     "via3.2": sky130.VIA3_SPACING,
     "via3.4": sky130.VIA3_METAL3_ENCLOSURE,
     "via3.5": sky130.VIA3_METAL3_ENCLOSURE_CORNER,
+    # The substrate guard ring (DD-13). These are the ones the running deck
+    # states; the three it does not are in `MAGIC_DECLARED` and in
+    # `test_the_running_deck_states_no_licon_dimension` below.
+    "difftap.1_b": sky130.TAP_WIDTH_MIN,
+    "difftap.3": sky130.DIFFTAP_SPACING,
+    "li.1": sky130.LI_WIDTH_MIN,
+    "li.3": sky130.LI_SPACING,
+    "li.5": sky130.LI_LICON_ENCLOSURE,
+    "ct.1_a": sky130.MCON_SIDE,
+    "ct.2": sky130.MCON_SPACING,
+    "psdm.1": sky130.PSDM_SPACING,
+    "psdm.2": sky130.PSDM_WIDTH_MIN,
+    "licon.1": sky130.LICON_SIDE,
 }
 
 #: `m4.4a` is the reason this table grew rather than the tie. `METAL4_MIN_AREA`
@@ -136,6 +149,13 @@ KLAYOUT_DECLARED = {
 #: nothing computes from, to pin a disagreement that is not one, is two ways
 #: of being wrong at once.
 MAGIC_DECLARED = {
+    # The guard ring is the first structure here to need a contact outside a
+    # capacitor's plate. Both decks state the contact's width and agree; only
+    # Magic states the spacing between two of them and the tap's overhang of
+    # one, so those two are declared here alone.
+    "licon.1": sky130.LICON_SIDE,
+    "licon.2": sky130.LICON_SPACING,
+    "licon.5c": sky130.LICON_TAP_ENCLOSURE,
     "capm.1": sky130.MIM_WIDTH_MIN,
     "capm.2a": sky130.MIM_SPACING,
     "capm.3": sky130.MIM_PLATE_ENCLOSURE,
@@ -160,6 +180,7 @@ MAGIC_WIDE_DECLARED = {
 #: The minimum areas, which both decks state and which the array already
 #: depended on through `upper_pad_side`.
 KLAYOUT_AREA_DECLARED = {
+    "li.6": sky130.LI_AREA_MIN,
     "m3.6": sky130.METAL3_MIN_AREA,
     "m4.4a": sky130.METAL4_MIN_AREA,
 }
@@ -646,3 +667,69 @@ def test_the_upper_net_label_uses_the_process_label_purpose():
     path = sky130.pdk() / "libs.tech/klayout/tech" / f"{sky130.pdk().name}.lyp"
     layer, purpose = sky130.MIM_GDS_UPPER_LABEL
     assert f"<name>met4.label - {layer}/{purpose}</name>" in path.read_text()
+
+
+@needs_pdk
+def test_the_contact_rules_split_between_the_decks_as_declared():
+    """Which deck is each contact rule's authority, asserted rather than
+    assumed.
+
+    This is the third thing on this branch to be believed from a search that
+    found nothing. The first version of this test claimed the running deck
+    states no licon dimension at all, which is false -- it states `licon.1`,
+    across two lines, where a single-line grep does not see it. What it does
+    not state is the spacing between two contacts and the tap's overhang of
+    one, and those are the two the guard ring is sized by.
+
+    So the control here is `licon.1` itself: the same reader finds a licon
+    rule in the running deck, which is what makes the other two absences the
+    deck's silence rather than the pattern's.
+    """
+    klayout, magic = klayout_rules(), magic_rules()
+    assert klayout["licon.1"] == pytest.approx(magic["licon.1"])
+    for rule in ("licon.2", "licon.5c"):
+        assert rule in magic, f"{sky130.drc_magic().name} states no {rule}"
+        assert rule not in klayout, (
+            f"{sky130.drc_klayout().name} now states {rule}; declare it in KLAYOUT_DECLARED too"
+        )
+
+
+def test_the_tap_is_sized_by_its_own_overhang_and_not_lis():
+    """The mistake `guard_ring_width` made, pinned so it cannot come back.
+
+    `li.5` and `licon.5c` are both an overhang of the same contact, by
+    different layers, and they are different numbers. Sizing the tap with li's
+    gave a tap 0.04 um wider than the process asks for -- which is the safe
+    direction and still wrong, because the quantity was not the one named.
+    """
+    assert sky130.LICON_TAP_ENCLOSURE != sky130.LI_LICON_ENCLOSURE
+    tap = sky130.LICON_SIDE + 2 * sky130.LICON_TAP_ENCLOSURE
+    assert tap == pytest.approx(0.29)
+    assert sky130.LICON_SIDE + 2 * sky130.LI_LICON_ENCLOSURE == pytest.approx(0.33)
+
+
+def test_the_implant_overhangs_the_tap_by_what_magic_grows_it():
+    """`PSDM_TAP_ENCLOSURE` is the number that sizes the ring, and neither
+    deck states it as a rule.
+
+    Magic *generates* the implant from the tap rather than checking it, so
+    the quantity lives in a `bloat-or` in the layer-generation section. A
+    hand-built GDS draws psdm itself, so this is the overhang the generator
+    has to reproduce -- and it is read back here because a number taken from
+    a generation step rather than a rule is the easiest kind to mistype.
+    """
+    text = sky130.drc_magic().read_text()
+    grown = re.search(r"bloat-or\s+allpactivetap\s+\*\s+(\d+)\s", text)
+    assert grown, "Magic no longer grows PSDM from the tap layer"
+    assert int(grown.group(1)) / PER_MICRON == pytest.approx(sky130.PSDM_TAP_ENCLOSURE)
+
+
+def test_guard_ring_width_covers_contact_and_implant_rules():
+    assert sky130.TAP_MUST_BE_CONTACTED is True
+    tap = max(sky130.TAP_WIDTH_MIN, sky130.LICON_SIDE + 2 * sky130.LICON_TAP_ENCLOSURE)
+    li = max(sky130.LI_WIDTH_MIN, sky130.LICON_SIDE + 2 * sky130.LI_LICON_ENCLOSURE)
+    implant = max(sky130.PSDM_WIDTH_MIN, tap + 2 * sky130.PSDM_TAP_ENCLOSURE)
+    assert sky130.guard_ring_width() == pytest.approx(max(tap, li, implant))
+    # The implant binds, and by enough that neither other shape is close.
+    assert sky130.guard_ring_width() == pytest.approx(implant)
+    assert sky130.guard_ring_width() == pytest.approx(0.54)

@@ -571,3 +571,86 @@ def mosfet(w: float, length: float, mult: int = 1, nf: int = 1) -> dict[str, flo
         "sd": 0,
         "mult": mult,
     }
+
+
+#: The substrate guard ring's layers and rules (DD-13), read out of the decks
+#: rather than recalled -- and read out of *two*, because the running KLayout
+#: deck does not code all of them. It states tap width, difftap spacing, li,
+#: mcon and psdm width/spacing; it states no licon width, no licon spacing and
+#: no psdm enclosure of tap. Magic carries those, so each constant below names
+#: the deck that is its authority. This is the same three-ways-shipped trap
+#: `MIM_METAL_SPACING` records, met on a different layer.
+#:
+#: Layer numbers are Magic's `cifoutput` section, which is what actually
+#: writes GDS, cross-checked against the KLayout deck's own `input()` calls
+#: where it declares them (tap and licon agree).
+TAP_GDS = (65, 44)
+DIFF_GDS = (65, 20)
+PSDM_GDS = (94, 20)
+LICON_GDS = (66, 44)
+LI_GDS = (67, 20)
+LI_PIN_GDS = (67, 16)
+MCON_GDS = (67, 44)
+NWELL_GDS = (64, 20)
+
+#: KLayout `difftap.1_b` / `difftap.1_c`, and `difftap.3`.
+TAP_WIDTH_MIN = 0.15
+DIFFTAP_SPACING = 0.27
+
+#: `licon.1`, the contact's own side, which both decks state and agree on.
+LICON_SIDE = 0.17
+
+#: `licon.2`, contact to contact, which only Magic states.
+LICON_SPACING = 0.17
+
+#: `licon.5c`, how far the tap must overhang its contact "in one direction" --
+#: the worst of the family, against `licon.5a`'s 0.04 for the other axis. Only
+#: Magic states these, and this is the one that sizes the tap: the first
+#: version of `guard_ring_width` used `LI_LICON_ENCLOSURE` for it, which is
+#: li's overhang of the same contact and a different layer's rule, and so
+#: reported a tap 0.04 wider than the process asks for.
+LICON_TAP_ENCLOSURE = 0.06
+
+#: KLayout `li.1`, `li.3`, `li.5` (two adjacent edges) and `li.6`.
+LI_WIDTH_MIN = 0.17
+LI_SPACING = 0.17
+LI_LICON_ENCLOSURE = 0.08
+LI_AREA_MIN = 0.0561
+
+#: KLayout `ct.1_a` and `ct.2`. `ct.4` is a containment rule, not a number:
+#: every mcon must be covered by li.
+MCON_SIDE = 0.17
+MCON_SPACING = 0.19
+
+#: KLayout `psdm.1` / `psdm.2` in the periphery, and the enclosure of tap,
+#: which only Magic states -- `bloat-or allpactivetap * 125`, in the rule that
+#: generates PSDM from the tap layer. A hand-built GDS draws psdm itself, so
+#: this is the number that sizes the ring: the implant, not the tap.
+PSDM_WIDTH_MIN = 0.38
+PSDM_SPACING = 0.38
+PSDM_TAP_ENCLOSURE = 0.125
+
+#: Magic, `cifmaxwidth tap_missing_licon 0 bend_illegal`: `licon.16`, every tap
+#: must be contacted. A design constraint and not a dimension -- the ring
+#: cannot be a bare tap rectangle with contacts only at its corners.
+TAP_MUST_BE_CONTACTED = True
+
+
+def guard_ring_width() -> float:
+    """The narrowest a contacted p+ substrate ring can be drawn, in um.
+
+    Three stacked shapes each have to be wide enough and the widest wins: the
+    tap around its contact, the li around the same contact, and the implant
+    around the tap. The implant is the one that binds -- psdm has a 0.38
+    minimum of its own *and* must overhang the tap by `PSDM_TAP_ENCLOSURE`
+    either side, and the second of those is what decides it.
+
+    Each shape is sized by its own layer's rule, which is the part that was
+    wrong first: the tap was sized with li's overhang of the contact. The
+    three maxima are written out rather than collapsed so that a reader can
+    see which rule sizes which shape.
+    """
+    tap = max(TAP_WIDTH_MIN, LICON_SIDE + 2 * LICON_TAP_ENCLOSURE)
+    li = max(LI_WIDTH_MIN, LICON_SIDE + 2 * LI_LICON_ENCLOSURE)
+    implant = max(PSDM_WIDTH_MIN, tap + 2 * PSDM_TAP_ENCLOSURE)
+    return max(tap, li, implant)
