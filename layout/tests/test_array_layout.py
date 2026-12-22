@@ -11,7 +11,7 @@ import pytest
 
 import sky130
 import template
-from array_gds import read_units, write_gds
+from array_gds import TOP, read_units, write_gds
 from array_geometry import contact_reach, output_margin
 from array_place import DUMMY_RING, placement
 from interface import N_BITS
@@ -95,7 +95,7 @@ def test_readback_detects_a_swapped_placement(tmp_path):
     path = tmp_path / "sar_array.gds"
     write_gds(placement(), path)
     library = gdspy.GdsLibrary(infile=str(path))
-    refs = [r for r in library.cells["sar_array"].references if r.ref_cell.name != "dummy"]
+    refs = [r for r in library.cells[TOP].references if r.ref_cell.name != "dummy"]
     refs[0].origin, refs[1].origin = refs[1].origin, refs[0].origin
     library.write_gds(str(path))
     assert not np.array_equal(permutation(read_units(path)), interleaved(N_BITS))
@@ -113,7 +113,7 @@ def test_streamed_capacitors_have_the_specified_plates_and_contacts(tmp_path):
     drawn = placement()
     write_gds(drawn, path)
     library = gdspy.GdsLibrary(infile=str(path))
-    refs = library.cells["sar_array"].references
+    refs = library.cells[TOP].references
     assert len(refs) == len(drawn.units)
     for ref in refs:
         polygons = ref.get_polygons(by_spec=True)

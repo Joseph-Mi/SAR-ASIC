@@ -501,7 +501,11 @@ verify-layout:
 drc-array: array-layout
 	@sak-drc.sh -b -w $(BUILD_DIR)/layout/drc $(BUILD_DIR)/layout/sar_array.gds
 
-.PHONY: array-layout verify-layout drc-array
+## lvs-array: device LVS -- Magic extracts, xschem netlists, netgen compares
+lvs-array: array-layout
+	@OUT=$(BUILD_DIR)/lvs GDS=$(BUILD_DIR)/layout/sar_array.gds PYTHON=$(PYTHON) sh scripts/array-lvs.sh
+
+.PHONY: array-layout verify-layout drc-array lvs-array
 
 
 ## check-layout: validate exactly LAYOUT, without generating or modifying it

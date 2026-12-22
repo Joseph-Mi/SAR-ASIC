@@ -16,7 +16,7 @@ import sky130
 from array_bottom import add_bottom_contact, add_dummy_short, route_bottom, route_dummy_tie
 from array_place import Placement, Unit, placement
 
-TOP = "sar_array"
+TOP = plates.BLOCK
 DUMMY = "dummy"
 BRANCH_PREFIX = "branch_"
 SLOT_PROPERTY = 1

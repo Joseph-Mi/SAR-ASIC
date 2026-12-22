@@ -575,7 +575,7 @@ COMPARATOR_NETS = {
 #: those nets exist for the array and nothing else connects them. The sheet's
 #: instance is held to `array_terminals()` directly, which is the stronger
 #: check of the two -- a table can be written to agree with a mistake.
-ARRAY_NAME = "cap_array"
+ARRAY_NAME = plates.BLOCK
 ARRAY = "Xarray"
 
 #: The phase generator as a block, the same way: its own subcircuit's name,

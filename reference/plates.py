@@ -34,6 +34,14 @@ from interface import N_BITS
 #: charge-redistribution DAC rather than ten capacitors.
 TOP_PLATE = "top"
 
+#: What the block is called, in the netlist and in the layout's top cell. Here
+#: for the reason the net names are: the schematic called it `cap_array` and
+#: the streamed cell was `sar_array`, so LVS had to be handed a renamed copy,
+#: and a flow with a rename step in it is a flow that can be run on the wrong
+#: cell. The *file* is still `sar_array.gds` -- a path is not an identity, and
+#: renaming it would churn CI, the Makefile and three documents to no purpose.
+BLOCK = "cap_array"
+
 #: What a bottom plate's name starts with. The weighted branches then carry the
 #: index of the bit that drives them, and the dummy a letter, because no bit
 #: drives it.
