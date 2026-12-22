@@ -6,6 +6,7 @@ branch's track on another metal layer does not create a connection.
 
 from __future__ import annotations
 
+import plates
 import sky130
 from array_geometry import bottom_offset, metal1_width, metal2_width, track_pitch
 from array_place import Placement
@@ -13,7 +14,7 @@ from array_place import Placement
 
 def branch_label(branch: int, n_bits: int) -> str:
     """Name the weighted bottom terminals and the terminating bottom terminal."""
-    return "bd" if branch == n_bits else f"b{branch}"
+    return plates.branch_label(branch, n_bits)
 
 
 def rectangle(cell, lower, upper, spec):
@@ -71,6 +72,7 @@ def route_bottom(top, drawn: Placement) -> None:
         rectangle(
             top, (x - half, min(lanes) - half), (x + half, max(lanes) + half), sky130.METAL2_GDS
         )
+        square(top, x, min(lanes), metal2_width(), sky130.METAL2_PIN_GDS)
         top.add(
             gdspy.Label(
                 branch_label(branch, drawn.n_bits),

@@ -216,6 +216,12 @@ MIM_GDS_PLATE = (89, 44)
 MIM_GDS_CONTACT = (70, 44)
 MIM_GDS_UPPER = (71, 20)
 MIM_GDS_UPPER_LABEL = (71, 5)
+#: Pin purpose on the upper metal. A *label* names a net; a *pin* declares it
+#: a terminal of the cell, and Magic emits a `.subckt` only for a cell that has
+#: them -- so a layout with labels alone extracts as a flat circuit with no
+#: ports and LVS cannot run on it at all. Found by running LVS: the array was
+#: fully and correctly labelled and netgen refused it.
+MIM_GDS_UPPER_PIN = (71, 16)
 MIM_CONTACT_SIDE = 0.2
 METAL4_MIN_AREA = 0.240
 LAYOUT_GRID = 0.005
@@ -225,6 +231,7 @@ METAL1_GDS = (68, 20)
 VIA1_GDS = (68, 44)
 METAL2_GDS = (69, 20)
 METAL2_LABEL_GDS = (69, 5)
+METAL2_PIN_GDS = (69, 16)
 VIA2_GDS = (69, 44)
 VIA1_SIDE = 0.15
 VIA2_SIDE = 0.2

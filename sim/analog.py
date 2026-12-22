@@ -19,6 +19,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+import plates
 import sky130
 import strongarm
 from devices import Generic, Sky130
@@ -617,7 +618,7 @@ def branch_tags(n_bits: int = N_BITS) -> list[str]:
     The branch's index for the weighted ones, because that index is the bit
     that drives it, and a letter for the dummy, which no bit drives.
     """
-    return [str(k) for k in range(n_bits)] + ["d"]
+    return plates.branch_tags(n_bits)
 
 
 def array_terminals(n_bits: int = N_BITS) -> list[str]:
@@ -634,7 +635,7 @@ def array_terminals(n_bits: int = N_BITS) -> list[str]:
     order `branch_multipliers` counts them in and the order the bits are
     numbered in.
     """
-    return ["top"] + [f"b{tag}" for tag in branch_tags(n_bits)]
+    return plates.terminals(n_bits)
 
 
 def _capacitor(name: str, top: str, bottom: str, units: int, unit) -> str:

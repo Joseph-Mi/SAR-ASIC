@@ -11,6 +11,7 @@ import argparse
 import math
 import pathlib
 
+import plates
 import sky130
 from array_bottom import add_bottom_contact, route_bottom
 from array_place import Placement, Unit, placement
@@ -19,7 +20,7 @@ TOP = "sar_array"
 DUMMY = "dummy"
 BRANCH_PREFIX = "branch_"
 SLOT_PROPERTY = 1
-UPPER_NET_LABEL = "TOP_PLATE"
+UPPER_NET_LABEL = plates.TOP_PLATE
 GDS_UNIT = 1e-6
 GDS_PRECISION = 1e-9
 OUT = pathlib.Path("build/layout/sar_array.gds")
@@ -61,6 +62,14 @@ def _route_upper(top, drawn: Placement) -> None:
             (spine_x + half, max(row_ys) + half),
             layer=sky130.MIM_GDS_UPPER[0],
             datatype=sky130.MIM_GDS_UPPER[1],
+        )
+    )
+    top.add(
+        gdspy.Rectangle(
+            (spine_x - half, min(row_ys) - half),
+            (spine_x + half, min(row_ys) + half),
+            layer=sky130.MIM_GDS_UPPER_PIN[0],
+            datatype=sky130.MIM_GDS_UPPER_PIN[1],
         )
     )
     top.add(
