@@ -99,8 +99,8 @@ guard ring are one structure and that B should therefore wait for it. They
 share an outline and nothing else: a guard ring is a tapped diffusion ring in
 silicon, and this memo's own second section establishes that a MiM has no
 substrate contact at all. The tie is metal1 and metal2 on bottom plates. It
-costs 0.510 um of width; the guard ring is still entirely unbuilt, and the
-3.720 um of height it will want is untouched.
+costs 0.510 um of width; the guard ring is built separately and afterwards,
+out of the 3.720 um of height this tie deliberately does not spend.
 
 **And the twelfth trunk would have shorted every dummy to the LSB.** The
 replacement proposal was one more trunk at one more lane index. The row pitch
@@ -166,8 +166,65 @@ and in both directions: the dummies on exactly one net, that net disjoint
 from every branch, an electrical unit never shorted, and a dummy always
 shorted. "Isolated" would have passed the first defect.
 
+### The guard ring, drawn
+
+Closed, and it is what the tie was keeping room for. `layout/array_guard.py`
+draws a contacted p+ frame around everything the array streams and joins it
+to this net, so the block gains a ground ring and not a second ground: LVS
+still reads 12 devices and **13 nets**, which is the evidence rather than the
+label -- an isolated ring would have made 14, and the saved-array checker
+counts nets instead of reading names.
+
+Four stacked shapes, each sized by its own layer's rule, and the implant is
+the one that binds:
+
+| shape | width um | sized by |
+|---|---|---|
+| psdm | **0.660** | its own 0.38 minimum, or the tap plus `PSDM_TAP_ENCLOSURE` either side -- the latter |
+| tap | 0.410 | `licon.7`, a p-tap's overlap of its own contact |
+| li | 0.330 | `li.5`, two adjacent edges |
+| metal1 | 0.330 | drawn at li's width, so an mcon is enclosed without leaning on `m1.4` |
+
+So the ring costs 0.660 um a side where this memo guessed 2, and the array
+with it comes to 274.170 x 93.640 um in a 334.880 x 95.760 strip -- +2.120 um
+of height still spare. Contacts run the whole perimeter at 0.360 um rather
+than sitting at the corners, because `licon.16` is a containment rule and not
+a dimension: it cannot be satisfied by making a number bigger.
+
+The join is made outside the array, never across it. The tie's trunk is the
+only metal2 out there, so a stub along it crosses nothing, whereas a metal1
+run inward would pass over every row track in its column -- which is the
+second defect above, and the reason not to repeat its shape.
+
+**What found the four defects in it was DRC, and three of the five decks
+called one of them clean.**
+
+* **`sak-drc.sh` refuses a layout whose file name and top cell disagree.**
+  The commit before this one renamed the cell to `cap_array` and kept the
+  file as `sar_array.gds`, reasoning that a path is not an identity. The DRC
+  script is the authority on that and says otherwise, so `OUT` is derived
+  from `TOP` now and the churn was owed after all.
+* **A p-tap overlaps its contact by `licon.7`'s 0.12, not `licon.5c`'s
+  0.06.** That one is diffusion's rule, and it was picked out of a table this
+  work had already printed -- the right layer and the wrong row. 0.12 um in
+  the unsafe direction, caught by Magic.
+* **The licon and the mcon above it sit on one pitch**, so it has to meet
+  whichever spacing is stricter: mcon's 0.19, not licon's 0.17. And a metal2
+  stub ending on a via's centre covers half of it.
+* **13024 off-grid contacts**, because dividing a side into equal steps lands
+  between grid points. Magic and the BEOL deck both called that layout clean;
+  only the FEOL deck caught it. Worth keeping as the reason the script runs
+  all five.
+
+The orphan-conductor mutation had to move. Injected at `(0, 0)` its metal1
+used to be isolated; once the ring existed it landed on the ring's own metal1
+and became a stub on `vss`, so the mutation stopped mutating and the test
+passed for the wrong reason. An orphan has to be placed where nothing else
+is -- the ring moved where "isolated" is.
+
 ### What stays open
 
-The guard ring, which is what actually wants the 2 um a side, and which this
-tie deliberately does not spend. `vss` reaches the array now, so the ring has
-a rail to tie to when it is drawn.
+Parasitic extraction. `sak-pex.sh` has never been run on this array, so the
+top-plate parasitic and the coupling DD-16 defers to a drawn array are still
+unmeasured, and the shielding this memo's configuration buys is argued from
+the antenna ratio rather than measured in farads.

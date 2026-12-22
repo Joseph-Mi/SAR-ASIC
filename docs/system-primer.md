@@ -1,0 +1,481 @@
+# The system, end to end
+
+A map of everything in this repository, written to be read before the deep
+documents rather than instead of them. Each section says what the thing is,
+why it is that way, and which file or document is its authority. Nothing here
+is the source of any number: where a quantity matters, this page names the
+file that declares it.
+
+Read `.claude/CLAUDE.md` first if you read only one thing. It is the decision
+record, and this page is its table of contents.
+
+---
+
+## 1. What the chip is
+
+A successive-approximation analogue-to-digital converter on a Tiny Tapeout
+analogue tile, in the sky130 process. A binary-weighted capacitor array is
+both the sample-and-hold and the internal DAC; a StrongARM latch makes each
+bit decision; a Verilog state machine runs the binary search and hands the
+result out on the digital pins.
+
+Both halves share one tile, and **we own the merged GDS** — Tiny Tapeout
+hardens nothing on our behalf for an analogue submission. That single fact
+drives most of the physical plan.
+
+```
+hdl/      --LibreLane-->  macro.gds + macro.lef  --+
+                                                    +--> tile GDS --> DRC/LVS --> submit
+xschem/   --Magic-->      analogue GDS           --+
+```
+
+The resolution is declared once, in `reference/interface.py`, and deliberately
+restated nowhere — a test fails if any document writes it in prose. Treat that
+as the house style: a number lives in one file and everything else refers to it.
+
+---
+
+## 2. The physics, in one idea
+
+A charge-redistribution SAR has no subtractor and no amplifier. It has one
+array of capacitors and one comparator, and it works by **conservation of
+charge on an isolated node**.
+
+1. **Sample.** Bottom plates to the input, top plate to a reference level.
+   The array now holds charge proportional to the input.
+2. **Hold.** The top plate's switch opens. That node is now isolated: whatever
+   charge it has, it keeps.
+3. **Trial.** Drive some bottom plates to the reference and the rest to
+   ground. Because the top node is isolated, its voltage moves by exactly the
+   weighted fraction of bottom plates you moved. The comparator reports
+   whether that lands above or below the sampling reference.
+4. **Repeat**, halving the step each time, most significant branch first.
+
+The whole converter is that loop. The array is a passive divider whose ratios
+are set by *area*, which is why matching, placement and drawing rules decide
+the accuracy rather than any active circuit.
+
+Authority: **`docs/sar-primer.md`** walks one conversion by hand, at the level
+of charge. Read it second.
+
+---
+
+## 3. The decisions, grouped
+
+Eighteen numbered decisions in `.claude/CLAUDE.md`. They are not in a useful
+reading order there, so here they are by theme.
+
+**What the converter is**
+- **DD-12** — single-ended, conventional binary switching. Differential was
+  weighed and rejected on schedule and risk, not area.
+- **DD-08** — the top plate is referenced to the common mode, not ground. Both
+  choices convert identically; they differ in where the node *travels*.
+  Referenced to ground it would go below the rail, forward-bias switch
+  junctions and leak the held charge.
+- **DD-14** — the result is read in parallel on the dedicated outputs, most
+  significant bits first. Configuration goes over SPI; the result never does.
+
+**The array**
+- **DD-16** — the unit capacitor's size, *held* rather than chosen. The most
+  instructive decision in the repository: it documents that almost no axis
+  discriminates, and says so instead of inventing a reason.
+- **DD-17** — interleaved, not grouped. Forced by a linear process gradient,
+  which grouping amplifies by about a quarter of the array.
+
+**The switches and their timing**
+- **DD-11** — bottom-plate sampling, with the phases made inside the analogue
+  block by a self-timed generator. The top switch must let go before the input
+  switches, and the generator guarantees the order by *watching* each line
+  rather than by a delay chain.
+- **DD-18** — each branch's DAC switches get their own driver, as deep as that
+  branch's own load. The widths span a factor of 512 across one bus; the taper
+  lives behind the boundary so the digital half sees one uniform load.
+
+**The pins and the board**
+- **DD-03**, **DD-10** — the reference and the common mode each get their own
+  analogue pin, driven and decoupled off-chip. Three of the six usable
+  analogue pins are spent: input, reference, common mode.
+- **DD-13** — the single-ended top plate is protected by layout, supplies and
+  timing: shielding, guard rings, nothing routed over the array, matched
+  comparator inputs, one clock domain.
+
+**What is being built, and for whom**
+- **DD-15** — the part is specified at room temperature. Two comparator
+  corners fail outside the bench range and neither is inside it; the corners
+  are still run, and read as margin rather than as pass or fail.
+
+**Process and environment**
+- **DD-01** — the RTL is pure Verilog-2005, one dialect, no SystemVerilog.
+- **DD-02**, **DD-05**, **DD-06**, **DD-07** — the container tag is pinned,
+  no EDA tool is installed on the host, Docker runs natively inside WSL, and
+  everything lives on ext4.
+- **DD-09** — the circuit-simulation harness is design code and lives in
+  `sim/`, not in the sandbox.
+
+---
+
+## 4. The analogue half, block by block
+
+Six blocks. The tile sheet is `xschem/sar_analog.sch`, and its own test
+(`sim/tests/test_top_sheet.py`) names which nets still float, so the sheet is
+a live inventory of what is not drawn yet.
+
+| Block | Circuit | Sheet | Layout |
+|---|---|---|---|
+| Capacitor array | `sim/cap_array.py`, `reference/plates.py` | `cap_array.sch` | `layout/array_*.py` |
+| Comparator | `sim/strongarm.py` | `strongarm.sch` | — |
+| Phase generator | `sim/analog.py` | `phase_gen.sch` | — |
+| Top switch | `sim/top_switch.py` | `top_switch.sch` | — |
+| Input switches | `sim/analog.py` | — | — |
+| DAC switches + drivers | `sim/analog.py` | — | — |
+
+**The array.** Branches of binary-weighted units, interleaved so each
+branch's centroid-times-unit-count cancels against its pair. Its schematic
+carries one element per branch, each with the units in it as a multiplier —
+a schematic's job is the ratio; which pieces build the array and where each
+sits is the generator's. Authority: `docs/array-layout.md`,
+`docs/array-dummies.md`.
+
+**The comparator.** A StrongARM latch: a clocked differential pair whose
+drains are capacitors, followed by a cross-coupled pair that regenerates the
+difference. Input pair and tail are PMOS and the nodes precharge low, because
+the top plate travels from ground up to the reference and an NMOS-input latch
+cannot resolve near ground. The distinctive decision is that **the tail is a
+mirror, not a switch**, referenced to the converter's own reference pin — so
+that process mobility cancels out of the noise figure of merit. Authority:
+`docs/comparator.md`.
+
+**The phase generator.** Three NOR gates, two cross-coupled, plus
+*off-detectors*: skewed inverters that switch near the transistor threshold,
+watching the line each set of switches actually hangs on. A phase cannot move
+until the previous switch is really off, however slow its wire, load or
+corner. The first version read the lines at a mid-supply threshold and failed
+a slowed-line test — the off-detectors are what made the order hold by
+construction. The analogy in the record: a relay baton, not a stopwatch.
+
+---
+
+## 5. The digital half, block by block
+
+Pure Verilog-2005 in `hdl/rtl/`, with a Python reference model for every
+module in `reference/`. The pattern throughout: **the Python declares the
+contract and the Verilog answers to it**, with a test that fails when the two
+disagree.
+
+| Verilog | Reference | Job |
+|---|---|---|
+| `tt_um_josephmi_sar_adc.v` | `reference/pins.py` | the platform-mandated top; pin map and output enables |
+| `sar_top.v` | `reference/interface.py` | wires the halves together |
+| `sar_fsm.v` | `reference/protocol.py` | the binary search; a bit trial is two cycles |
+| `sar_spi.v` | `reference/spi.py` | configuration; asynchronous and oversampled |
+| `sar_regfile.v` | `reference/registers.py`, `regmap.py` | the configuration registers |
+| `sar_readout.v` | `reference/readout.py` | the result register and its flag |
+| `sar_start.v` | `reference/start.py` | conversion requests, which outlive the edge that made them |
+| `sar_tick.v` | `reference/tick.py` | the clock *enable*, not a divided clock |
+| `sync2.v` | — | two-flop synchroniser for every asynchronous input |
+| `sar_analog.v` | `reference/comparator.py` | the analogue block's digital stub |
+
+Two things to notice:
+
+**A bit trial is two cycles.** The comparator precharges while the array
+settles, and evaluates on the strobe. A strobe held across trials would decide
+once and repeat itself.
+
+**The divider is a clock-enable tick, not a divided clock.** One clock domain
+means clock tree synthesis builds one balanced tree instead of two unbalanced
+ones, and there are no crossings between them to time.
+
+---
+
+## 6. The boundary
+
+Frozen at M2 and declared once, in `reference/interface.py`.
+
+Digital to analogue: the bottom-plate select bus, `sample`, `cmp_clk` (the
+latch strobe), and `force_en`/`force_hi` for the forced-input test mode — an
+enable and a level rather than one control per rail, so that no encoding can
+short the reference to ground.
+
+Analogue to digital: `cmp_out` and `cmp_out_n`. Their being equal is a free
+metastability flag.
+
+**The order of the terminals is part of the freeze**, and was not at first.
+A SPICE subcircuit instance wires by *position*, and a symbol's port order is
+the order of its pin records — which a person drawing one assigns by where the
+pins looked best. An instance of the tile symbol once tied the strobe to the
+sampling phase and a supply to an output, and nothing failed, because the test
+compared the pins as a *set*. Where a pin sits on the symbol is a drawing
+choice; the order is electrical.
+
+---
+
+## 7. How anything here is known
+
+This is the part worth learning most, because it generalises past this chip.
+
+### The fidelity ladder
+
+Three ways to get a number, in `.claude/MATH.md`:
+
+1. **Analytic** — a formula plus a process parameter. Says whether to worry.
+2. **Schematic** — simulate the devices. Carries every junction the models do.
+3. **Extracted** — pull the parasitics out of drawn layout and re-simulate.
+
+Level 2 against level 3 is *routing*. Everything measured so far is level 2;
+level 3 arrives with the layout.
+
+### A measurement has to be able to fail
+
+The recurring defect in this project has never been a wrong circuit. It is a
+measurement that *cannot report failure*, and then reports a pass. Ten so far,
+catalogued in `.claude/CLAUDE.md`, and every withdrawn conclusion traces to
+one. What they share is that the quantity reported was a property of the
+*instrument* rather than of the circuit.
+
+The rules that came out of them, each paid for:
+
+- **A bounded search refuses an answer at its bound.** A search that never
+  brackets the answer converges on whichever end it was walking toward and
+  returns a column of identical numbers — which reads as a beautifully
+  consistent measurement and is the shape of the window.
+- **A bench asserts that its own inputs can disagree with it**, before
+  spending the simulation.
+- **A margin finer than the thing it grades reports the grading.** One
+  acceptance allowed itself two hundredths of a unit of error while measuring
+  five hundredths.
+- **When a result is suspiciously clean, vary the instrument and show the
+  answer does not follow it.** The leakage study's solver-floor sweep is this
+  rule: the first run was reading the simulator's own conductance floor, and
+  lowering it three decades moved the answer by a factor of three hundred and
+  then stopped.
+- **A committed artifact states the setting it was taken at**, not the name of
+  the rule that chose it.
+- **A control is what makes a small number a measurement.** Keep it committed
+  beside the result and labelled as a control — the temptation is to delete it
+  because it is not a figure for the chip, which is exactly backwards.
+- **Measure the quantity, not a correlate of it.**
+
+### What is committed as evidence
+
+| File | What it records |
+|---|---|
+| `sim/threshold_baseline.txt` | every threshold bisected, per corner, with each run's own clock as a column |
+| `sim/corner_baseline.txt` | the corner acceptance |
+| `sim/offset_baseline.txt`, `offset_draws.txt` | the comparator's offset spread, per part |
+| `sim/leakage_baseline.txt` | the off-switch leak, with the solver-floor control |
+| `studies/yield_baseline.txt` | resolution and unit size against yield |
+| `studies/placement_baseline.txt` | grouped against interleaved, over a signed gradient sweep |
+| `studies/noise_baseline.txt` | the noise budget |
+| `studies/unit_baseline.txt` | the unit-size sweep, axis by axis |
+
+These are the chip's actual claims. Prose that disagrees with them is wrong.
+
+### Verification layers
+
+`make verify` runs the lot; the individual gates are `verify-rules` (the
+process's own drawing rules, read back out of the decks), `verify-schematic`
+(each sheet netlisted back and compared element by element), `verify-analog`,
+`verify-unit`, `verify-integration`, `verify-system`, `verify-formal`
+(SymbiYosys proofs, mutation-checked against four known defects), and
+`verify-layout`.
+
+`make coverage` answers the question a passing suite cannot: how much of the
+design the suite reached. It found a hole the first time it ran.
+
+---
+
+## 8. The physical flow
+
+What each artifact is, and what it is for:
+
+| File | Carries | Read by |
+|---|---|---|
+| `.v` | behaviour | simulation, synthesis |
+| `.sch` / `.sym` | the intended circuit, and its interface | people, and netlisters |
+| `.spice` / `.cir` | the circuit as a netlist | ngspice, LVS |
+| `.sdc` | timing constraints | synthesis, static timing |
+| `.lib` | timing and power, per cell per corner | synthesis, static timing |
+| `.lef` | the abstract: outline, pin shapes, blockages | placement, routing |
+| `.def` | placed and routed positions | the tools, and the tile template |
+| `.spef` | extracted per-net resistance and capacitance | signoff timing |
+| `.gds` | every polygon | manufacturing, DRC, LVS |
+
+The digital half goes through **LibreLane**, which orchestrates yosys
+(synthesis), OpenROAD (floorplan, power, placement, clock tree, routing),
+OpenSTA (timing) and Magic/KLayout/netgen (signoff). The analogue half is
+drawn, extracted and checked by hand. The two meet as a GDS plus a LEF beside
+hand-drawn geometry, merged into one tile.
+
+**Where authority sits, and when it moves**, is `docs/authority.md`. An
+artifact is authored, generated, or stale — there is no fourth kind, and a
+generated artifact someone has edited is stale whatever it says. Authority
+moves three times: at the comparator's topology freeze, at synthesis, and at
+layout. Each move is an event with a date rather than a drift.
+
+---
+
+## 9. The toolchain, one line each
+
+Everything runs inside the pinned `iic-osic-tools` container; nothing is
+installed on the host.
+
+| Tool | Job |
+|---|---|
+| Xschem | schematic capture. Text files, so a sheet can be generated and checked |
+| ngspice | analogue simulation |
+| Magic | layout, extraction |
+| KLayout | layout viewing, a second DRC deck, conductor extraction |
+| netgen | LVS — compares two netlists as graphs |
+| gdspy / gdsfactory | scripted array generation |
+| yosys | synthesis: elaborate, optimise, technology-map. Reports cells and flops, never timing |
+| OpenROAD | floorplan, power, placement, clock tree, routing |
+| OpenSTA | static timing: slack, worst negative slack, slew and capacitance checks |
+| LibreLane | the orchestrator wrapping all of the above |
+| Verilator | fast digital simulation, and coverage |
+| SymbiYosys | formal proofs over every input |
+| cocotb | Python testbenches driving the RTL |
+| pyuvm | available, for benches that want agents and scoreboards |
+| matplotlib via `figures/house.py` | every figure, one enforced style |
+
+---
+
+## 10. Where the project stands
+
+Done: the container, the model, the frozen interface, the architecture
+converging in ngspice through every realism step, the digital half with cocotb
+and formal green, and the comparator sized.
+
+In progress: the array's layout, which has just reached device LVS — the first
+time that check has ever run here, and it found two defects nothing else in
+the repository could have found.
+
+Not started: five of the six analogue blocks' layouts, the tile merge, and a
+reproducible hardening run for the digital half. One hardening run exists and
+its numbers are recorded, but its configuration was never committed, which by
+this project's own rule leaves them in the weakest form available: a paragraph.
+
+---
+
+## Appendix A — what to hand a fresh reader
+
+In order. The first group alone is enough to hold an intelligent conversation
+about the chip.
+
+**1. The spine**
+```
+.claude/CLAUDE.md          the decision record. The single most valuable file
+.claude/MATH.md            the fidelity ladder
+docs/system-primer.md      this page
+docs/sar-primer.md         one conversion by hand, at the level of charge
+docs/model.md              the mathematics, from one equation outward
+docs/topology.md           why single-ended, and how the node is protected
+docs/comparator.md         what the latch is and what its noise costs
+docs/authority.md          which artifact is authoritative, and when that moves
+docs/architecture.md       how the repository is layered
+README.md  STYLE.md
+```
+
+**2. The contract** — what the chip promises, declared once each
+```
+reference/interface.py  pins.py  protocol.py  plates.py
+reference/registers.py  regmap.py  readout.py  spi.py  timing.py
+hdl/rtl/*.v  hdl/rtl/sar_regs.vh
+```
+
+**3. The laws** — closed-form physics, independent of any simulator
+```
+model/settling.py  mismatch.py  injection.py  common_mode.py
+model/latch.py  noise.py  junction.py  sampling.py  metrics.py
+tech/sky130.py  tech/tinytapeout.py  tech/template.py
+```
+
+**4. The evidence** — the committed measurements. Hand these over whenever a
+number is in question
+```
+sim/threshold_baseline.txt  corner_baseline.txt
+sim/offset_baseline.txt  leakage_baseline.txt
+studies/yield_baseline.txt  placement_baseline.txt
+studies/noise_baseline.txt  unit_baseline.txt
+```
+
+**5. The circuits**
+```
+sim/analog.py  strongarm.py  cap_array.py  phase_gen.py  top_switch.py
+sim/bench.py  devices.py  sweep.py  loop.py  measure.py
+xschem/*.sch  xschem/*.sym
+```
+
+**6. The physical half**
+```
+layout/array_place.py  array_gds.py  array_bottom.py  array_check.py
+docs/floorplan.md  array-layout.md  array-dummies.md  dft.md
+```
+
+A good default: groups 1 and 2 as project knowledge, and the rest pasted in
+when the conversation reaches them. Group 1 is small and carries the reasoning;
+the rest is detail that reasoning points at.
+
+---
+
+## Appendix B — topics worth drawing
+
+Learning these visually is how the fundamentals stop being vocabulary. The
+ones this repository can already draw are marked with the command.
+
+**The conversion itself**
+- The top plate's voltage through one whole conversion, with the phases shaded
+  and the comparator's decision marked at each trial. — `make diagrams`
+- The same, as a binary search tree: which code each decision eliminates.
+- The array as a charge divider: redraw it at each trial as the two
+  capacitances either side of the isolated node.
+
+**Where the accuracy goes**
+- Differential and integral non-linearity against code, for one array draw, and
+  then for a population. — `make study`, `make plots`
+- Why the most significant transition is the worst case: every small branch
+  off, one large branch on, no shared devices.
+- Matching against area — the square-root law, and where the budget sits on it.
+- A linear process gradient across the die, drawn as unit values, then the
+  branch sums it produces, grouped against interleaved. — `make placement`
+- The interleaving permutation itself: branch order against physical position,
+  by bit reversal.
+
+**Timing and settling**
+- An exponential settling to within a fraction of a least-significant step, and
+  how many time constants that is.
+- The sampling loop as one resistance-capacitance network: input pin, array,
+  top switch, common-mode pin, all in series.
+- The phase handover: the four control lines against time, with the
+  off-detector thresholds drawn as horizontal lines. — `make phases`
+- A clock tree before and after synthesis: ideal arrival against real arrival,
+  and skew as the spread.
+
+**The comparator**
+- The two phases: the integration nodes separating, then the cross-coupled
+  pair taking over.
+- Input-referred noise as a capacitance built out of transconductance and time.
+- Offset as a histogram over a population, against the budget. — `make offset`
+- Regeneration as exponential separation, and metastability as the case where
+  it has not separated enough in the time available.
+
+**The physical stack**
+- One metal-insulator-metal unit in cross-section: plates, dielectric, the
+  contacts to each.
+- The array in plan view: units, the dummy ring, the row buses, the spine.
+- The tile floorplan to scale: the die, the split between halves, the analogue
+  strip, the power stripes crossing both.
+- A standard cell five ways — the same cell as timing, abstract, geometry,
+  behaviour and transistors. This single exercise teaches the file formats
+  better than any reading.
+
+**The flow**
+- The artifacts as a graph: which file is produced from which, and which checks
+  sit on the edges. `docs/authority.md` is this diagram in prose.
+- The fidelity ladder as three rows of the same measurement, with the gap
+  between the last two labelled *routing*.
+
+**The systems view**
+- Signal-to-noise against resolution, with each noise term drawn separately, so
+  that where one term crosses another is visible. — `make noise`
+- A converter's output spectrum: the fundamental, the quantisation floor, and
+  what a distortion term looks like against it.

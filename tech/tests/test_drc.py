@@ -695,13 +695,16 @@ def test_the_contact_rules_split_between_the_decks_as_declared():
         )
 
 
+@needs_pdk
 def test_the_tap_is_sized_by_its_own_overhang_and_not_lis():
-    """The mistake `guard_ring_width` made, pinned so it cannot come back.
+    """The two mistakes `guard_ring_width` made, pinned so neither comes back.
 
-    `li.5` and `licon.5c` are both an overhang of the same contact, by
-    different layers, and they are different numbers. Sizing the tap with li's
-    gave a tap 0.04 um wider than the process asks for -- which is the safe
-    direction and still wrong, because the quantity was not the one named.
+    The tap's overhang of its contact was taken first from `li.5`, which is a
+    different layer's overhang of the same contact, and then from `licon.5c`,
+    which is the right layer and the wrong row -- that one is diffusion's and
+    this is a p-tap, whose rule is `licon.7` at twice the figure. The first
+    error was 0.04 um in the safe direction; the second was 0.12 um in the
+    unsafe one, and Magic's DRC is what caught it.
     """
     assert sky130.LICON_TAP_ENCLOSURE != sky130.LI_LICON_ENCLOSURE
     # And it is the p-tap's rule, not diffusion's: `licon.7` against
@@ -713,6 +716,7 @@ def test_the_tap_is_sized_by_its_own_overhang_and_not_lis():
     assert sky130.LICON_SIDE + 2 * sky130.LICON_TAP_ENCLOSURE == pytest.approx(0.41)
 
 
+@needs_pdk
 def test_the_implant_overhangs_the_tap_by_what_magic_grows_it():
     """`PSDM_TAP_ENCLOSURE` is the number that sizes the ring, and neither
     deck states it as a rule.
