@@ -538,6 +538,11 @@ Two things that are easy to get wrong:
   and iverilog don't implement them. The equivalent here is **pyuvm** — UVM
   structure in Python on cocotb. So: cocotb for everything, pyuvm when the
   testbench wants drivers/monitors/scoreboards rather than a flat coroutine.
+  A commercial simulator *is* available to this project (QuestaSim, with
+  SystemVerilog UVM), which changes what is possible and not what gates: it
+  cannot run in CI, so `make verify` stays the gate and anything built on it is
+  exploratory. What it would buy, what it would cost, and the order to take it
+  in are in `docs/verification-tools.md` (M10).
 
 ---
 
@@ -844,6 +849,15 @@ Make the divider a clock-enable tick, not a divided clock — one clock domain.
   mistake.
 - **M8** — Digital hardened by LibreLane, macro + LEF fit the floorplan budget.
 - **M9** — Merged tile GDS, DRC/LVS against TT template, `info.yaml`, docs.
+- **M10 — optional, and after the tile: the licensed simulator.** QuestaSim and
+  SystemVerilog UVM are available and unused. Binding `sar_fsm_props.sv` into
+  simulation and adding the functional coverage no structural metric can state
+  are days of work and worth doing on their own; a UVM agent for SPI is a
+  learning exercise whose value to this chip is small and should be described
+  that way; a real-number analog model is the one item that would change what is
+  measurable, and the one that most needs the authority rule. None of it gates
+  anything, because a licensed tool cannot run in CI.
+  `docs/verification-tools.md` has the split and the order.
 
 M4 has no analog dependency and runs fully parallel from M2 onward.
 
