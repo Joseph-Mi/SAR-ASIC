@@ -80,7 +80,7 @@ def test_drawn_geometry_and_keepaway_fit_the_strip():
 def test_streamed_positions_and_ownership_match_the_golden_model(tmp_path, n_bits):
     pytest.importorskip("gdspy")
     drawn = placement(n_bits)
-    path = tmp_path / "sar_array.gds"
+    path = tmp_path / "cap_array.gds"
     write_gds(drawn, path)
     units = read_units(path)
     np.testing.assert_array_equal(permutation(units), interleaved(n_bits))
@@ -92,7 +92,7 @@ def test_streamed_positions_and_ownership_match_the_golden_model(tmp_path, n_bit
 
 def test_readback_detects_a_swapped_placement(tmp_path):
     gdspy = pytest.importorskip("gdspy")
-    path = tmp_path / "sar_array.gds"
+    path = tmp_path / "cap_array.gds"
     write_gds(placement(), path)
     library = gdspy.GdsLibrary(infile=str(path))
     refs = [r for r in library.cells[TOP].references if r.ref_cell.name != "dummy"]
@@ -109,7 +109,7 @@ def test_an_unplaceable_array_is_refused(kwargs):
 
 def test_streamed_capacitors_have_the_specified_plates_and_contacts(tmp_path):
     gdspy = pytest.importorskip("gdspy")
-    path = tmp_path / "sar_array.gds"
+    path = tmp_path / "cap_array.gds"
     drawn = placement()
     write_gds(drawn, path)
     library = gdspy.GdsLibrary(infile=str(path))
@@ -151,7 +151,7 @@ def test_streamed_capacitors_have_the_specified_plates_and_contacts(tmp_path):
 
 def test_readback_uses_plate_geometry_rather_than_reference_origins(tmp_path):
     gdspy = pytest.importorskip("gdspy")
-    path = tmp_path / "sar_array.gds"
+    path = tmp_path / "cap_array.gds"
     drawn = placement()
     write_gds(drawn, path)
     library = gdspy.GdsLibrary(infile=str(path))

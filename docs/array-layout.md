@@ -1,6 +1,6 @@
 # Capacitor array layout
 
-`make array-layout` generates `build/layout/sar_array.gds`. `make verify-layout`
+`make array-layout` generates `build/layout/cap_array.gds`. `make verify-layout`
 checks placement, streamed plate geometry, and extracted conductor connectivity.
 `make drc-array` regenerates the GDS and checks it with both Magic and KLayout
 through `sak-drc.sh` in the pinned tool container.
@@ -124,7 +124,7 @@ in the plane.
 
 ## Inspecting the layout
 
-Reload the generated GDS in KLayout and show the hierarchy below `sar_array`.
+Reload the generated GDS in KLayout and show the hierarchy below `cap_array`.
 Enable metal4 drawing and its label purpose to see the upper row buses and
 spine. Enable metal1, metal2 and the via layers to see branch collection and
 the labelled outputs on the right. Toggle metal3 and capm to inspect each

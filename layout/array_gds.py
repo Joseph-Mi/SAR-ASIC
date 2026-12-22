@@ -14,6 +14,7 @@ import pathlib
 import plates
 import sky130
 from array_bottom import add_bottom_contact, add_dummy_short, route_bottom, route_dummy_tie
+from array_guard import add_guard_ring
 from array_place import Placement, Unit, placement
 
 TOP = plates.BLOCK
@@ -23,7 +24,12 @@ SLOT_PROPERTY = 1
 UPPER_NET_LABEL = plates.TOP_PLATE
 GDS_UNIT = 1e-6
 GDS_PRECISION = 1e-9
-OUT = pathlib.Path("build/layout/sar_array.gds")
+#: Derived from `TOP` and not spelled again: `sak-drc.sh` refuses a layout
+#: whose file name and top cell disagree ("GDS top cell does not match"), so
+#: the two are one fact. The first version of this kept the old file name on
+#: the grounds that a path is not an identity; the DRC script is the authority
+#: on that and says otherwise.
+OUT = pathlib.Path("build/layout") / f"{TOP}.gds"
 
 
 def upper_pad_side() -> float:
@@ -136,6 +142,7 @@ def write_gds(drawn: Placement, path: pathlib.Path) -> None:
     _route_upper(top, drawn)
     route_bottom(top, drawn)
     route_dummy_tie(top, drawn)
+    add_guard_ring(top, drawn)
     path.parent.mkdir(parents=True, exist_ok=True)
     library.write_gds(str(path))
 

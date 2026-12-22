@@ -129,6 +129,7 @@ KLAYOUT_DECLARED = {
     "psdm.1": sky130.PSDM_SPACING,
     "psdm.2": sky130.PSDM_WIDTH_MIN,
     "licon.1": sky130.LICON_SIDE,
+    "m1.1": sky130.METAL1_WIDTH_MIN,
 }
 
 #: `m4.4a` is the reason this table grew rather than the tie. `METAL4_MIN_AREA`
@@ -155,7 +156,7 @@ MAGIC_DECLARED = {
     # one, so those two are declared here alone.
     "licon.1": sky130.LICON_SIDE,
     "licon.2": sky130.LICON_SPACING,
-    "licon.5c": sky130.LICON_TAP_ENCLOSURE,
+    "licon.7": sky130.LICON_TAP_ENCLOSURE,
     "capm.1": sky130.MIM_WIDTH_MIN,
     "capm.2a": sky130.MIM_SPACING,
     "capm.3": sky130.MIM_PLATE_ENCLOSURE,
@@ -687,7 +688,7 @@ def test_the_contact_rules_split_between_the_decks_as_declared():
     """
     klayout, magic = klayout_rules(), magic_rules()
     assert klayout["licon.1"] == pytest.approx(magic["licon.1"])
-    for rule in ("licon.2", "licon.5c"):
+    for rule in ("licon.2", "licon.7"):
         assert rule in magic, f"{sky130.drc_magic().name} states no {rule}"
         assert rule not in klayout, (
             f"{sky130.drc_klayout().name} now states {rule}; declare it in KLAYOUT_DECLARED too"
@@ -703,9 +704,13 @@ def test_the_tap_is_sized_by_its_own_overhang_and_not_lis():
     direction and still wrong, because the quantity was not the one named.
     """
     assert sky130.LICON_TAP_ENCLOSURE != sky130.LI_LICON_ENCLOSURE
-    tap = sky130.LICON_SIDE + 2 * sky130.LICON_TAP_ENCLOSURE
-    assert tap == pytest.approx(0.29)
-    assert sky130.LICON_SIDE + 2 * sky130.LI_LICON_ENCLOSURE == pytest.approx(0.33)
+    # And it is the p-tap's rule, not diffusion's: `licon.7` against
+    # `licon.5c`. Magic's DRC is what told these apart, so the deck is asked
+    # for both here and the tap is held to the larger.
+    magic = magic_rules()
+    assert magic["licon.7"] > magic["licon.5c"]
+    assert sky130.LICON_TAP_ENCLOSURE == pytest.approx(magic["licon.7"])
+    assert sky130.LICON_SIDE + 2 * sky130.LICON_TAP_ENCLOSURE == pytest.approx(0.41)
 
 
 def test_the_implant_overhangs_the_tap_by_what_magic_grows_it():
@@ -732,4 +737,4 @@ def test_guard_ring_width_covers_contact_and_implant_rules():
     assert sky130.guard_ring_width() == pytest.approx(max(tap, li, implant))
     # The implant binds, and by enough that neither other shape is close.
     assert sky130.guard_ring_width() == pytest.approx(implant)
-    assert sky130.guard_ring_width() == pytest.approx(0.54)
+    assert sky130.guard_ring_width() == pytest.approx(0.66)

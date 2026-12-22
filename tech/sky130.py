@@ -237,6 +237,11 @@ VIA1_SIDE = 0.15
 VIA2_SIDE = 0.2
 VIA_LANDING_ENCLOSURE = 0.085
 VIA2_METAL3_ENCLOSURE = 0.065
+#: `m1.1`. The guard ring's strap is drawn at the li width rather than this,
+#: which is wider and so encloses an mcon without needing `m1.4`'s enclosure
+#: as a number -- that rule is a containment ("mcon periphery must be enclosed
+#: by m1") and the deck states its only figure, `m1.4a`, for "specific cells".
+METAL1_WIDTH_MIN = 0.14
 METAL1_SPACING = 0.14
 METAL2_SPACING = 0.14
 MIM_VIA2_SPACING = 0.14
@@ -603,13 +608,17 @@ LICON_SIDE = 0.17
 #: `licon.2`, contact to contact, which only Magic states.
 LICON_SPACING = 0.17
 
-#: `licon.5c`, how far the tap must overhang its contact "in one direction" --
-#: the worst of the family, against `licon.5a`'s 0.04 for the other axis. Only
-#: Magic states these, and this is the one that sizes the tap: the first
-#: version of `guard_ring_width` used `LI_LICON_ENCLOSURE` for it, which is
-#: li's overhang of the same contact and a different layer's rule, and so
-#: reported a tap 0.04 wider than the process asks for.
-LICON_TAP_ENCLOSURE = 0.06
+#: `licon.7`, how far a *p-tap* must overlap its own contact, "in one
+#: direction". Twice `licon.5c`'s 0.04/0.06, which is the same quantity for
+#: *diffusion* and the wrong row for a guard ring -- both are in Magic and
+#: picking the wrong one is what Magic's DRC caught, having been printed in
+#: the same table it was picked from. Only Magic states either.
+LICON_TAP_ENCLOSURE = 0.12
+
+#: `via.5a`, metal2's enclosure of a via1 on two adjacent edges. Magic states
+#: the same constraint as `met2.4`/`met2.5` and more loosely (0.03 in one
+#: direction); the stricter is the corroborated one, as with `capm.11`.
+VIA1_METAL2_ENCLOSURE = 0.085
 
 #: KLayout `li.1`, `li.3`, `li.5` (two adjacent edges) and `li.6`.
 LI_WIDTH_MIN = 0.17

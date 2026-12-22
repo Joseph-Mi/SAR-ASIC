@@ -24,7 +24,7 @@ def test_extracted_branches_match_the_golden_unit_sets(tmp_path, n_bits):
     gdspy = pytest.importorskip("gdspy")
     pytest.importorskip("klayout.db")
     drawn = placement(n_bits)
-    path = tmp_path / "sar_array.gds"
+    path = tmp_path / "cap_array.gds"
     write_gds(drawn, path)
     library = gdspy.GdsLibrary(infile=str(path))
     extractor, probe = extract(path)
@@ -51,7 +51,7 @@ def test_a_removed_bottom_via_is_detected(tmp_path):
     gdspy = pytest.importorskip("gdspy")
     pytest.importorskip("klayout.db")
     drawn = placement()
-    path = tmp_path / "sar_array.gds"
+    path = tmp_path / "cap_array.gds"
     write_gds(drawn, path)
     library = gdspy.GdsLibrary(infile=str(path))
     cell = library.cells["branch_0"]
@@ -72,7 +72,7 @@ def test_a_short_between_bottom_branches_is_detected(tmp_path):
     gdspy = pytest.importorskip("gdspy")
     pytest.importorskip("klayout.db")
     drawn = placement()
-    path = tmp_path / "sar_array.gds"
+    path = tmp_path / "cap_array.gds"
     write_gds(drawn, path)
     library = gdspy.GdsLibrary(infile=str(path))
     top = library.cells[TOP]
@@ -96,7 +96,7 @@ def test_the_routed_gds_stays_inside_the_analog_strip(tmp_path):
     gdspy = pytest.importorskip("gdspy")
     import template
 
-    path = tmp_path / "sar_array.gds"
+    path = tmp_path / "cap_array.gds"
     write_gds(placement(), path)
     library = gdspy.GdsLibrary(infile=str(path))
     lower, upper = library.cells[TOP].get_bounding_box()

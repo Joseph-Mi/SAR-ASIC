@@ -238,7 +238,7 @@ jobs:
 
       - name: Saved array validation and DRC
         timeout-minutes: 10
-        run: sh scripts/in-image.sh make validate-layout LAYOUT=build/layout/sar_array.gds ARGS="--report build/layout/validation.json" PYTHON=python3
+        run: sh scripts/in-image.sh make validate-layout LAYOUT=build/layout/cap_array.gds ARGS="--report build/layout/validation.json" PYTHON=python3
 
       # Then, because the sheets are edited by hand: a wire dragged off a pin
       # is a two-second failure that would otherwise surface an hour in.
