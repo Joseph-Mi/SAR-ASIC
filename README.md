@@ -75,6 +75,10 @@ Which description of a circuit is the authored one, which are produced from it,
 and the three points where that moves, is in
 [docs/authority.md](docs/authority.md).
 
+What a licensed simulator would add to the digital half, why it gates nothing,
+and the order to take it in, is in
+[docs/verification-tools.md](docs/verification-tools.md).
+
 The analog side of the workflow — reaching the noVNC desktop, xschem, ngspice,
 and the disposable experiments under `sandbox/` — is in
 [docs/sandbox.md](docs/sandbox.md). None of it is a make target.
