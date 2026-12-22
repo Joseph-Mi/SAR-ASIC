@@ -119,8 +119,12 @@ def test_streamed_capacitors_have_the_specified_plates_and_contacts(tmp_path):
         polygons = ref.get_polygons(by_spec=True)
         (plate,) = polygons[sky130.MIM_GDS_PLATE]
         bottom = polygons[sky130.MIM_GDS_BOTTOM]
-        (contact,) = polygons[sky130.MIM_GDS_CONTACT]
-        (upper,) = polygons[sky130.MIM_GDS_UPPER]
+        # The capacitor's own contact and pad are the ones over the plate. A
+        # dummy carries a second via3 and a metal4 strap beside the plate,
+        # which short its two terminals together; they are not this unit's
+        # upper contact and the geometry here is not about them.
+        (contact,) = [c for c in polygons[sky130.MIM_GDS_CONTACT] if all(gdspy.inside(c, [plate]))]
+        (upper,) = [u for u in polygons[sky130.MIM_GDS_UPPER] if all(gdspy.inside(u, [plate]))]
         np.testing.assert_allclose(
             plate.max(axis=0) - plate.min(axis=0), drawn.side, atol=GDS_TOLERANCE, rtol=0
         )

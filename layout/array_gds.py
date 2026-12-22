@@ -13,7 +13,7 @@ import pathlib
 
 import plates
 import sky130
-from array_bottom import add_bottom_contact, route_bottom
+from array_bottom import add_bottom_contact, add_dummy_short, route_bottom, route_dummy_tie
 from array_place import Placement, Unit, placement
 
 TOP = "sar_array"
@@ -111,6 +111,8 @@ def write_gds(drawn: Placement, path: pathlib.Path) -> None:
             )
         )
         add_bottom_contact(cell, drawn.side)
+        if branch is None:
+            add_dummy_short(cell, drawn.side)
         centre = drawn.side / 2
         pad_side = upper_pad_side()
         for spec, half in (
@@ -133,6 +135,7 @@ def write_gds(drawn: Placement, path: pathlib.Path) -> None:
         top.add(ref)
     _route_upper(top, drawn)
     route_bottom(top, drawn)
+    route_dummy_tie(top, drawn)
     path.parent.mkdir(parents=True, exist_ok=True)
     library.write_gds(str(path))
 

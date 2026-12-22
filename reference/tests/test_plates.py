@@ -27,10 +27,22 @@ def test_the_upper_plate_is_the_first_terminal():
 
 
 def test_every_branch_has_a_name_and_the_dummy_is_last():
-    assert plates.terminals() == [plates.TOP_PLATE] + [
-        plates.branch_label(k) for k in range(N_BITS + 1)
-    ]
+    assert plates.terminals() == (
+        [plates.TOP_PLATE]
+        + [plates.branch_label(k) for k in range(N_BITS + 1)]
+        + [plates.DUMMY_TIE]
+    )
     assert plates.branch_label(N_BITS).endswith(plates.DUMMY_TAG)
+
+
+def test_the_dummies_tie_is_a_rail_and_not_a_plate():
+    """It carries no charge and is named for the net, so it must not collide
+    with any plate's name -- a tie that answered to `branch_label` would be
+    wired by weight and reach a live branch."""
+    assert plates.DUMMY_TIE not in {plates.branch_label(k) for k in range(N_BITS + 1)} | {
+        plates.TOP_PLATE
+    }
+    assert plates.terminals()[-1] == plates.DUMMY_TIE
 
 
 def test_the_terminating_unit_is_not_branch_n_bits():
@@ -47,8 +59,8 @@ def test_no_two_terminals_share_a_name():
 
 @pytest.mark.parametrize("n_bits", [4, 8, 10, 12])
 def test_the_boundary_is_one_wider_than_the_resolution(n_bits):
-    """Every bit's branch, the dummy, and the upper plate."""
-    assert len(plates.terminals(n_bits)) == n_bits + 2
+    """Every bit's branch, the terminating unit, the upper plate, the tie."""
+    assert len(plates.terminals(n_bits)) == n_bits + 3
 
 
 def test_the_layout_and_the_schematic_name_the_same_nets():
@@ -69,3 +81,32 @@ def test_the_layout_and_the_schematic_name_the_same_nets():
     assert [array_bottom.branch_label(k, N_BITS) for k in range(N_BITS + 1)] == [
         plates.branch_label(k) for k in range(N_BITS + 1)
     ]
+
+
+def test_the_schematic_counts_the_dummies_the_layout_draws():
+    """The one number this module states that geometry decides.
+
+    `TIED_DUMMY_UNITS` is the multiplier on the schematic's tie element, so it
+    is what LVS compares a device count against: if the placement ever draws a
+    different number of dummies, the schematic says 183 and the layout says
+    something else, and the only symptom is a netgen property error. Imported
+    and compared rather than asserted against a literal, for the reason the net
+    names are.
+    """
+    array_place = pytest.importorskip("array_place")
+    drawn = array_place.placement()
+    assert sum(unit.slot is None for unit in drawn.units) == plates.TIED_DUMMY_UNITS
+
+
+def test_the_tie_is_not_counted_among_the_electrical_units():
+    """183 dummies and 1024 live units, and the total is the placement's.
+
+    Guards the arithmetic the count above could satisfy while being wrong --
+    a placement that drew fewer live units and more dummies would keep the
+    dummy count right and the array broken.
+    """
+    array_place = pytest.importorskip("array_place")
+    drawn = array_place.placement()
+    live = sum(unit.slot is not None for unit in drawn.units)
+    assert live == 2**N_BITS
+    assert live + plates.TIED_DUMMY_UNITS == len(drawn.units)

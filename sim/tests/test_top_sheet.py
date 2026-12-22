@@ -278,10 +278,17 @@ def test_nothing_floats_but_the_switches_that_are_not_drawn_yet(netlisted):
         for net, count in _connections(netlisted).items()
         if count == 1 and net not in _ports(netlisted)
     }
-    plates = set(analog.array_terminals()) - {analog.COMPARATOR_NETS["inn"]}
+    # The array's own terminals less the two that are not waiting on a switch:
+    # the upper plate, which the comparator and the top switch reach, and the
+    # dummies' tie, which is a rail the tile drives rather than a plate. The
+    # tie is named through `analog` rather than listed, so that a tie which
+    # quietly stopped being driven fails here instead of being expected.
+    bottoms = (
+        set(analog.array_terminals()) - {analog.COMPARATOR_NETS["inn"]} - {analog.plates.DUMMY_TIE}
+    )
     driven = set(analog.top_switch_terminals())
     phases = set(analog.generator_terminals()) - {"vdd", "vss", "sample"} - driven
-    assert once == plates | phases
+    assert once == bottoms | phases
 
 
 @needs_xschem

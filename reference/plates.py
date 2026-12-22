@@ -18,7 +18,11 @@ wrong name, it is two places to fix one.
 The order is frozen, and it is `array_terminals`' order for its reason: a
 symbol's port records are its port order and a SPICE instance wires by
 position, so the upper plate first and then the bottoms by weight, LSB first,
-the dummy last.
+the dummy last, and the dummies' tie after all of them.
+
+That tie is last because it arrived last, and appending rather than inserting
+is the whole of what keeps an existing instance correctly wired: everything
+before it keeps its index.
 """
 
 from __future__ import annotations
@@ -55,6 +59,47 @@ def branch_label(branch: int, n_bits: int = N_BITS) -> str:
     return f"{BRANCH_PREFIX}{tag}"
 
 
+#: Where the edge and filler dummies' plates are tied. Both plates of a dummy
+#: are shorted to each other and the pair brought here, which is three claims
+#: and each was measured rather than assumed.
+#:
+#: *Tied at all*, because a dummy is a complete MiM -- the cell carries the
+#: same seven polygons as a live unit -- so Magic extracts 183 real devices
+#: and LVS has no notion of a decorative one.
+#:
+#: *Shorted*, because the hazard is asymmetry and not floating. Wang et al.,
+#: "Plasma-Charging Damage of Floating MIM Capacitors", IEEE TED 51(6) 2004,
+#: measures >400 structures and finds the governing parameter is the ratio of
+#: the two plates' antenna areas, not antenna-to-dielectric: bare plates on
+#: both sides are safe by its small-antenna exception, shorting makes the
+#: ratio exactly one, and grounding one plate while the other floats is the
+#: one configuration its rule 2 prohibits. So a tie that routed only the
+#: bottom plates would be worse than leaving them alone. Shorting also turns
+#: 1.692 pF of floating met4 -- 17.9% of the array, 1.385 um from the upper
+#: plate's spine -- from a floater into a grounded shield, which is DD-13's
+#: argument rather than LVS's.
+#:
+#: *To ground*, because a dummy must sit on a quiet low-impedance node: it
+#: carries no signal and anything on it couples into the matched array.
+DUMMY_TIE = "vss"
+
+#: How many edge and filler dummies the placement draws. A geometry fact that
+#: the schematic needs -- LVS counts devices, so the sheet has to say how many
+#: are tied -- and `layout/` sits above this module, so it cannot be computed
+#: here. It is therefore declared and then checked against the placement by
+#: `test_the_schematic_counts_the_dummies_the_layout_draws`, which is the same
+#: arrangement the net names themselves are held by: a number stated twice is
+#: a number that drifts, so the second statement is a test rather than prose.
+#:
+#: Distinct from `DUMMY_TAG`, which is the *terminating* unit -- one live
+#: capacitor, in a branch, carrying charge. These carry none.
+TIED_DUMMY_UNITS = 183
+
+
 def terminals(n_bits: int = N_BITS) -> list[str]:
-    """The array block's boundary: the upper plate, then every bottom plate."""
-    return [TOP_PLATE] + [f"{BRANCH_PREFIX}{tag}" for tag in branch_tags(n_bits)]
+    """The array block's boundary: the upper plate, the bottom plates, the tie.
+
+    The tie is a rail and not a plate, which is why it is named for the net it
+    carries rather than by `branch_label`, and why it is last.
+    """
+    return [TOP_PLATE] + [f"{BRANCH_PREFIX}{tag}" for tag in branch_tags(n_bits)] + [DUMMY_TIE]

@@ -34,9 +34,11 @@ Three things about drawing the PDK's capacitor that had to be measured:
 from __future__ import annotations
 
 import analog
+import plates
 import sky130
 from sheet import (
     FORMAT,
+    LABEL,
     PLATES,
     PORT,
     REPO,
@@ -96,6 +98,15 @@ PORT_Y = ROW_Y + 140
 #: read from its port rather than ending in air.
 TOP_X = -PITCH
 
+#: The tied dummies, drawn past the terminating unit and past a second gap.
+#: Further out than the dummy is from the branches, because it is further from
+#: them in kind: the terminating unit is a live capacitor in a branch, and
+#: these carry no charge at all and do not touch the top plate.
+TIE_GAP = 2 * DUMMY_GAP
+
+#: The tie element's name, read from the netlist's own spelling.
+TIE = analog.DUMMY_TIE_ELEMENT
+
 
 def _columns(n_bits: int = analog.N_BITS) -> dict[str, int]:
     """Where each branch's column sits, by the tag that names it."""
@@ -136,7 +147,7 @@ def check(n_bits: int = analog.N_BITS) -> None:
     """
     branches = _branches(n_bits)
     columns = _columns(n_bits)
-    expected = {f"u{tag}" for tag in columns}
+    expected = {f"u{tag}" for tag in columns} | {TIE}
     if set(branches) != expected:
         raise ValueError(f"the netlist's branches are {sorted(branches)}, not {sorted(expected)}")
 
@@ -145,6 +156,17 @@ def check(n_bits: int = analog.N_BITS) -> None:
         stray = sorted(set(nets.values()) - terminals)
         if stray:
             raise ValueError(f"{name} reaches {stray}, which the array does not bring out")
+        if name == TIE:
+            # Not a branch: both plates on the tie and neither on the top
+            # plate. Checked rather than exempted, because the one wiring
+            # that would be a real defect here is a dummy that reaches the
+            # floating node -- the single failure a dummy can cause.
+            if set(nets.values()) != {plates.DUMMY_TIE}:
+                raise ValueError(
+                    f"{name} is the dummies' tie, so both plates belong on "
+                    f"{plates.DUMMY_TIE}, not {sorted(set(nets.values()))}"
+                )
+            continue
         if nets[PLATES[0]] != analog.array_terminals(n_bits)[0]:
             raise ValueError(f"{name}'s upper plate is on {nets[PLATES[0]]}, not the top plate")
 
@@ -195,6 +217,25 @@ def sheet(n_bits: int = analog.N_BITS) -> str:
             f"{x + 20} {PORT_Y - 60} 0 0 0.25 0.25 {{}}"
         )
 
+    # The tied dummies. Drawn clear of the row and touching neither the top
+    # plate's trunk nor any bottom port, because that is the circuit: both
+    # plates on the tie, so the element is a short and carries no charge. The
+    # upper plate gets a label rather than a port -- one terminal is enough to
+    # bring `vss` out, and two would draw as though the dummies had a path
+    # through them.
+    tie_net = plates.DUMMY_TIE
+    _, tie_nets, tie_attributes = branches[TIE]
+    tie_x = right + TIE_GAP
+    records.append(instance(branches[TIE][0], tie_x, ROW_Y, tie_attributes))
+    records.append(f"N {tie_x} {ROW_Y - PLATE_REACH} {tie_x} {ROW_Y - 80} {{}}")
+    records.append(instance(LABEL, tie_x, ROW_Y - 80, f"name=l{tie_net} lab={tie_net}"))
+    records.append(f"N {tie_x} {ROW_Y + PLATE_REACH} {tie_x} {PORT_Y} {{}}")
+    records.append(instance(PORT["inout"], tie_x, PORT_Y, f"name=p{tie_net} lab={tie_net}"))
+    records.append(
+        f"T {{tied dummies\n{analog.plates.TIED_DUMMY_UNITS} units, both plates on "
+        f"{tie_net}}} {tie_x + 20} {PORT_Y - 60} 0 0 0.25 0.25 {{}}"
+    )
+
     return "\n".join(records) + "\n"
 
 
@@ -206,15 +247,22 @@ def sides(n_bits: int = analog.N_BITS) -> dict[str, str]:
     sheet puts those blocks in. A drawing choice and only that: the port
     order is `analog.array_terminals` and does not follow from this.
     """
-    top, *bottoms = analog.array_terminals(n_bits)
-    return {top: "right", **dict.fromkeys(bottoms, "left")}
+    top, *rest = analog.array_terminals(n_bits)
+    bottoms = [net for net in rest if net != plates.DUMMY_TIE]
+    return {
+        top: "right",
+        **dict.fromkeys(bottoms, "left"),
+        plates.DUMMY_TIE: "bottom",
+    }
 
 
 def directions(n_bits: int = analog.N_BITS) -> dict[str, str]:
-    """Every terminal is a plate, and a plate is driven from either side.
+    """A plate is driven from either side, and so is the tie.
 
-    None of them is a rail, which is a separate question the symbol asks: a
-    plate drawn in the supply colour reads as one.
+    Every terminal is `inout`, but not for one reason: the plates because
+    charge moves both ways across them, and `vss` because a rail is not a
+    direction. It used to be true that none of them was a rail; the tied
+    dummies made one of them one, which is why it leaves by its own side.
     """
     return dict.fromkeys(analog.array_terminals(n_bits), "inout")
 
