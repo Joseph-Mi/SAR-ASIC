@@ -71,9 +71,19 @@ def test_edits_to_the_saved_artifact_are_detected_and_preserved(saved, edit):
             if (polygon.layers[0], polygon.datatypes[0]) == sky130.MIM_GDS_PLATE:
                 polygon.scale(0.5)
     else:
+        # Outside the guard ring, and that is the whole point: at (0, 0) this
+        # rectangle used to be isolated, and once the ring was drawn it landed
+        # on the ring's own metal1 and became a stub on `vss` instead -- so
+        # the mutation stopped mutating and the test passed for the wrong
+        # reason. An orphan has to be placed where nothing else is.
+        (x0, y0), _ = library.cells[TOP].get_bounding_box()
+        away = (x0 - 10.0, y0 - 10.0)
         library.cells[TOP].add(
             gdspy.Rectangle(
-                (0, 0), (1, 1), layer=sky130.METAL1_GDS[0], datatype=sky130.METAL1_GDS[1]
+                away,
+                (away[0] + 1.0, away[1] + 1.0),
+                layer=sky130.METAL1_GDS[0],
+                datatype=sky130.METAL1_GDS[1],
             )
         )
     library.write_gds(str(saved))

@@ -22,7 +22,7 @@ RESOLUTIONS = (1, 4, N_BITS)
 @pytest.mark.parametrize("n_bits", RESOLUTIONS)
 def test_common_upper_plate_reaches_exactly_the_electrical_units(tmp_path, n_bits):
     gdspy = pytest.importorskip("gdspy")
-    path = tmp_path / "sar_array.gds"
+    path = tmp_path / "cap_array.gds"
     write_gds(placement(n_bits), path)
     library = gdspy.GdsLibrary(infile=str(path))
     assert connected_slots(library) == set(range(2**n_bits))
@@ -31,7 +31,7 @@ def test_common_upper_plate_reaches_exactly_the_electrical_units(tmp_path, n_bit
 def test_missing_row_connection_is_detected(tmp_path):
     gdspy = pytest.importorskip("gdspy")
     drawn = placement()
-    path = tmp_path / "sar_array.gds"
+    path = tmp_path / "cap_array.gds"
     write_gds(drawn, path)
     library = gdspy.GdsLibrary(infile=str(path))
     top = library.cells[TOP]
@@ -52,7 +52,7 @@ def test_missing_row_connection_is_detected(tmp_path):
 def test_a_short_to_a_dummy_is_detected(tmp_path):
     gdspy = pytest.importorskip("gdspy")
     drawn = placement()
-    path = tmp_path / "sar_array.gds"
+    path = tmp_path / "cap_array.gds"
     write_gds(drawn, path)
     library = gdspy.GdsLibrary(infile=str(path))
     top = library.cells[TOP]

@@ -30,6 +30,7 @@ import pytest
 
 import analog
 import cap_array
+import plates
 import sheet
 from devices import pdk_library
 
@@ -105,8 +106,29 @@ def test_the_weights_on_the_sheet_are_binary_with_one_dummy(drawn):
     places. This is the one assertion here that does not read `analog.py`.
     """
     weights = {name: size["mult"] for name, (_, _, size) in drawn.items()}
+    # The tied dummies are not a weight and must not be read as one. How many
+    # of them there are is a geometry fact, checked against the placement by
+    # `test_the_schematic_counts_the_dummies_the_layout_draws`; what matters
+    # here is only that it is out of the weighting.
+    weights.pop(analog.DUMMY_TIE_ELEMENT)
     assert weights.pop(f"u{analog.branch_tags()[-1]}") == 1, "the dummy is one unit"
     assert sorted(weights.values()) == [2.0**k for k in range(analog.N_BITS)]
+
+
+@needs_xschem
+def test_the_tied_dummies_are_not_in_the_weighting(drawn):
+    """The tie is a short, and a short in the weighting would be a branch.
+
+    Its two plates are one net, so it stores no charge whatever its
+    multiplier; the failure this guards is the opposite one, a tie drawn
+    across the top plate and a bottom, which would add 183 units to a branch
+    and is invisible in a weights list that has already excluded it.
+    """
+    _, nets, _ = drawn[analog.DUMMY_TIE_ELEMENT]
+    assert set(nets) == {plates.DUMMY_TIE}, (
+        f"the tie reaches {sorted(set(nets))}, so it is not a short"
+    )
+    assert plates.TOP_PLATE not in nets
 
 
 @needs_xschem

@@ -11,7 +11,7 @@ import pytest
 
 import sky130
 import template
-from array_gds import read_units, write_gds
+from array_gds import TOP, read_units, write_gds
 from array_geometry import contact_reach, output_margin
 from array_place import DUMMY_RING, placement
 from interface import N_BITS
@@ -80,7 +80,7 @@ def test_drawn_geometry_and_keepaway_fit_the_strip():
 def test_streamed_positions_and_ownership_match_the_golden_model(tmp_path, n_bits):
     pytest.importorskip("gdspy")
     drawn = placement(n_bits)
-    path = tmp_path / "sar_array.gds"
+    path = tmp_path / "cap_array.gds"
     write_gds(drawn, path)
     units = read_units(path)
     np.testing.assert_array_equal(permutation(units), interleaved(n_bits))
@@ -92,10 +92,10 @@ def test_streamed_positions_and_ownership_match_the_golden_model(tmp_path, n_bit
 
 def test_readback_detects_a_swapped_placement(tmp_path):
     gdspy = pytest.importorskip("gdspy")
-    path = tmp_path / "sar_array.gds"
+    path = tmp_path / "cap_array.gds"
     write_gds(placement(), path)
     library = gdspy.GdsLibrary(infile=str(path))
-    refs = [r for r in library.cells["sar_array"].references if r.ref_cell.name != "dummy"]
+    refs = [r for r in library.cells[TOP].references if r.ref_cell.name != "dummy"]
     refs[0].origin, refs[1].origin = refs[1].origin, refs[0].origin
     library.write_gds(str(path))
     assert not np.array_equal(permutation(read_units(path)), interleaved(N_BITS))
@@ -109,18 +109,22 @@ def test_an_unplaceable_array_is_refused(kwargs):
 
 def test_streamed_capacitors_have_the_specified_plates_and_contacts(tmp_path):
     gdspy = pytest.importorskip("gdspy")
-    path = tmp_path / "sar_array.gds"
+    path = tmp_path / "cap_array.gds"
     drawn = placement()
     write_gds(drawn, path)
     library = gdspy.GdsLibrary(infile=str(path))
-    refs = library.cells["sar_array"].references
+    refs = library.cells[TOP].references
     assert len(refs) == len(drawn.units)
     for ref in refs:
         polygons = ref.get_polygons(by_spec=True)
         (plate,) = polygons[sky130.MIM_GDS_PLATE]
         bottom = polygons[sky130.MIM_GDS_BOTTOM]
-        (contact,) = polygons[sky130.MIM_GDS_CONTACT]
-        (upper,) = polygons[sky130.MIM_GDS_UPPER]
+        # The capacitor's own contact and pad are the ones over the plate. A
+        # dummy carries a second via3 and a metal4 strap beside the plate,
+        # which short its two terminals together; they are not this unit's
+        # upper contact and the geometry here is not about them.
+        (contact,) = [c for c in polygons[sky130.MIM_GDS_CONTACT] if all(gdspy.inside(c, [plate]))]
+        (upper,) = [u for u in polygons[sky130.MIM_GDS_UPPER] if all(gdspy.inside(u, [plate]))]
         np.testing.assert_allclose(
             plate.max(axis=0) - plate.min(axis=0), drawn.side, atol=GDS_TOLERANCE, rtol=0
         )
@@ -147,7 +151,7 @@ def test_streamed_capacitors_have_the_specified_plates_and_contacts(tmp_path):
 
 def test_readback_uses_plate_geometry_rather_than_reference_origins(tmp_path):
     gdspy = pytest.importorskip("gdspy")
-    path = tmp_path / "sar_array.gds"
+    path = tmp_path / "cap_array.gds"
     drawn = placement()
     write_gds(drawn, path)
     library = gdspy.GdsLibrary(infile=str(path))

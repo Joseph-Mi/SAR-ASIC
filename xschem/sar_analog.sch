@@ -51,6 +51,7 @@ C {lab_pin.sym} -180 -120 0 0 {name=lg6 lab=phi_conv}
 T {phi_top goes to the top switch below; the other three are still
 waiting for the switches they drive} -180 -100 0 0 0.25 0.25 {}
 C {cap_array.sym} -330 30 0 0 {name=Xarray}
+C {lab_pin.sym} -330 170 0 0 {name=la_vss lab=vss}
 C {lab_pin.sym} -480 -70 0 0 {name=la0 lab=b0}
 C {lab_pin.sym} -480 -50 0 0 {name=la1 lab=b1}
 C {lab_pin.sym} -480 -30 0 0 {name=la2 lab=b2}

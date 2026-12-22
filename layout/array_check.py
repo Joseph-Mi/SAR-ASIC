@@ -92,12 +92,26 @@ def upper_slots(library) -> set[int]:
     slots = set()
     dummy_count = 0
     for ref in top.references:
-        contacts = ref.get_polygons(by_spec=True).get(sky130.MIM_GDS_CONTACT, [])
-        if len(contacts) != 1:
+        by_spec = ref.get_polygons(by_spec=True)
+        plates = by_spec.get(sky130.MIM_GDS_PLATE, [])
+        if len(plates) != 1:
+            raise LayoutError("each unit must retain exactly one capacitor plate")
+        # The upper contact is the via3 *inside* the plate, not the only via3:
+        # a dummy carries a second one on its own metal3, which is what shorts
+        # its two plates together. Identifying it by being the only one was
+        # right until the dummies were tied, and would now reject every dummy.
+        on_plate = [
+            c for c in by_spec.get(sky130.MIM_GDS_CONTACT, []) if all(gdspy.inside(c, plates))
+        ]
+        off_plate = len(by_spec.get(sky130.MIM_GDS_CONTACT, [])) - len(on_plate)
+        if len(on_plate) != 1:
             raise LayoutError("each unit must retain its upper contact")
-        plates = ref.get_polygons(by_spec=True).get(sky130.MIM_GDS_PLATE, [])
-        if len(plates) != 1 or not all(gdspy.inside(contacts[0], plates)):
-            raise LayoutError("an upper contact is outside its capacitor plate")
+        slot_property = ref.properties.get(SLOT_PROPERTY)
+        if off_plate and slot_property is not None:
+            raise LayoutError("an electrical unit has its plates shorted together")
+        if not off_plate and slot_property is None:
+            raise LayoutError("a dummy is not shorted to its own bottom plate")
+        contacts = on_plate
         centre = contacts[0].mean(axis=0)
         slot = ref.properties.get(SLOT_PROPERTY)
         dummy_count += slot is None
@@ -208,9 +222,28 @@ def check_layout(path: pathlib.Path, n_bits: int = N_BITS) -> dict:
                 )
         if members[n_bits] != {2**n_bits - 1}:
             raise LayoutError("bd must reach only the terminating electrical unit")
-        dummy_count = sum(u.slot is None for u in units)
-        if len(all_unit_nets) != n_bits + 1 + dummy_count:
-            raise LayoutError("dummy bottom terminals must remain isolated")
+        # The dummies are tied, and the contract is that they are tied to each
+        # other and to nothing else. That is stronger than the isolation this
+        # asserted before the tie existed, in the direction that matters: a
+        # dummy reaching a live branch is still caught, by the branch loop
+        # above, and now a dummy reaching *no* net is caught too -- 183 plates
+        # on 183 separate nets would mean the tie never landed.
+        dummy_nets = {
+            probe("m3", unit.x + sky130.mim_side() / 2, unit.y + sky130.mim_side() / 2)
+            for unit in units
+            if unit.slot is None
+        }
+        if len(dummy_nets) != 1:
+            raise LayoutError(
+                f"the dummies sit on {len(dummy_nets)} nets, not one: the tie is incomplete"
+            )
+        if dummy_nets & set(nets.values()):
+            raise LayoutError("the dummies' tie reaches a bottom branch")
+        if len(all_unit_nets) != n_bits + 2:
+            raise LayoutError(
+                f"the array has {len(all_unit_nets)} unit nets, not the "
+                f"{n_bits + 2} its terminals declare"
+            )
         circuit = extractor.netlist().circuit_by_name(TOP)
         if circuit is None or {net.cluster_id for net in circuit.each_net()} != all_unit_nets:
             raise LayoutError("unexpected orphan conductor in the lower metal stack")

@@ -11,18 +11,25 @@ import argparse
 import math
 import pathlib
 
+import plates
 import sky130
-from array_bottom import add_bottom_contact, route_bottom
+from array_bottom import add_bottom_contact, add_dummy_short, route_bottom, route_dummy_tie
+from array_guard import add_guard_ring
 from array_place import Placement, Unit, placement
 
-TOP = "sar_array"
+TOP = plates.BLOCK
 DUMMY = "dummy"
 BRANCH_PREFIX = "branch_"
 SLOT_PROPERTY = 1
-UPPER_NET_LABEL = "TOP_PLATE"
+UPPER_NET_LABEL = plates.TOP_PLATE
 GDS_UNIT = 1e-6
 GDS_PRECISION = 1e-9
-OUT = pathlib.Path("build/layout/sar_array.gds")
+#: Derived from `TOP` and not spelled again: `sak-drc.sh` refuses a layout
+#: whose file name and top cell disagree ("GDS top cell does not match"), so
+#: the two are one fact. The first version of this kept the old file name on
+#: the grounds that a path is not an identity; the DRC script is the authority
+#: on that and says otherwise.
+OUT = pathlib.Path("build/layout") / f"{TOP}.gds"
 
 
 def upper_pad_side() -> float:
@@ -64,6 +71,14 @@ def _route_upper(top, drawn: Placement) -> None:
         )
     )
     top.add(
+        gdspy.Rectangle(
+            (spine_x - half, min(row_ys) - half),
+            (spine_x + half, min(row_ys) + half),
+            layer=sky130.MIM_GDS_UPPER_PIN[0],
+            datatype=sky130.MIM_GDS_UPPER_PIN[1],
+        )
+    )
+    top.add(
         gdspy.Label(
             UPPER_NET_LABEL,
             (spine_x, min(row_ys)),
@@ -102,6 +117,8 @@ def write_gds(drawn: Placement, path: pathlib.Path) -> None:
             )
         )
         add_bottom_contact(cell, drawn.side)
+        if branch is None:
+            add_dummy_short(cell, drawn.side)
         centre = drawn.side / 2
         pad_side = upper_pad_side()
         for spec, half in (
@@ -124,6 +141,8 @@ def write_gds(drawn: Placement, path: pathlib.Path) -> None:
         top.add(ref)
     _route_upper(top, drawn)
     route_bottom(top, drawn)
+    route_dummy_tie(top, drawn)
+    add_guard_ring(top, drawn)
     path.parent.mkdir(parents=True, exist_ok=True)
     library.write_gds(str(path))
 

@@ -19,6 +19,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+import plates
 import sky130
 import strongarm
 from devices import Generic, Sky130
@@ -574,7 +575,7 @@ COMPARATOR_NETS = {
 #: those nets exist for the array and nothing else connects them. The sheet's
 #: instance is held to `array_terminals()` directly, which is the stronger
 #: check of the two -- a table can be written to agree with a mistake.
-ARRAY_NAME = "cap_array"
+ARRAY_NAME = plates.BLOCK
 ARRAY = "Xarray"
 
 #: The phase generator as a block, the same way: its own subcircuit's name,
@@ -617,7 +618,7 @@ def branch_tags(n_bits: int = N_BITS) -> list[str]:
     The branch's index for the weighted ones, because that index is the bit
     that drives it, and a letter for the dummy, which no bit drives.
     """
-    return [str(k) for k in range(n_bits)] + ["d"]
+    return plates.branch_tags(n_bits)
 
 
 def array_terminals(n_bits: int = N_BITS) -> list[str]:
@@ -634,7 +635,7 @@ def array_terminals(n_bits: int = N_BITS) -> list[str]:
     order `branch_multipliers` counts them in and the order the bits are
     numbered in.
     """
-    return ["top"] + [f"b{tag}" for tag in branch_tags(n_bits)]
+    return plates.terminals(n_bits)
 
 
 def _capacitor(name: str, top: str, bottom: str, units: int, unit) -> str:
@@ -672,10 +673,40 @@ def array_capacitors(n_bits: int = N_BITS, unit: Ideal | Mim | None = None) -> l
     matching that depends on there being 1024 of them is carried by `mult`.
     """
     unit = DEFAULT_UNIT if unit is None else unit
-    return [
+    branches = [
         _capacitor(f"u{tag}", "top", f"b{tag}", units, unit)
         for tag, units in zip(branch_tags(n_bits), branch_multipliers(n_bits), strict=True)
     ]
+    return branches + [dummy_tie_capacitor(unit)]
+
+
+#: What the dummies' element is called. Not `u<tag>` like the branches,
+#: because it is not one: a reader scanning the row for weights must not find
+#: it among them, and `check` keys on the difference.
+DUMMY_TIE_ELEMENT = "udum"
+
+
+def dummy_tie_capacitor(unit: Ideal | Mim | None = None) -> str:
+    """The edge and filler dummies, as one element with both plates tied.
+
+    Last in the list, so every branch keeps its index.
+
+    Why it is in the netlist at all, when it conducts nothing: the sheet this
+    netlist is compared against is the sheet LVS is handed, and LVS counts
+    devices. The layout draws 183 complete MiM capacitors whose plates are
+    shorted to each other and brought to `vss`, so a schematic that does not
+    say so differs from the layout by 183 devices -- which is exactly the
+    mismatch that opened this work.
+
+    Both plates on one net, which is the layout and is also what makes it
+    inert: with `c0 == c1` there is never a voltage across it, so it stores no
+    charge and contributes exactly zero differential capacitance. The benches
+    therefore simulate the same array they did before this element existed,
+    and `test_the_tie_changes_no_decision` holds that rather than assuming it.
+    """
+    unit = DEFAULT_UNIT if unit is None else unit
+    tie = plates.DUMMY_TIE
+    return _capacitor(DUMMY_TIE_ELEMENT, tie, tie, plates.TIED_DUMMY_UNITS, unit)
 
 
 def subckt(
@@ -830,6 +861,13 @@ def subckt(
             f"S_ref{tag} {bottom} vref c_ref{tag} vss {model}",
             f"S_gnd{tag} {bottom} vss c_gnd{tag} vss {model}",
         ]
+
+    # The edge and filler dummies, both plates on the tie. Inert -- no voltage
+    # can appear across a capacitor whose terminals are one net -- and here so
+    # that what the benches simulate is what the sheet draws and what LVS is
+    # handed, which is the whole reason `array_capacitors` is read rather than
+    # rebuilt.
+    lines.append(capacitors[-1])
 
     if c_par:
         lines.append(f"Cpar top vss {c_par:.6e}")

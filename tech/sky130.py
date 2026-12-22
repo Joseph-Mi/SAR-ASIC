@@ -216,6 +216,12 @@ MIM_GDS_PLATE = (89, 44)
 MIM_GDS_CONTACT = (70, 44)
 MIM_GDS_UPPER = (71, 20)
 MIM_GDS_UPPER_LABEL = (71, 5)
+#: Pin purpose on the upper metal. A *label* names a net; a *pin* declares it
+#: a terminal of the cell, and Magic emits a `.subckt` only for a cell that has
+#: them -- so a layout with labels alone extracts as a flat circuit with no
+#: ports and LVS cannot run on it at all. Found by running LVS: the array was
+#: fully and correctly labelled and netgen refused it.
+MIM_GDS_UPPER_PIN = (71, 16)
 MIM_CONTACT_SIDE = 0.2
 METAL4_MIN_AREA = 0.240
 LAYOUT_GRID = 0.005
@@ -225,11 +231,17 @@ METAL1_GDS = (68, 20)
 VIA1_GDS = (68, 44)
 METAL2_GDS = (69, 20)
 METAL2_LABEL_GDS = (69, 5)
+METAL2_PIN_GDS = (69, 16)
 VIA2_GDS = (69, 44)
 VIA1_SIDE = 0.15
 VIA2_SIDE = 0.2
 VIA_LANDING_ENCLOSURE = 0.085
 VIA2_METAL3_ENCLOSURE = 0.065
+#: `m1.1`. The guard ring's strap is drawn at the li width rather than this,
+#: which is wider and so encloses an mcon without needing `m1.4`'s enclosure
+#: as a number -- that rule is a containment ("mcon periphery must be enclosed
+#: by m1") and the deck states its only figure, `m1.4a`, for "specific cells".
+METAL1_WIDTH_MIN = 0.14
 METAL1_SPACING = 0.14
 METAL2_SPACING = 0.14
 MIM_VIA2_SPACING = 0.14
@@ -564,3 +576,90 @@ def mosfet(w: float, length: float, mult: int = 1, nf: int = 1) -> dict[str, flo
         "sd": 0,
         "mult": mult,
     }
+
+
+#: The substrate guard ring's layers and rules (DD-13), read out of the decks
+#: rather than recalled -- and read out of *two*, because the running KLayout
+#: deck does not code all of them. It states tap width, difftap spacing, li,
+#: mcon and psdm width/spacing; it states no licon width, no licon spacing and
+#: no psdm enclosure of tap. Magic carries those, so each constant below names
+#: the deck that is its authority. This is the same three-ways-shipped trap
+#: `MIM_METAL_SPACING` records, met on a different layer.
+#:
+#: Layer numbers are Magic's `cifoutput` section, which is what actually
+#: writes GDS, cross-checked against the KLayout deck's own `input()` calls
+#: where it declares them (tap and licon agree).
+TAP_GDS = (65, 44)
+DIFF_GDS = (65, 20)
+PSDM_GDS = (94, 20)
+LICON_GDS = (66, 44)
+LI_GDS = (67, 20)
+LI_PIN_GDS = (67, 16)
+MCON_GDS = (67, 44)
+NWELL_GDS = (64, 20)
+
+#: KLayout `difftap.1_b` / `difftap.1_c`, and `difftap.3`.
+TAP_WIDTH_MIN = 0.15
+DIFFTAP_SPACING = 0.27
+
+#: `licon.1`, the contact's own side, which both decks state and agree on.
+LICON_SIDE = 0.17
+
+#: `licon.2`, contact to contact, which only Magic states.
+LICON_SPACING = 0.17
+
+#: `licon.7`, how far a *p-tap* must overlap its own contact, "in one
+#: direction". Twice `licon.5c`'s 0.04/0.06, which is the same quantity for
+#: *diffusion* and the wrong row for a guard ring -- both are in Magic and
+#: picking the wrong one is what Magic's DRC caught, having been printed in
+#: the same table it was picked from. Only Magic states either.
+LICON_TAP_ENCLOSURE = 0.12
+
+#: `via.5a`, metal2's enclosure of a via1 on two adjacent edges. Magic states
+#: the same constraint as `met2.4`/`met2.5` and more loosely (0.03 in one
+#: direction); the stricter is the corroborated one, as with `capm.11`.
+VIA1_METAL2_ENCLOSURE = 0.085
+
+#: KLayout `li.1`, `li.3`, `li.5` (two adjacent edges) and `li.6`.
+LI_WIDTH_MIN = 0.17
+LI_SPACING = 0.17
+LI_LICON_ENCLOSURE = 0.08
+LI_AREA_MIN = 0.0561
+
+#: KLayout `ct.1_a` and `ct.2`. `ct.4` is a containment rule, not a number:
+#: every mcon must be covered by li.
+MCON_SIDE = 0.17
+MCON_SPACING = 0.19
+
+#: KLayout `psdm.1` / `psdm.2` in the periphery, and the enclosure of tap,
+#: which only Magic states -- `bloat-or allpactivetap * 125`, in the rule that
+#: generates PSDM from the tap layer. A hand-built GDS draws psdm itself, so
+#: this is the number that sizes the ring: the implant, not the tap.
+PSDM_WIDTH_MIN = 0.38
+PSDM_SPACING = 0.38
+PSDM_TAP_ENCLOSURE = 0.125
+
+#: Magic, `cifmaxwidth tap_missing_licon 0 bend_illegal`: `licon.16`, every tap
+#: must be contacted. A design constraint and not a dimension -- the ring
+#: cannot be a bare tap rectangle with contacts only at its corners.
+TAP_MUST_BE_CONTACTED = True
+
+
+def guard_ring_width() -> float:
+    """The narrowest a contacted p+ substrate ring can be drawn, in um.
+
+    Three stacked shapes each have to be wide enough and the widest wins: the
+    tap around its contact, the li around the same contact, and the implant
+    around the tap. The implant is the one that binds -- psdm has a 0.38
+    minimum of its own *and* must overhang the tap by `PSDM_TAP_ENCLOSURE`
+    either side, and the second of those is what decides it.
+
+    Each shape is sized by its own layer's rule, which is the part that was
+    wrong first: the tap was sized with li's overhang of the contact. The
+    three maxima are written out rather than collapsed so that a reader can
+    see which rule sizes which shape.
+    """
+    tap = max(TAP_WIDTH_MIN, LICON_SIDE + 2 * LICON_TAP_ENCLOSURE)
+    li = max(LI_WIDTH_MIN, LICON_SIDE + 2 * LI_LICON_ENCLOSURE)
+    implant = max(PSDM_WIDTH_MIN, tap + 2 * PSDM_TAP_ENCLOSURE)
+    return max(tap, li, implant)
