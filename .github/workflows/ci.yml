@@ -163,7 +163,7 @@ jobs:
     # longer. A wedged level would therefore have taken the job rather than
     # naming itself, which is the one thing these numbers exist to prevent,
     # and nothing could notice because the claim was in a comment.
-    timeout-minutes: 240
+    timeout-minutes: 250
     steps:
       - uses: actions/checkout@v4
 
@@ -239,6 +239,14 @@ jobs:
       - name: Saved array validation and DRC
         timeout-minutes: 10
         run: sh scripts/in-image.sh make validate-layout LAYOUT=build/layout/cap_array.gds ARGS="--report build/layout/validation.json" PYTHON=python3
+
+      # The layout and the sheet are two documents and this is the only step
+      # that compares them. It regenerates the array rather than reusing the
+      # step above, which costs seconds and means a failure here is the
+      # netlists disagreeing and never a stale artifact.
+      - name: Array device LVS
+        timeout-minutes: 5
+        run: sh scripts/in-image.sh make lvs-array PYTHON=python3
 
       # Then, because the sheets are edited by hand: a wire dragged off a pin
       # is a two-second failure that would otherwise surface an hour in.

@@ -38,8 +38,9 @@ TOP_PLATE = "top"
 #: for the reason the net names are: the schematic called it `cap_array` and
 #: the streamed cell was `sar_array`, so LVS had to be handed a renamed copy,
 #: and a flow with a rename step in it is a flow that can be run on the wrong
-#: cell. The *file* is still `sar_array.gds` -- a path is not an identity, and
-#: renaming it would churn CI, the Makefile and three documents to no purpose.
+#: cell. The artifact is named from this too: `sak-drc.sh` refuses a layout
+#: whose file name and top cell disagree, so the churn across CI, the Makefile
+#: and the documents was owed after all rather than avoidable.
 BLOCK = "cap_array"
 
 #: What a bottom plate's name starts with. The weighted branches then carry the

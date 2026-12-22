@@ -23,7 +23,7 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 OUT=${OUT:-build/lvs}
-GDS=${GDS:-build/layout/sar_array.gds}
+GDS=${GDS:-build/layout/cap_array.gds}
 PYTHON=${PYTHON:-python3}
 PATHS=tech:reference:model:sim
 
