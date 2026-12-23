@@ -143,7 +143,9 @@ def format_table(study: OffsetStudy, rows: list[dict]) -> str:
     """
     widths = {c: max(len(c), len("-0.000000")) for c in study.columns}
     out = [
-        f"# draws={study.draws} seed={study.seed} strobe={STROBE:g} sizing=DESIGNED",
+        f"# draws={study.draws} seed={study.seed} strobe={STROBE:g} sizing=DESIGNED"
+        f" resolution_uv={strongarm.OFFSET_RESOLUTION * 1e6:g}"
+        f" passes={strongarm.passes_for(strongarm.OFFSET_RESOLUTION)}",
         "  ".join(c.rjust(widths[c]) for c in study.columns),
     ]
     for row in rows:
@@ -169,7 +171,9 @@ def format_draws(study: OffsetStudy, rows: list[dict], drawn: list) -> str:
     does not have to count columns to know which corner a number is.
     """
     out = [
-        f"# draws={study.draws} seed={study.seed} strobe={STROBE:g} sizing=DESIGNED",
+        f"# draws={study.draws} seed={study.seed} strobe={STROBE:g} sizing=DESIGNED"
+        f" resolution_uv={strongarm.OFFSET_RESOLUTION * 1e6:g}"
+        f" passes={strongarm.passes_for(strongarm.OFFSET_RESOLUTION)}",
         f"# every draw in millivolts; the summary of these is {BASELINE.name}",
         "  ".join(c.rjust(len("-0.000000")) for c in ("corner", "temp", "draw", "offset_mv")),
     ]
