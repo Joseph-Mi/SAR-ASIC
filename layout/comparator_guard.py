@@ -62,7 +62,7 @@ def row_extent(arranged, centres, sizes, kind):
         if row != kind:
             continue
         cx, cy = centres[name]
-        w, h = sizes[name]
+        w, h = sizes[name][:2]
         corners += [(cx - w / 2, cy - h / 2), (cx + w / 2, cy + h / 2)]
     if not corners:
         raise ValueError(f"no devices in the {kind}-row")

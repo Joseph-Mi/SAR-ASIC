@@ -37,6 +37,8 @@ import pathlib
 import re
 import subprocess
 
+import gdspy
+
 import sky130
 
 #: The block's name, and the artifact's. Taken from the netlist rather than
@@ -44,6 +46,28 @@ import sky130
 #: and `sak-drc.sh` refuses a layout whose file name and top cell disagree.
 TOP = "strongarm"
 OUT = pathlib.Path("build/layout") / f"{TOP}.gds"
+
+#: Where pass 1 leaves the generated device cells for pass 2 to place.
+CELLS = pathlib.Path("build/cmp/cells")
+
+#: What one unit of the `box` command means, which is not fixed: it is set
+#: by the snap mode, and the two differ by exactly two. Measured, by placing
+#: a cell at `box 200` under each -- `snap internal` puts it at 1.0 um and
+#: `snap lambda` at 2.0, and Magic's banner says two internal units make one
+#: lambda. `cif scale output` reports the internal figure and `box values`
+#: prints in it, but neither tells you what the *input* will be read as.
+#:
+#: Getting this wrong is quiet: every device lands at half its intended
+#: offset, the row still looks like a row, and what it produces is a quarter
+#: of a micrometre of overlap on every neighbour. `box position <x>um` is
+#: not valid syntax, so there is no way to state the unit at the call.
+MAGIC_INTERNAL_UM = 0.005
+MAGIC_LAMBDA_UM = 2 * MAGIC_INTERNAL_UM
+
+#: The snap mode the generator sets, and therefore the unit it must convert
+#: with. Named together so the pair cannot drift apart.
+SNAP_MODE = "internal"
+BOX_UNIT_UM = MAGIC_INTERNAL_UM
 
 #: Between two devices' diffusion in a row. `difftap.3` is the floor; the
 #: implants either side merge rather than clash, so they do not add to it.
@@ -171,42 +195,50 @@ def interleave(names) -> list:
     return [first[0], second[0], second[1], first[1]]
 
 
-def extents(devices, workdir: pathlib.Path) -> dict[str, tuple[float, float]]:
-    """How big each device actually is, asked of Magic rather than computed.
+def extents(devices, workdir: pathlib.Path) -> dict:
+    """How big each device actually is, measured off its own geometry.
 
-    Needed because a device's width on the page is not `w`. In the gencell
-    `w` is the channel width, which runs *vertically*; the horizontal extent
-    follows `l` plus the contacts either side. A pfet at w=4 l=0.5 measures
-    1.44 by 5.01 um. Spacing a row by `w` therefore overlaps every device
-    whose length is short, which is most of them -- the first version put two
-    devices 0.345 um apart centre to centre.
+    Needed twice over. A device's width on the page is not `w` -- in the
+    gencell `w` is the channel width, which runs vertically, so a pfet at
+    w=4 l=0.5 is 1.44 wide and 5.01 tall. And Magic's `box` is not the
+    device either: it reported 0.73 um for a device whose geometry is 0.98,
+    because the well and implant overhang the box. Pitching a row on the box
+    overlapped every neighbour by a quarter of a micrometre.
 
-    There is no closed form worth trusting here: the gencell decides its own
-    contact and enclosure geometry, and the array's whole record is of
-    predictions quietly disagreeing with what was drawn. So this draws each
-    distinct size once and measures it.
+    So each distinct size is generated once, streamed out, and measured
+    flattened -- the same question DRC will ask of it.
     """
-    sizes = {(d.kind, d.w, d.length, d.nf) for d in devices}
-    lines = ["drc off", "load extent_probe -silent"]
-    for index, (kind, w, length, nf) in enumerate(sorted(sizes)):
-        model = f"sky130_fd_pr__{kind}fet_01v8"
+    sizes = sorted({(d.kind, d.w, d.length, d.nf) for d in devices})
+    probe = workdir / "probe.gds"
+    lines = ["drc off"]
+    for index, (kind, w, length, nf) in enumerate(sizes):
         lines += [
+            f"load seed{index} -silent",
             "box 0 0 0 0",
-            f"magic::gencell sky130::{model} probe{index}"
+            f"magic::gencell sky130::sky130_fd_pr__{kind}fet_01v8 seed{index}"
             f" w {w} l {length} nf {nf} guard 0 doports 1",
-            f"select cell probe{index}",
-            f'puts "EXTENT: {index} [box values]"',
+            f'puts "CELLNAME: {index} [cellname list children seed{index}]"',
         ]
-    lines.append("quit -noprompt")
+    lines += [f"load {probe.stem} -silent"]
+    for index in range(len(sizes)):
+        lines += [f"box {index * 2000} 0 {index * 2000} 0", f"getcell seed{index}"]
+    lines += ["select top cell", f"gds write {probe}", "quit -noprompt"]
     log = _magic("\n".join(lines) + "\n", workdir / "extents.tcl")
-    measured = {}
-    for match in re.finditer(r"^EXTENT: (\d+) (-?\d+) (-?\d+) (-?\d+) (-?\d+)$", log, re.M):
-        llx, lly, urx, ury = (int(v) * sky130.LAYOUT_GRID for v in match.groups()[1:])
-        measured[int(match.group(1))] = (urx - llx, ury - lly)
-    order = sorted(sizes)
-    if len(measured) != len(order):
-        raise ValueError(f"measured {len(measured)} extents for {len(order)} sizes")
-    by_size = {size: measured[i] for i, size in enumerate(order)}
+
+    named = {
+        int(m.group(1)): m.group(2).strip()
+        for m in re.finditer(r"^CELLNAME: (\d+) (\S+)$", log, re.M)
+    }
+    if len(named) != len(sizes):
+        raise ValueError(f"named {len(named)} cells for {len(sizes)} sizes")
+
+    library = gdspy.GdsLibrary(infile=str(probe))
+    by_size = {}
+    for index, key in enumerate(sizes):
+        cell = library.cells[named[index]]
+        flat = cell.copy(f"flat{index}", deep_copy=True).flatten()
+        (lo, hi) = flat.get_bounding_box()
+        by_size[key] = (hi[0] - lo[0], hi[1] - lo[1], named[index])
     return {d.name: by_size[(d.kind, d.w, d.length, d.nf)] for d in devices}
 
 
@@ -250,31 +282,65 @@ def tcl(devices, placed, sizes, top: str = TOP, out: pathlib.Path = OUT) -> str:
     obliges the p-row to carry one anyway, so the choice is one ring or
     eighteen.
     """
-    lines = [
-        "drc off",
+    # Every distinct size is generated once, here, in a scratch cell of its
+    # own -- and then placed from memory. One process throughout, because
+    # `getcell` reads a .mag from disk and a cell generated in an earlier
+    # Magic run was never written to one: splitting generation from
+    # placement produced an empty layout and no error.
+    lines = ["drc off"]
+    cells = {}
+    for index, key in enumerate(sorted({(d.kind, d.w, d.length, d.nf) for d in devices})):
+        kind, w, length, nf = key
+        cells[key] = sizes[next(d.name for d in devices if (d.kind, d.w, d.length, d.nf) == key)][2]
+        lines += [
+            f"load seed{index} -silent",
+            "box 0 0 0 0",
+            f"magic::gencell sky130::sky130_fd_pr__{kind}fet_01v8 seed{index}"
+            f" w {w} l {length} nf {nf} guard 0 doports 1",
+        ]
+    lines += [
         f"load {top} -silent",
         f"cellname delete {top} -noprompt",
         f"load {top} -silent",
-        "snap internal",
+        f"snap {SNAP_MODE}",
     ]
-    by_name = {d.name: d for d in devices}
     baseline = rows_y(devices, sizes)
+    unit = BOX_UNIT_UM
     for name, (kind, x) in placed.items():
-        device = by_name[name]
+        cell = sizes[name][2]
+        y = baseline[kind]
+        # `getcell` and not a second `gencell`: gencell is idempotent per
+        # parameter set, so calling it again for an identical device is a
+        # silent no-op -- seven calls produced one instance and no error at
+        # all. The sizes were each generated once already, by `extents`.
+        #
+        # `identify` then gives the use a name. GDS has nowhere to keep one
+        # -- an SREF carries a cell and a transform -- but Magic does, and
+        # the extracted netlist is where it shows up, which is what lets LVS
+        # compare this against the schematic device by device.
         lines += [
-            "box 0 0 0 0",
-            f"magic::gencell sky130::{device.model} {name}"
-            f" w {device.w} l {device.length} nf {device.nf} guard 0 doports 1",
+            f"box {round(x / unit)} {round(y / unit)} {round(x / unit)} {round(y / unit)}",
+            f"getcell {cell}",
+            f"identify {name}",
+        ]
+    for name in placed:
+        # `select cell` works now, because `identify` gave the use a name.
+        # Against the predecessor this is the difference between asking the
+        # layout where a device is and asking the script where it asked for
+        # one to go.
+        lines += [
             f"select cell {name}",
-            f"move to {x:.3f}um {baseline[kind]:.3f}um",
-            # GDS has no instance names -- an SREF carries a cell and a
-            # transform and nothing else -- so this is the only bridge
-            # between the netlist's names and the geometry.
-            f'puts "PLACED: {name} [box values]"',
+            f'puts "AT: {name} [box values]"',
         ]
     lines += [
         "select top cell",
         "expand",
+        # Asserted in the layout rather than counted from this script's own
+        # echo. The predecessor printed a `PLACED:` line per device whatever
+        # happened, reading `box values` -- which `move to` sets even when
+        # nothing is selected -- so it reported nineteen devices for a
+        # thirteen-device layout and DRC passed on what was there.
+        'puts "USES: [cellname list allcells]"',
         'puts "BBOX: [box values]"',
         'puts "CELLS: [cellname list allcells]"',
         "drc on",
@@ -342,6 +408,17 @@ def write(netlist: str, out: pathlib.Path = OUT, workdir: pathlib.Path | None = 
         match = re.search(rf"^{key}: (.*)$", result.stdout, re.M)
         report[key.lower()] = match.group(1).strip() if match else None
     report["placed"] = placements(result.stdout)
+
+    missing = set(placed) - set(report["placed"])
+    if missing:
+        raise ValueError(
+            f"{len(missing)} devices did not reach the layout: " + ", ".join(sorted(missing))
+        )
+    written = gdspy.GdsLibrary(infile=str(out)).cells[TOP]
+    if len(written.references) != len(placed):
+        raise ValueError(
+            f"{len(placed)} devices asked for, {len(written.references)} instances in {out}"
+        )
     report["rows_y"] = rows_y(found, sizes)
     report["sizes"] = sizes
     report["arranged"] = placed
@@ -369,7 +446,7 @@ def placements(log: str) -> dict[str, tuple[float, float]]:
     import sky130
 
     found = {}
-    for match in re.finditer(r"^PLACED: (\S+) (-?\d+) (-?\d+) (-?\d+) (-?\d+)$", log, re.M):
+    for match in re.finditer(r"^AT: (\S+) (-?\d+) (-?\d+) (-?\d+) (-?\d+)$", log, re.M):
         name = match.group(1)
         llx, lly, urx, ury = (int(v) * sky130.LAYOUT_GRID for v in match.groups()[1:])
         found[name] = ((llx + urx) / 2, (lly + ury) / 2)
