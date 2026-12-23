@@ -221,15 +221,32 @@ class Device:
         and a cell of `w` by `nf` is `w * nf` of channel, measured by
         generating w=4/nf=2 and w=2/nf=4 and finding both 8 um wide. So the
         netlist's `m` copies become fingers of one device rather than `m`
-        placed cells, which is the better construction twice over:
-        neighbouring fingers share a diffusion, 7.38 um2 against 8.74 for
-        the same 8 um, and that shared junction is exactly what the "twice
-        the junction a drawn device would have" finding says every bench is
-        missing.
+        placed cells, which is what stopped a real halving: before the fold,
+        the top switch came out 0.980 x 4.920 um, one 4 um finger and half
+        the channel (`tests/test_device_parsing.py`).
+
+        **Two separate savings, and this docstring used to run them
+        together.** Folding saves *footprint* -- 7.38 um2 against 8.74 for
+        the same 8 um -- and it separately shares a *diffusion*, 3.80 um2 of
+        junction against 4.64. The first pair are bounding boxes out of
+        `extents()`, which is what the commit that introduced them computed
+        (0.980 x 8.920 and 1.500 x 4.920); they were quoted here as though
+        they were junction areas, and the "8.74" device is one *unfolded*
+        8 um finger, which has no neighbouring finger to share anything
+        with. So the number was attached to a mechanism the device it
+        compares against does not have. The numbers are right, the fold is
+        right, and the sentence joining them was not.
 
         The drawn device is therefore deliberately not a copy of the
         netlist's geometry. It is the same channel with the junctions a real
         one has, and netgen's parallel reduction holds the two together.
+
+        **This is a default, and the one device in the tree with `m > 1`
+        overrides it.** The top switch is drawn `nf=1` -- see the `fingers`
+        field above and `docs/switch-layout.md` -- because on-resistance,
+        the model's own width bins and the strapping a fingered cell needs
+        all say so. A reader taking this property as the policy would draw
+        that block the way three measurements say not to.
         """
         return self.m * self.nf if self.fingers is None else self.fingers
 
