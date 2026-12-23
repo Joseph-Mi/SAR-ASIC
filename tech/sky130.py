@@ -241,6 +241,15 @@ METAL1_GDS = (68, 20)
 #: it had to fit allowed 0.30.
 METAL1_MCON_ENCLOSURE = 0.06
 
+#: `m1.6`, the smallest metal1 shape the process will draw. The gencell's
+#: own gate pads are 0.29 by 0.23 um -- 0.0667 um2 -- so a device placed
+#: with its gate unconnected violates this twice over, once at each end of
+#: the poly. It is a rule about the drawn shape and not about the net, so
+#: the far pad has to be grown even though nothing will ever connect to it.
+METAL1_MIN_AREA = 0.083
+
+METAL3_PIN_GDS = (70, 16)
+METAL3_LABEL_GDS = (70, 5)
 METAL1_PIN_GDS = (68, 16)
 METAL1_LABEL_GDS = (68, 5)
 VIA1_GDS = (68, 44)
@@ -645,6 +654,47 @@ LICON_TAP_ENCLOSURE = 0.12
 #: the same constraint as `met2.4`/`met2.5` and more loosely (0.03 in one
 #: direction); the stricter is the corroborated one, as with `capm.11`.
 VIA1_METAL2_ENCLOSURE = 0.085
+
+#: The rest of the via1 and via2 stacks, for routing above metal1.
+#:
+#: Note what the "2 adjacent edges" rules mean, because reading them as
+#: all-round costs a layout: `via.5a` and `m2.5` require 0.085 on one
+#: horizontal *and* one vertical edge, with `via.4a`/`m2.4`'s 0.055
+#: elsewhere. So the smallest legal landing pad is not 0.15 + 2*0.085 and
+#: not 0.15 + 2*0.055 either -- it is 0.15 + 0.085 + 0.055 a side.
+VIA1_METAL1_ENCLOSURE = 0.055
+VIA1_METAL1_ENCLOSURE_ADJACENT = 0.085
+VIA1_METAL2_ENCLOSURE_MIN = 0.055
+VIA1_SPACING = 0.17
+
+VIA2_SPACING = 0.20
+VIA2_METAL2_ENCLOSURE = 0.04
+VIA2_METAL3_ENCLOSURE_ADJACENT = 0.085
+
+#: `via2.4a`, metal2's enclosure of a via2 on two adjacent edges. Only
+#: Magic states it, and as a difference: `surround v2/m2 45 directional`
+#: against `via2.4`'s 0.04. The klayout deck has no such rule, so reading
+#: only that deck gives 0.04 and a landing pad 0.09 um too small -- which
+#: is exactly the mistake the via1 stack invited and this one repeated.
+VIA2_METAL2_ENCLOSURE_ADJACENT = 0.085
+
+#: Metal3 is coarse next to metal2 -- more than twice the width and spacing
+#: and three times the area -- which is what decides how many trunks fit
+#: over the block rather than any clearance between the rows. Its width and
+#: spacing are declared above, with the MiM that shares the layer, and so
+#: is its minimum area as `METAL3_MIN_AREA`.
+METAL2_MIN_AREA = 0.0676
+
+
+def via1_landing() -> float:
+    """The smallest square metal1 pad a via1 may sit in."""
+    return VIA1_SIDE + VIA1_METAL1_ENCLOSURE + VIA1_METAL1_ENCLOSURE_ADJACENT
+
+
+def via2_landing() -> float:
+    """The smallest square metal2 pad a via2 may sit in."""
+    return VIA2_SIDE + 2 * VIA2_METAL2_ENCLOSURE
+
 
 #: KLayout `li.1`, `li.3`, `li.5` (two adjacent edges) and `li.6`.
 LI_WIDTH_MIN = 0.17

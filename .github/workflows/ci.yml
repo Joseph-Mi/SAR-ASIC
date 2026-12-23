@@ -163,7 +163,7 @@ jobs:
     # longer. A wedged level would therefore have taken the job rather than
     # naming itself, which is the one thing these numbers exist to prevent,
     # and nothing could notice because the claim was in a comment.
-    timeout-minutes: 250
+    timeout-minutes: 275
     steps:
       - uses: actions/checkout@v4
 
@@ -247,6 +247,20 @@ jobs:
       - name: Array device LVS
         timeout-minutes: 5
         run: sh scripts/in-image.sh make lvs-array PYTHON=python3
+
+      # The comparator's two gates, in the order that makes a failure
+      # readable: DRC says the geometry is drawable, LVS says it is the
+      # circuit. Both regenerate the block, which costs a minute and means
+      # neither can pass against a stale GDS. DRC runs all five decks
+      # because they disagree about what is clean -- the off-grid geometry
+      # this block shipped with was invisible to four of them.
+      - name: Comparator DRC
+        timeout-minutes: 10
+        run: sh scripts/in-image.sh make drc-comparator PYTHON=python3
+
+      - name: Comparator device LVS
+        timeout-minutes: 10
+        run: sh scripts/in-image.sh make lvs-comparator PYTHON=python3
 
       # Then, because the sheets are edited by hand: a wire dragged off a pin
       # is a two-second failure that would otherwise surface an hour in.

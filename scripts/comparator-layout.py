@@ -59,7 +59,55 @@ def main() -> int:
         kind: terminals[next(k for k in tied if report["arranged"][k[0]][0] == kind)][0]
         for kind in ("n", "p")
     }
+    portpads = comparator_route.port_pads(library, report["placed"], cells)
+    vias = comparator_route.access(
+        top, report["arranged"], report["placed"], nets, portpads, set(tied)
+    )
+    # The pads access() already grew are not candidates for the filler.
+    patched = {(name, portpads[(name, port)]) for name, port in vias}
+    grown = comparator_route.pad_undersized(
+        top, report["arranged"], report["placed"], library, cells, patched
+    )
     comparator_route.label_ports(top, rails, anchors)
+
+    # --- trunks ------------------------------------------------------
+    # The channel is the clear band between the two rows' devices. A
+    # crossing net's trunk must sit strictly inside it for the ordering
+    # guarantee to hold, so it is measured rather than assumed.
+    n_top = comparator_guard.row_extent(report["arranged"], report["placed"], report["sizes"], "n")[
+        3
+    ]
+    p_bottom = comparator_guard.row_extent(
+        report["arranged"], report["placed"], report["sizes"], "p"
+    )[1]
+    margin = comparator_route.TRUNK_WIDTH / 2
+    channel = (n_top + margin, p_bottom - margin)
+    rows_lo = comparator_guard.row_extent(
+        report["arranged"], report["placed"], report["sizes"], "n"
+    )[1]
+    rows_hi = comparator_guard.row_extent(
+        report["arranged"], report["placed"], report["sizes"], "p"
+    )[3]
+    plan = comparator_route.trunk_plan(vias, nets, report["arranged"], (rows_lo, rows_hi), channel)
+    columns = comparator_route.assign_columns(plan, vias, nets)
+    clashes = comparator_route.stub_conflicts(columns)
+    if clashes:
+        for clash in clashes:
+            print(
+                f"  CONFLICT {clash['terminals'][0]} ({clash['nets'][0]})"
+                f" vs {clash['terminals'][1]} ({clash['nets'][1]}):"
+                f" x {clash['x'][0]} / {clash['x'][1]},"
+                f" gap {clash['gap']}, y overlap {clash['y_overlap']}"
+            )
+        raise SystemExit(f"{len(clashes)} stub conflicts")
+    signal_ports = tuple(t for t in strongarm.TERMINALS if t not in ("vdd", "vss"))
+    laid, trunks = comparator_route.route_trunks(top, plan, columns)
+    comparator_route.label_block_ports(top, trunks, signal_ports)
+    print(f"  channel {channel[0]:.2f}..{channel[1]:.2f} um ({channel[1] - channel[0]:.2f} wide)")
+    print(
+        f"  access vias {len(vias)}, pads grown to m1.6 {grown}, "
+        f"trunks {laid['trunks']}, stubs {laid['stubs']}, jogs {laid['jogs']}"
+    )
     print(f"  terminals {len(terminals)}, supply ties {len(tied)}")
 
     library.write_gds(str(comparator_layout.OUT))

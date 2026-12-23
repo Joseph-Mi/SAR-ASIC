@@ -87,7 +87,7 @@ ROW_CLEARANCE = 0.6
 #: left the p-ring overlapping the well by 0.045 um -- a p+ tap inside an
 #: n-well, which Magic reported as a well-enclosure error one layer along
 #: from the actual mistake.
-def _row_gap() -> float:
+def _row_gap_electrical() -> float:
     import rings
 
     return (
@@ -100,7 +100,48 @@ def _row_gap() -> float:
     )
 
 
-ROW_GAP = _row_gap()
+def crossing_nets(devices, nets) -> list:
+    """Nets with a terminal in both rows, which is what the channel holds."""
+    rows = {}
+    for device in devices:
+        for port, net in nets[device.name].items():
+            if port == "B" or net in ("vdd", "vss"):
+                continue
+            rows.setdefault(net, set()).add(device.kind)
+    return sorted(net for net, kind in rows.items() if kind == {"n", "p"})
+
+
+def row_gap(devices=None, nets=None, trunk_pitch: float = 0.0) -> float:
+    """How far apart the two rows sit.
+
+    Two terms, and the larger wins. The **electrical** one is what the
+    process demands: the n-row's ring, `diff/tap.11`, and the p-row's well
+    reaching past its own ring.
+
+    The **routing** one is what makes a whole class of short impossible.
+    Every net with a terminal in both rows gets its trunk *between* them,
+    so an n-row stub travels up to it and a p-row stub travels down to it:
+    the two spans meet at the trunk line and nowhere else, and two stubs
+    from opposite rows can never share a height. That is a guarantee by
+    construction rather than a conflict check that happens to pass -- the
+    same reason DD-11 reads the line a switch's gate hangs on instead of
+    timing it. It costs the channel one trunk pitch per crossing net, and
+    per crossing net only: a net confined to one row is given its trunk
+    *outside* that row by `trunk_plan`, on purpose, so that its stubs
+    travel away from the channel and cannot share a height with a crossing
+    stub. Sizing this for every signal net instead was a misreading of a
+    mutation that reported bridging a trunk at y -0.39, below a channel
+    beginning at 3.08: that trunk is where it is meant to be, and widening
+    the channel to swallow it cost 2.68 um of height for nothing.
+    """
+    electrical = _row_gap_electrical()
+    if not devices or not nets or trunk_pitch <= 0.0:
+        return electrical
+    crossing = crossing_nets(devices, nets)
+    return max(electrical, len(crossing) * trunk_pitch + trunk_pitch)
+
+
+ROW_GAP = _row_gap_electrical()
 
 #: Which devices are the matched pair whose mismatch becomes input-referred
 #: offset, and how many segments each is split into. ABBA needs two apiece.
@@ -242,7 +283,7 @@ def extents(devices, workdir: pathlib.Path) -> dict:
     return {d.name: by_size[(d.kind, d.w, d.length, d.nf)] for d in devices}
 
 
-def arrange(devices, sizes) -> dict[str, tuple[str, float]]:
+def arrange(devices, sizes, column_budget: float = 0.0) -> dict:
     """Which row each device sits in and where along it, before Magic runs.
 
     The matched pair goes in the middle of its row in ABBA order and
@@ -266,14 +307,26 @@ def arrange(devices, sizes) -> dict[str, tuple[str, float]]:
         half = len(rest) // 2
         order = rest[:half] + middle + rest[half:]
         widths = {d.name: sizes[d.name][0] for d in row}
+        # The row has to be wide enough to hold a routing column for every
+        # stub that leaves the block, not merely wide enough for its own
+        # devices. Both rows' stubs compete for the same columns, because
+        # nearly every one spans from its row to the channel, so the
+        # budget is the whole block's and each row is stretched to it.
+        #
+        # Without this the assigner still succeeds -- it searches outward
+        # for a free column -- but it wanders, and a stub that ends up
+        # 6.7 um from its via drags a jog of that length across everything
+        # between. That is how the last metal2 failure arose.
+        span = max(0.0, (column_budget or 0.0) - sum(widths.values()))
+        gap = max(DEVICE_GAP, span / max(1, len(order) - 1)) if span else DEVICE_GAP
         x = 0.0
         for name in order:
             placed[name] = (kind, x)
-            x += widths[name] + DEVICE_GAP
+            x += widths[name] + gap
     return placed
 
 
-def tcl(devices, placed, sizes, top: str = TOP, out: pathlib.Path = OUT) -> str:
+def tcl(devices, placed, sizes, gap=None, top: str = TOP, out: pathlib.Path = OUT) -> str:
     """Emit the Magic script: one gencell per device, no guard ring on any.
 
     `guard 0` because the ring is the row's, not the device's. That is not a
@@ -304,7 +357,7 @@ def tcl(devices, placed, sizes, top: str = TOP, out: pathlib.Path = OUT) -> str:
         f"load {top} -silent",
         f"snap {SNAP_MODE}",
     ]
-    baseline = rows_y(devices, sizes)
+    baseline = rows_y(devices, sizes, gap)
     unit = BOX_UNIT_UM
     for name, (kind, x) in placed.items():
         cell = sizes[name][2]
@@ -384,9 +437,27 @@ def write(netlist: str, out: pathlib.Path = OUT, workdir: pathlib.Path | None = 
     out.parent.mkdir(parents=True, exist_ok=True)
     found = segments(devices_from(netlist))
     sizes = extents(found, workdir)
-    placed = arrange(found, sizes)
+    # One column per stub that leaves the block: three per device, less
+    # the supply terminals, which reach their rail on metal1 and never
+    # climb.
+    import comparator_route as _route
+
+    signal_stubs = sum(
+        1
+        for d in found
+        for port in ("D", "G", "S")
+        if dict(zip(_route.PORT_ORDER, d.nets, strict=False))[port] not in ("vdd", "vss")
+    )
+    placed = arrange(found, sizes, signal_stubs * _route.STUB_PITCH)
+    # The channel has to hold a trunk per crossing net, so the routing's
+    # pitch reaches back into the placement. Imported here and not at the
+    # top because `comparator_route` reads this module's own constants.
+    import comparator_route
+
+    nets = {d.name: dict(zip(comparator_route.PORT_ORDER, d.nets, strict=False)) for d in found}
+    gap = row_gap(found, nets, comparator_route.TRUNK_PITCH)
     script = workdir / "comparator.tcl"
-    script.write_text(tcl(found, placed, sizes, out=out))
+    script.write_text(tcl(found, placed, sizes, gap, out=out))
     pdk = pathlib.Path(__import__("os").environ["PDK_ROOT"]) / __import__("os").environ["PDK"]
     for stale in workdir.glob("*.mag"):
         stale.unlink()
@@ -419,13 +490,14 @@ def write(netlist: str, out: pathlib.Path = OUT, workdir: pathlib.Path | None = 
         raise ValueError(
             f"{len(placed)} devices asked for, {len(written.references)} instances in {out}"
         )
-    report["rows_y"] = rows_y(found, sizes)
+    report["rows_y"] = rows_y(found, sizes, gap)
+    report["gap"] = gap
     report["sizes"] = sizes
     report["arranged"] = placed
     return report
 
 
-def rows_y(devices, sizes) -> dict[str, float]:
+def rows_y(devices, sizes, gap: float | None = None) -> dict[str, float]:
     """Each row's baseline. Stated once, because `tcl` places against it and
     the rings are drawn against it, and the two disagreeing would put a ring
     through its own devices."""
@@ -433,7 +505,10 @@ def rows_y(devices, sizes) -> dict[str, float]:
         kind: max((sizes[d.name][1] for d in devices if d.kind == kind), default=0.0)
         for kind in ("n", "p")
     }
-    return {"n": 0.0, "p": tallest["n"] + 2 * ROW_CLEARANCE + ROW_GAP}
+    return {
+        "n": 0.0,
+        "p": tallest["n"] + 2 * ROW_CLEARANCE + (ROW_GAP if gap is None else gap),
+    }
 
 
 def placements(log: str) -> dict[str, tuple[float, float]]:

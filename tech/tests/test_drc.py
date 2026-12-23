@@ -136,6 +136,15 @@ KLAYOUT_DECLARED = {
     "m1.1": sky130.METAL1_WIDTH_MIN,
     "m1.5": sky130.METAL1_MCON_ENCLOSURE,
     "m2.1": sky130.METAL2_WIDTH_MIN,
+    "m2.2": sky130.METAL2_SPACING,
+    "m2.4": sky130.VIA1_METAL2_ENCLOSURE_MIN,
+    "m2.5": sky130.VIA1_METAL2_ENCLOSURE,
+    "via.2": sky130.VIA1_SPACING,
+    "via.4a": sky130.VIA1_METAL1_ENCLOSURE,
+    "via.5a": sky130.VIA1_METAL1_ENCLOSURE_ADJACENT,
+    "via2.2": sky130.VIA2_SPACING,
+    "via2.4": sky130.VIA2_METAL2_ENCLOSURE,
+    "via2.5": sky130.VIA2_METAL3_ENCLOSURE_ADJACENT,
 }
 
 #: `m4.4a` is the reason this table grew rather than the tie. `METAL4_MIN_AREA`
@@ -190,6 +199,8 @@ MAGIC_WIDE_DECLARED = {
 #: depended on through `upper_pad_side`.
 KLAYOUT_AREA_DECLARED = {
     "li.6": sky130.LI_AREA_MIN,
+    "m1.6": sky130.METAL1_MIN_AREA,
+    "m2.6": sky130.METAL2_MIN_AREA,
     "m3.6": sky130.METAL3_MIN_AREA,
     "m4.4a": sky130.METAL4_MIN_AREA,
 }
@@ -314,6 +325,30 @@ def test_the_declared_rule_is_the_magic_decks(rule, declared):
 
 
 @needs_pdk
+def test_the_directional_via2_enclosure_is_magics_difference_plus_via2_4():
+    """`via2.4a` is in neither deck as a value, and is real.
+
+    Magic states it as a difference -- `surround v2/m2 45 directional`,
+    labelled `(via2.4a - via2.4)` -- so the deck carries 0.045 and the rule
+    is 0.045 above `via2.4`. The klayout deck does not state it at all.
+    A reader who takes only klayout's 0.04 sizes a via2 landing 0.09 um too
+    small, which is what happened: 45 of them, every one a violation.
+
+    Tested here rather than in the table because the table matches a rule
+    name out of a parenthesis, and this rule's parenthesis holds a
+    subtraction.
+    """
+    text = sky130.drc_magic().read_text()
+    found = re.search(r"surround\s+v2/m2\s+\S+\s+(\d+)\s+directional", text)
+    assert found, "Magic no longer states a directional via2/metal2 surround"
+    difference = int(found.group(1)) / PER_MICRON
+    assert sky130.VIA2_METAL2_ENCLOSURE_ADJACENT == pytest.approx(
+        sky130.VIA2_METAL2_ENCLOSURE + difference
+    )
+    # And it really is the stricter of the two, which is the whole point.
+    assert sky130.VIA2_METAL2_ENCLOSURE_ADJACENT > sky130.VIA2_METAL2_ENCLOSURE
+
+
 @pytest.mark.parametrize("rule,declared", sorted(KLAYOUT_AREA_DECLARED.items()))
 def test_the_declared_area_is_the_klayout_decks(rule, declared):
     found = klayout_areas()
