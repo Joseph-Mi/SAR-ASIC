@@ -349,6 +349,7 @@ def test_the_directional_via2_enclosure_is_magics_difference_plus_via2_4():
     assert sky130.VIA2_METAL2_ENCLOSURE_ADJACENT > sky130.VIA2_METAL2_ENCLOSURE
 
 
+@needs_pdk
 @pytest.mark.parametrize("rule,declared", sorted(KLAYOUT_AREA_DECLARED.items()))
 def test_the_declared_area_is_the_klayout_decks(rule, declared):
     found = klayout_areas()
