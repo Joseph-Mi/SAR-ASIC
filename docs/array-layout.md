@@ -251,3 +251,44 @@ order to try them in is not obvious yet:
 
 What is now certain is only that the array **as currently drawn** is
 non-monotonic at mid-scale, and that the placement is where the fix lives.
+
+### Which metal carries it, measured
+
+Drawn area by layer, the two placements side by side:
+
+```
+                        interleaved   grouped    ratio
+  met1 (row tracks)        7780.5      2310.5     3.37x
+  met2 (branch trunks)     1250.3      1053.1     1.19x
+  met3 / MiM bottom        6463.9      6463.9     1.00
+  capm (top plate)         4828.0      4828.0     1.00
+  met4 (top-plate bus)     2298.0      2298.0     1.00
+```
+
+Three of the five layers are **identical** -- same plates, same buses, same
+bottom plates -- so neither the capacitors nor the top-plate routing is where
+the two placements differ. The difference is almost entirely **met1**, the row
+tracks that gather each branch's units along a row, and interleaved needs
+**3.37x** as much of it, because a branch whose units are scattered along a
+row must traverse the whole row to collect them.
+
+**And this closes off shielding as the cheap fix.** A shield works by putting
+a grounded conductor between the victim and the aggressor, and between met1
+and the top plate sit met2 and met3 -- both carrying branch signals, neither
+spare. `docs/floorplan.md` forbids met5. **There is no free layer to shield
+with**, so the fix has to be less wire or equal wire, not a shield.
+
+### Why 4% of the array is enough to break it
+
+The parasitic is small, and the intuition that says so is correct: the plates
+hold 9466.88 fF and the routing adds 403.50 fF, which is **4.3%**, a ratio of
+23 to 1. Per unit area the routing is weaker still -- met1 sits four layers
+below the top plate against the MiM's own thin dielectric -- and it only
+reaches 4.3% because there is more drawn metal than there is plate.
+
+What makes 4.3% fatal is the resolution, not the size. **One LSB is 1/1024 of
+full scale, 0.098%.** So the routing term is worth about 44 LSB of
+capacitance, and it needs to be only ~2.3% out of proportion to spend a whole
+LSB. Measured, it is **2.3x out of proportion** between the MSB and LSB
+branches -- and that is where the two LSB comes from. A 10-bit converter has
+no room for a 4% term it does not control, however small 4% sounds.
