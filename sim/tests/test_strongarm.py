@@ -24,6 +24,7 @@ from devices import Generic, Sky130, pdk_library
 from interface import N_BITS
 from latch import EXCESS_NOISE
 from noise import BOLTZMANN, ROOM
+from offset import STROBE
 from sar import VCM_FRACTION
 from strongarm import (
     DESIGNED_FLAVOUR,
@@ -136,12 +137,71 @@ def test_every_strobe_gets_its_own_read():
     assert np.all(np.diff(moments) == pytest.approx(PERIOD))
 
 
+#: A staircase for the interpolation tests. Its crossing is placed off centre
+#: on purpose: this test used to put it at `0.5e-3`, dead between two points,
+#: where the straddling separations are equal and opposite and the answer is
+#: the bracket's own midpoint -- so it was satisfied by bisection and could
+#: not see the thing it is named for. A quarter of a step apart is what makes
+#: interpolating and bisecting give different numbers.
+STAIRCASE = np.array([-2e-3, -1e-3, 0.0, 1e-3, 2e-3])
+OFF_CENTRE = 0.25e-3
+MIDPOINT = 0.5e-3
+
+
 def test_a_boundary_is_interpolated_and_not_rounded_to_a_step():
     """Otherwise the finest offset the bench can report is one step of the
     staircase, and a sweep wide enough to bracket a bad part is too coarse to
-    measure a good one."""
-    steps = np.array([-2e-3, -1e-3, 0.0, 1e-3, 2e-3])
-    assert strongarm.boundary(steps, steps - 0.5e-3) == pytest.approx(0.5e-3)
+    measure a good one.
+
+    The control for `test_a_saturated_staircase_is_not_interpolated`: this is
+    a separation that carries its distance from the crossing, and the answer
+    must be that distance and not the step it sits in.
+    """
+    assert strongarm.boundary(STAIRCASE, STAIRCASE - OFF_CENTRE) == pytest.approx(OFF_CENTRE)
+    assert strongarm.boundary(STAIRCASE, STAIRCASE - OFF_CENTRE) != pytest.approx(MIDPOINT)
+    assert strongarm.informative(STAIRCASE, STAIRCASE - OFF_CENTRE)
+
+
+def test_a_saturated_staircase_is_not_interpolated():
+    """A regenerated latch reports the sign of its answer and not the distance.
+
+    Both outputs end at a rail, so the separation either side of the crossing
+    is equal and opposite and the interpolation returns the midpoint of the
+    bracket whatever the part is. The answer is then bisection, which is
+    correct, and the point of saying so is that its resolution is the step.
+    """
+    rails = np.array([-1.795, -1.795, -1.795, 1.795, 1.795])
+    assert not strongarm.informative(STAIRCASE, rails)
+    assert strongarm.boundary(STAIRCASE, rails) == pytest.approx(MIDPOINT)
+    assert strongarm.bracket(STAIRCASE, rails) == (0.0, 1e-3)
+
+
+def test_the_bracket_is_what_a_staircase_establishes():
+    """Whatever the separation's shape, the crossing lies in one step of it."""
+    for separation in (STAIRCASE - OFF_CENTRE, np.array([-1.0, -1.0, -1.0, 1.0, 1.0])):
+        low, high = strongarm.bracket(STAIRCASE, separation)
+        assert low == 0.0 and high == pytest.approx(1e-3)
+        assert low <= strongarm.boundary(STAIRCASE, separation) <= high
+
+
+def test_each_pass_narrows_the_bracket_by_five_and_the_count_follows():
+    """The resolution is arithmetic on the span and the points, so it can be
+    stated in an artifact without running anything -- and a pass added or
+    removed by accident moves it here first."""
+    assert strongarm.resolution_after(1) == pytest.approx(8e-3)
+    assert strongarm.resolution_after(2) == pytest.approx(1.6e-3)
+    assert strongarm.resolution_after(4) == pytest.approx(64e-6)
+    assert strongarm.passes_for(1.6e-3) == 2
+    assert strongarm.passes_for(strongarm.OFFSET_RESOLUTION) == 4
+    assert strongarm.resolution_after(strongarm.passes_for(1e-4)) <= 1e-4
+
+
+def test_a_resolution_no_number_of_passes_reaches_is_refused():
+    """Rather than simulating until it is stopped."""
+    with pytest.raises(ValueError):
+        strongarm.passes_for(0.0)
+    with pytest.raises(ValueError):
+        strongarm.passes_for(1e-18)
 
 
 def test_a_staircase_that_never_crosses_is_refused():
@@ -221,6 +281,118 @@ def test_mismatch_moves_the_boundary_and_matched_devices_do_not(tmp_path):
     )
     drawn = strongarm.separations(tmp_path, SIZES, Sky130(), asked, drive, draws=2, mismatch=True)
     assert strongarm.boundary(wide, drawn[0]) != strongarm.boundary(wide, drawn[1])
+
+
+#: The strobe the offset population is measured at, and so the strobe any
+#: claim about that population's resolution is a claim about. Imported rather
+#: than restated: this file's own `PERIOD` is a hundred times shorter, and
+#: measuring saturation at 2 ns answers a question nothing asks -- which is
+#: how the first version of the test below passed while testing nothing.
+STUDY_STROBE = STROBE
+
+#: The grid two passes used to leave, and what every committed draw in
+#: `offset_draws.txt` landed on to within a thousandth of a step.
+OLD_GRID = 1.6e-3
+
+#: One part. Any part does: what is under test is the shape of the separation
+#: and the resolution of the answer, neither of which is this part's property.
+SEED = 13
+
+
+def _straddling(found):
+    """The two separations either side of the crossing, by magnitude."""
+    k = int(np.nonzero(np.diff(np.sign(found)))[0][0])
+    return sorted((abs(float(found[k])), abs(float(found[k + 1]))))
+
+
+def _pass(tmp_path, sizes, drive, centre, half, seed):
+    """One pass of the offset search: the points asked and what came back.
+
+    The window is centred and sized the way `offset` sizes it rather than
+    pinned to a literal, because where a part's boundary falls is a property
+    of the part. A fixed window around zero misses a part whose offset is
+    beyond it, and asserts nothing about the ones it catches.
+
+    """
+    asked = np.linspace(centre - half, centre + half, strongarm.OFFSET_POINTS)
+    found = strongarm.separations(
+        tmp_path,
+        sizes,
+        Sky130(),
+        around(VCM, asked),
+        drive,
+        draws=1,
+        seed=seed,
+        mismatch=True,
+    )[0]
+    return asked, found
+
+
+@needs_pdk
+@pytest.mark.parametrize(
+    "sizes, saturated",
+    [(strongarm.DESIGNED, True), (SIZES, False)],
+    ids=["the sizing the study measures", "a control that does not rail"],
+)
+def test_whether_the_separation_can_be_interpolated_follows_the_circuit(tmp_path, sizes, saturated):
+    """The circuit half of `test_a_saturated_staircase_is_not_interpolated`,
+    with the control that keeps it a measurement.
+
+    The synthetic case proves the arithmetic degenerates on rails. This proves
+    the designed latch *delivers* them, at the strobe and common mode the
+    offset population is measured at -- so the degeneracy is the measured
+    situation and not a corner case -- while the second row proves
+    `informative` reads the circuit rather than returning a constant.
+
+    The control is a sizing and not a shorter strobe, which was tried first
+    and does not work: `DESIGNED` carries 200 fF a node (DD-19), so at this
+    file's 2 ns it has not integrated enough to flip at all and the sweep
+    never brackets. `SIZES` has no `c_node` and comes back a smooth ramp over
+    the same window, at the same strobe, through the same instrument -- so
+    what differs between the rows is the circuit and nothing else, which is
+    what separates a control from a second measurement.
+    """
+    drive = Drive(VDD, STROBE)
+    coarse, rough = _pass(tmp_path, sizes, drive, 0.0, strongarm.OFFSET_SPAN, SEED)
+    steps, found = _pass(
+        tmp_path,
+        sizes,
+        drive,
+        strongarm.boundary(coarse, rough),
+        float(coarse[1] - coarse[0]),
+        SEED,
+    )
+    low, high = strongarm.bracket(steps, found)
+    assert high - low == pytest.approx(strongarm.resolution_after(2)), "the fine pass's own step"
+    assert strongarm.informative(steps, found) is not saturated
+    near, far = _straddling(found)
+    if saturated:
+        assert near / far > 1 - 1e-2, "rails, to a percent"
+        assert far > strongarm.RESOLVED * VDD / 2, "and rails, not a stalled latch"
+    else:
+        assert near / far < 1 - 1e-2, "the control must actually differ"
+
+
+@needs_pdk
+def test_an_offset_is_not_reported_on_the_grid_it_was_searched_with(tmp_path):
+    """The regression, at the study's strobe. Four passes, so the answer is
+    free of the node set two passes left.
+
+    A measurement that lands on its own step every time is reporting the step,
+    and that is indistinguishable from a measurement blind to the quantity.
+    This asks what the committed artifact could not: given a part, is the
+    answer somewhere other than a node of the search that produced it.
+    """
+    drive = Drive(VDD, STUDY_STROBE)
+    found = strongarm.offset(
+        tmp_path, strongarm.DESIGNED, Sky130(), drive, VCM, SEED, mismatch=True
+    )
+    assert abs(found) < strongarm.OFFSET_SPAN, "inside the span it was looked for in"
+    distance = abs(found - OLD_GRID * round(found / OLD_GRID))
+    assert distance > strongarm.OFFSET_RESOLUTION, (
+        f"{found * 1e3:.6f} mV sits {distance * 1e6:.3f} uV from a {OLD_GRID * 1e3:g} mV "
+        "node, which is what two passes reported for every part ever measured"
+    )
 
 
 #: The top plate's whole excursion: the common mode either side of half the

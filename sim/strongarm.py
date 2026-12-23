@@ -500,12 +500,20 @@ def separations(workdir, sizes: Sizes, devices, levels, drive: Drive, **kwargs):
     return high - low
 
 
-def boundary(differences, separation) -> float:
-    """Where one part's decision boundary sits, volts of input difference.
+#: How far apart in magnitude the two separations straddling a crossing must
+#: be before interpolating between them says anything, as a fraction of the
+#: larger. A latch that has regenerated drives both of its outputs to a rail,
+#: so the pair comes back equal and opposite and the interpolation returns the
+#: midpoint of the bracket whatever the part is. Measured on three parts at
+#: `INTEGRATION_READ`: the magnitudes agree to 17-67 parts per million and the
+#: interpolation moved the answer 7 to 27 nanovolts on a 1.6 mV grid. This
+#: threshold is far above that and far below a genuine ramp, which the control
+#: test pins from the other side.
+SATURATION_WITHIN = 1e-3
 
-    The input-referred offset: the difference the latch calls a tie. Found by
-    interpolating the separation through zero rather than by bisection, so one
-    run answers it.
+
+def _crossing(differences, separation):
+    """The sorted sweep and the index below the first sign change.
 
     It refuses a staircase that does not bracket the crossing instead of
     returning its nearest end, because an offset reported as the edge of the
@@ -520,7 +528,49 @@ def boundary(differences, separation) -> float:
             f"no decision boundary between {swept[0]:g} V and {swept[-1]:g} V: "
             f"the latch answered {'high' if signs[0] > 0 else 'low'} throughout"
         )
-    k = crossings[0]
+    return int(crossings[0]), swept, signs
+
+
+def bracket(differences, separation) -> tuple[float, float]:
+    """The two differences the boundary lies between, volts.
+
+    This is what a staircase establishes and the whole of what it establishes.
+    Anything finer is the interpolation's claim, and `informative` is whether
+    that claim has any support.
+    """
+    k, swept, _ = _crossing(differences, separation)
+    return float(swept[k]), float(swept[k + 1])
+
+
+def informative(differences, separation) -> bool:
+    """Whether interpolating across the crossing resolves anything.
+
+    False when the latch has regenerated, which at `INTEGRATION_READ` is
+    always: both outputs sit at a rail, so the separation either side of the
+    boundary is equal and opposite and carries the sign of the answer without
+    its distance. Interpolating a sign returns the midpoint of the bracket, so
+    an answer taken that way is bisection and its resolution is the step --
+    which is correct, and is not what a six-decimal figure reports.
+    """
+    k, _, signs = _crossing(differences, separation)
+    low, high = abs(float(signs[k])), abs(float(signs[k + 1]))
+    return abs(low - high) > SATURATION_WITHIN * max(low, high)
+
+
+def boundary(differences, separation) -> float:
+    """Where one part's decision boundary sits, volts of input difference.
+
+    The input-referred offset: the difference the latch calls a tie.
+
+    Interpolated through zero where the separation supports it, and otherwise
+    the midpoint of the bracket, which is bisection and is said rather than
+    arrived at by an interpolation that quietly degenerates to it. Callers
+    that need to know how fine the answer is ask `bracket`; `offset` refines
+    until the bracket is as narrow as it was asked for.
+    """
+    k, swept, signs = _crossing(differences, separation)
+    if not informative(differences, separation):
+        return (float(swept[k]) + float(swept[k + 1])) / 2.0
     gap = signs[k + 1] - signs[k]
     return float(swept[k] - signs[k] * (swept[k + 1] - swept[k]) / gap)
 
@@ -530,12 +580,62 @@ def boundary(differences, separation) -> float:
 #: that the first pass brackets it closely.
 OFFSET_SPAN = 40e-3
 
-#: Points per pass. What the interpolation resolves is the gap between the two
-#: points that straddle the boundary, because a latch that regenerates drives
-#: both of them to a rail and nothing in between is measured. So the span is
-#: walked twice, the second pass inside the first's bracket, which costs two
-#: passes instead of the single fine grid that would resolve the same gap.
+#: Points per pass. What a pass resolves is the gap between the two points
+#: that straddle the boundary, because a latch that regenerates drives both of
+#: them to a rail and nothing in between is measured -- so the gap is the
+#: answer's resolution and not a starting point the interpolation improves on.
+#: The span is therefore walked repeatedly, each pass inside the last one's
+#: bracket, until the gap is `OFFSET_RESOLUTION`.
+#:
+#: Eleven is close to the cheapest way down. A pass costs one strobe per point
+#: and divides the gap by `(OFFSET_POINTS - 1) / 2`, so five points cost 5 and
+#: divide by 2 while these cost 11 and divide by 5; reaching 0.064 mV from
+#: 8 mV takes five of the former against two of the latter, 130 s against 116.
 OFFSET_POINTS = 11
+
+#: How narrow the bracket must be before an answer is reported, volts of input
+#: difference. This is the resolution of every offset this module measures.
+#:
+#: Why this value. The population's spread is about 5.7 mV, so a grid of
+#: 1.6 mV -- where two passes land -- inflates sigma by only 0.33% through
+#: Sheppard's correction and is perfectly adequate for it. What it is not
+#: adequate for is a single part: `worst_mv` gets no averaging, so it carried
+#: +-0.8 mV of grid and was reported to five decimals. And it is the wrong
+#: order entirely for the measurement this module exists to make next -- an
+#: extracted layout against an ideal netlist through `mismatch=False`, where
+#: the quantity hoped for is a few tenths of a millivolt and a 1.6 mV grid
+#: reports it as zero however good or bad the layout is.
+OFFSET_RESOLUTION = 100e-6
+
+#: A stop, so a resolution asked for in error raises rather than simulating
+#: forever. Twelve passes reach a picovolt.
+OFFSET_PASSES_MAX = 12
+
+
+def resolution_after(passes: int) -> float:
+    """The bracket `passes` passes leave, volts.
+
+    The first pass walks the whole span, so its gap is `2 * OFFSET_SPAN /
+    (OFFSET_POINTS - 1)`; each pass after it spans the last gap either side of
+    the answer, dividing the gap by `(OFFSET_POINTS - 1) / 2`.
+    """
+    if passes < 1:
+        raise ValueError(f"{passes} passes measures nothing")
+    narrowing = (OFFSET_POINTS - 1) / 2.0
+    return 2.0 * OFFSET_SPAN / (OFFSET_POINTS - 1) / narrowing ** (passes - 1)
+
+
+def passes_for(resolution: float) -> int:
+    """How many passes reach `resolution`, and so what one part costs."""
+    if resolution <= 0.0:
+        raise ValueError(f"{resolution} V is not a resolution")
+    for passes in range(1, OFFSET_PASSES_MAX + 1):
+        if resolution_after(passes) <= resolution:
+            return passes
+    raise ValueError(
+        f"{resolution * 1e3:g} mV needs more than {OFFSET_PASSES_MAX} passes "
+        f"from a {OFFSET_SPAN * 1e3:g} mV span"
+    )
 
 
 def _one_part(
@@ -577,14 +677,25 @@ def offset(
     seed: int,
     netlist: str | None = None,
     mismatch: bool = True,
+    resolution: float = OFFSET_RESOLUTION,
 ) -> float:
     """One part's input-referred offset, volts of input difference.
 
-    Contract: `seed` names the part, so both passes measure the same devices
+    Contract: `seed` names the part, so every pass measures the same devices
     and the answer is repeatable. The matching terms are on whether or not a
     caller asks -- an offset measured without them is the netlist's own
-    asymmetry rather than a part's, and this function exists to report the
-    latter.
+    asymmetry rather than a part's, and this function exists to report both,
+    the second being what an extraction is compared against an ideal netlist
+    on.
+
+    **The answer is as fine as `resolution` and no finer.** Each pass spans
+    the last one's bracket, so the sequence narrows by five a pass from 8 mV,
+    and the last bracket is the resolution because the separation it is read
+    from cannot be interpolated -- see `informative`. For a long time this ran
+    two passes and interpolated, which reads as an answer finer than the grid
+    and is the grid: every one of the 201 committed draws landed on a 1.6 mV
+    node, to within a thousandth of a step. Sigma survived that (0.33% by
+    Sheppard's correction) and the single-part figures did not.
 
     Both passes are driven the same, and the strobe is part of the answer
     rather than a setting the measurement is free to choose. Shortening the
@@ -593,17 +704,20 @@ def offset(
     strobe too short to finish regenerating, what displaces the crossing is
     which output got ahead rather than where the circuit ties, and the two sit
     tens of millivolts apart. A bracket taken that way does not contain the
-    answer the long strobe gives.
+    answer the long strobe gives. That is the reason this refines by
+    simulating more rather than by reading the separation earlier, where it
+    would still be proportional to the input and one pass would genuinely
+    answer it: an earlier read is a different quantity, and spending runs
+    keeps the observable that is robust -- the sign.
     """
-    coarse = np.linspace(-OFFSET_SPAN, OFFSET_SPAN, OFFSET_POINTS)
-    rough = boundary(
-        coarse, _one_part(workdir, sizes, devices, coarse, drive, common, seed, netlist, mismatch)
-    )
-    step = float(coarse[1] - coarse[0])
-    fine = np.linspace(rough - step, rough + step, OFFSET_POINTS)
-    return boundary(
-        fine, _one_part(workdir, sizes, devices, fine, drive, common, seed, netlist, mismatch)
-    )
+    passes = passes_for(resolution)
+    centre, half = 0.0, OFFSET_SPAN
+    for _ in range(passes):
+        asked = np.linspace(centre - half, centre + half, OFFSET_POINTS)
+        found = _one_part(workdir, sizes, devices, asked, drive, common, seed, netlist, mismatch)
+        centre = boundary(asked, found)
+        half = float(asked[1] - asked[0])
+    return centre
 
 
 #: Where inside the strobe the integration is read from, as a fraction of the
