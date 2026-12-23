@@ -540,6 +540,12 @@ comparator-layout:
 drc-comparator: comparator-layout
 	@sak-drc.sh -b -w $(BUILD_DIR)/cmp/drc $(BUILD_DIR)/layout/strongarm.gds
 
+## pex-comparator: extract the comparator's parasitics -- PEX_R=1 adds resistance.
+## 	LVS asks whether the layout is the right circuit; this asks what it added,
+## 	so run it after lvs-comparator and not instead of it.
+pex-comparator: comparator-layout
+	@./scripts/comparator-pex.sh
+
 ## lvs-comparator: device LVS -- Magic extracts, xschem netlists, netgen compares
 lvs-comparator: comparator-layout
 	@OUT=$(BUILD_DIR)/cmp/lvs GDS=$(BUILD_DIR)/layout/strongarm.gds PYTHON=$(PYTHON) sh scripts/comparator-lvs.sh
@@ -557,7 +563,7 @@ lvs-top-switch: top-switch-layout
 	@OUT=$(BUILD_DIR)/topsw/lvs GDS=$(BUILD_DIR)/layout/top_switch.gds PYTHON=$(PYTHON) sh scripts/top-switch-lvs.sh
 
 .PHONY: array-layout verify-layout drc-array lvs-array comparator-layout
-.PHONY: drc-comparator lvs-comparator
+.PHONY: drc-comparator lvs-comparator pex-comparator
 .PHONY: top-switch-layout drc-top-switch lvs-top-switch
 
 
