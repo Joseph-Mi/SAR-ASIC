@@ -808,7 +808,7 @@ def route_trunks(top, plan, columns) -> tuple[dict, dict]:
     return drawn, extents
 
 
-def label_ports(top, rails, anchors) -> None:
+def label_ports(top, rails, anchors, order) -> None:
     """Name the rails, so the extraction has `vdd` and `vss` to report.
 
     A shape on the pin purpose and the text on the label purpose, which is
@@ -816,10 +816,28 @@ def label_ports(top, rails, anchors) -> None:
     the drawing purpose is an annotation: the first version put one there
     and the extracted top still declared no ports at all, which is the state
     LVS cannot begin from.
+
+    `order` is the sequence those names are written in, and it is not a
+    presentation choice. Magic emits a subcircuit's ports in the order it
+    met their labels, and a SPICE instance wires **by position**: the deck
+    instantiates `X strongarm vdd 0 vref ...`, so an extraction that
+    declares `vss vdd ...` ties the supplies on backwards. Writing them from
+    `SUPPLY`'s own dict order did exactly that. The caller passes the
+    interface's order because `layout/` may not import the layer that
+    declares it, which is the whole reason there is an argument here rather
+    than a constant.
+
+    This is the third time the port *order* has bitten this project -- the
+    symbol's pin records, `interface.PORTS`, and now the extraction -- and
+    each time the set was right and nothing failed loudly.
     """
     import gdspy
 
-    for kind, net in SUPPLY.items():
+    reverse = {net: kind for kind, net in SUPPLY.items()}
+    if set(order) != set(reverse):
+        raise ValueError(f"{sorted(order)} are not the rails {sorted(reverse)}")
+    for net in order:
+        kind = reverse[net]
         x = anchors[kind]
         square(top, x, rails[kind], PIN_WIDTH, sky130.METAL1_PIN_GDS)
         top.add(

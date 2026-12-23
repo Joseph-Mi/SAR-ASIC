@@ -15,6 +15,7 @@ sys.path[:0] = [str(ROOT / p) for p in ("tech", "reference", "model", "sim", "la
 
 import gdspy  # noqa: E402
 
+import comparator_caps  # noqa: E402
 import comparator_guard  # noqa: E402
 import comparator_layout  # noqa: E402
 import comparator_route  # noqa: E402
@@ -68,7 +69,12 @@ def main() -> int:
     grown = comparator_route.pad_undersized(
         top, report["arranged"], report["placed"], library, cells, patched
     )
-    comparator_route.label_ports(top, rails, anchors)
+    comparator_route.label_ports(
+        top,
+        rails,
+        anchors,
+        tuple(t for t in strongarm.TERMINALS if t in ("vdd", "vss")),
+    )
 
     # --- trunks ------------------------------------------------------
     # The channel is the clear band between the two rows' devices. A
@@ -109,6 +115,52 @@ def main() -> int:
         f"trunks {laid['trunks']}, stubs {laid['stubs']}, jogs {laid['jogs']}"
     )
     print(f"  terminals {len(terminals)}, supply ties {len(tied)}")
+
+    # --- the block's own filter capacitance ---------------------------
+    # Not a load model: `c_node` is the latch's noise budget (see
+    # `comparator_caps`), so a layout without these plates does not meet the
+    # specification the block was signed off against. The targets come from
+    # the same `DESIGNED` the netlist above was emitted from, so the drawn
+    # value and the simulated one cannot drift apart.
+    targets = {
+        "xp": strongarm.DESIGNED.c_node,
+        "xn": strongarm.DESIGNED.c_node,
+        "bias": strongarm.DESIGNED.bias.c_bias,
+    }
+    plan = comparator_caps.geometry(targets)
+    (blo, bhi) = top.get_bounding_box()
+    band_top = comparator_guard.rings.snap(blo[1] - comparator_caps.CLEARANCE)
+    origin = (
+        comparator_caps.band_origin_x(plan, trunks, blo[0]),
+        comparator_guard.rings.snap(band_top - plan["height"]),
+    )
+    band = comparator_caps.place(top, plan, origin)
+    joined = comparator_caps.connect(top, band["exits"], trunks, band_top)
+    # The bottom plate is vss for all five, so it stitches to the nearest
+    # metal1 the rail already owns -- the lower guard ring, read out of the
+    # layout rather than recomputed.
+    flat = top.copy("flat", deep_copy=True).flatten()
+    ring_m1 = [
+        poly
+        for poly in flat.get_polygons(by_spec=True).get(
+            comparator_guard.rings.sky130.METAL1_GDS, []
+        )
+        if poly[:, 1].min() < blo[1] + 1.0 and poly[:, 0].max() - poly[:, 0].min() > 5.0
+    ]
+    if not ring_m1:
+        raise SystemExit("no lower guard ring metal1 found to tie the bottom plate to")
+    lowest = min(ring_m1, key=lambda q: q[:, 1].min())
+    rail = (lowest[:, 1].min() + lowest[:, 1].max()) / 2
+    span = (max(lowest[:, 0].min(), origin[0]), min(lowest[:, 0].max(), origin[0] + plan["width"]))
+    ties = comparator_caps.tie_bottom_plate(top, plan, origin, rail, (span[0] + 1.0, span[1] - 1.0))
+    print(
+        f"  caps {len(plan['plates'])} plates of {plan['side']:.3f} um: "
+        + ", ".join(f"{net} {plan['farads'][net] * 1e15:.1f} fF" for net in comparator_caps.ORDER)
+    )
+    print(
+        f"  band {plan['width']:.2f} x {plan['height']:.2f} um at "
+        f"({origin[0]:.2f}, {origin[1]:.2f}), {len(joined)} met4 straps, {ties} bottom-plate ties"
+    )
 
     library.write_gds(str(comparator_layout.OUT))
     (lo, hi) = top.get_bounding_box()

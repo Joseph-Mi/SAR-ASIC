@@ -35,15 +35,29 @@ NAME = "strongarm"
 #: Terminals, in the order the subcircuit declares them.
 TERMINALS = ("vdd", "vss", "vref", "clk", "inp", "inn", "outp", "outn")
 
-#: Every capacitor this module can emit. They are models of what the block
-#: drives -- the mirror's own decoupling, the integration nodes' load and
-#: whatever the outputs see -- and not one of them is drawn, so LVS cannot
-#: match them and the layout is compared against the devices alone. Named
-#: here, rather than recognised by their leading C, so that a capacitor
-#: this list does not know fails the comparison instead of being dropped by
-#: it. `sim/tests/test_schematic.py` holds the netlist to the list, and
-#: `scripts/comparator-lvs.sh` removes exactly these.
-LOAD_CAPACITORS = ("Cbias", "Cxp", "Cxn", "Coutp", "Coutn")
+#: What the outputs drive, which lives in the digital half and is therefore
+#: modelled here and drawn nowhere. LVS legitimately never sees these.
+EXTERNAL_CAPACITORS = ("Coutp", "Coutn")
+
+#: Capacitance this block owns and a layout of it must contain. `c_node` is
+#: "added deliberately... a design knob and not a parasitic" in `Sizes`, and
+#: `docs/comparator.md` makes it load-bearing: the noise goes as the root of
+#: `efficiency * C_node * dV`, the worst corner already sits at 1.48 times
+#: the charge its target asks for, and a quarter of this capacitance would
+#: take it to 0.37 and fail. `c_bias` is the mirror node's, which has to
+#: absorb a supply's worth of gate charge every strobe.
+#:
+#: Separated from `EXTERNAL_CAPACITORS` because treating the two alike is
+#: how a layout missing 510 fF of its own circuit passed LVS: the filter
+#: removed all five, the gate went green, and the omission became a
+#: sentence in a document rather than a failure. A component is not a load
+#: model because it is spelled with a leading C.
+ONCHIP_CAPACITORS = ("Cbias", "Cxp", "Cxn")
+
+#: Both, for anything that needs to recognise a capacitor this block emits
+#: at all -- as opposed to deciding what LVS may ignore, which is the
+#: distinction above and the one that matters.
+LOAD_CAPACITORS = EXTERNAL_CAPACITORS + ONCHIP_CAPACITORS
 
 #: Which way each terminal faces, which the symbol a schematic is drawn
 #: behind has to declare and the netlist itself does not say. The supplies
@@ -384,6 +398,7 @@ def deck(
     draws: int = 1,
     mismatch: bool = False,
     seed: int | None = None,
+    netlist: str | None = None,
 ) -> str:
     """One run that asks the latch every question in `levels`.
 
@@ -403,6 +418,17 @@ def deck(
     """
     if draws < 1:
         raise ValueError(f"{draws} is not a number of draws")
+    if netlist is not None and mismatch:
+        # An extracted netlist carries no `mult`, and the PDK's wrappers take
+        # `mult` only to scale their mismatch term. So a Monte Carlo over one
+        # would report the netlister's construction rather than the layout's
+        # parasitics -- two quantities at once, which is the shape of every
+        # measurement this project has had to withdraw. Parasitics are what
+        # an extraction knows; device statistics are not.
+        raise ValueError(
+            "a replacement netlist cannot be drawn for mismatch: it carries no "
+            "`mult`, so the spread would be the netlister's and not the layout's"
+        )
     if seed is not None and draws != 1:
         raise ValueError(
             f"a seeded run draws one part, not {draws}: the simulator re-seeds on "
@@ -433,7 +459,7 @@ def deck(
         f".param mc_mm_switch={int(mismatch)}",
         ".param mc_pr_switch=0",
         *([f".option seed={seed:d}"] if seed is not None else []),
-        subckt(sizes, devices),
+        subckt(sizes, devices) if netlist is None else netlist,
         f".options reltol={ngspice.RELTOL}",
         f"Vdd vdd 0 {drive.supply:g}",
         f"Vref vref 0 {drive.reference:g}",
@@ -512,14 +538,46 @@ OFFSET_SPAN = 40e-3
 OFFSET_POINTS = 11
 
 
-def _one_part(workdir, sizes: Sizes, devices, differences, drive: Drive, common, seed):
-    """The separation curve of the one part `seed` names."""
+def _one_part(
+    workdir,
+    sizes: Sizes,
+    devices,
+    differences,
+    drive: Drive,
+    common,
+    seed,
+    netlist=None,
+    mismatch: bool = True,
+):
+    """The separation curve of the one part `seed` names.
+
+    With `mismatch` off there is no part: what comes back is the netlist's own
+    asymmetry, which is the quantity to compare an extraction against an ideal
+    netlist on -- the ideal one is symmetric by construction, so whatever the
+    extracted one reads is what the layout put there.
+    """
     return separations(
-        workdir, sizes, devices, around(common, differences), drive, mismatch=True, seed=seed
+        workdir,
+        sizes,
+        devices,
+        around(common, differences),
+        drive,
+        mismatch=mismatch,
+        seed=seed if mismatch else None,
+        netlist=netlist,
     )[0]
 
 
-def offset(workdir, sizes: Sizes, devices, drive: Drive, common: float, seed: int) -> float:
+def offset(
+    workdir,
+    sizes: Sizes,
+    devices,
+    drive: Drive,
+    common: float,
+    seed: int,
+    netlist: str | None = None,
+    mismatch: bool = True,
+) -> float:
     """One part's input-referred offset, volts of input difference.
 
     Contract: `seed` names the part, so both passes measure the same devices
@@ -538,10 +596,14 @@ def offset(workdir, sizes: Sizes, devices, drive: Drive, common: float, seed: in
     answer the long strobe gives.
     """
     coarse = np.linspace(-OFFSET_SPAN, OFFSET_SPAN, OFFSET_POINTS)
-    rough = boundary(coarse, _one_part(workdir, sizes, devices, coarse, drive, common, seed))
+    rough = boundary(
+        coarse, _one_part(workdir, sizes, devices, coarse, drive, common, seed, netlist, mismatch)
+    )
     step = float(coarse[1] - coarse[0])
     fine = np.linspace(rough - step, rough + step, OFFSET_POINTS)
-    return boundary(fine, _one_part(workdir, sizes, devices, fine, drive, common, seed))
+    return boundary(
+        fine, _one_part(workdir, sizes, devices, fine, drive, common, seed, netlist, mismatch)
+    )
 
 
 #: Where inside the strobe the integration is read from, as a fraction of the
