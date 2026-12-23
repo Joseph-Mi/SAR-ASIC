@@ -398,6 +398,7 @@ def deck(
     draws: int = 1,
     mismatch: bool = False,
     seed: int | None = None,
+    netlist: str | None = None,
 ) -> str:
     """One run that asks the latch every question in `levels`.
 
@@ -417,6 +418,17 @@ def deck(
     """
     if draws < 1:
         raise ValueError(f"{draws} is not a number of draws")
+    if netlist is not None and mismatch:
+        # An extracted netlist carries no `mult`, and the PDK's wrappers take
+        # `mult` only to scale their mismatch term. So a Monte Carlo over one
+        # would report the netlister's construction rather than the layout's
+        # parasitics -- two quantities at once, which is the shape of every
+        # measurement this project has had to withdraw. Parasitics are what
+        # an extraction knows; device statistics are not.
+        raise ValueError(
+            "a replacement netlist cannot be drawn for mismatch: it carries no "
+            "`mult`, so the spread would be the netlister's and not the layout's"
+        )
     if seed is not None and draws != 1:
         raise ValueError(
             f"a seeded run draws one part, not {draws}: the simulator re-seeds on "
@@ -447,7 +459,7 @@ def deck(
         f".param mc_mm_switch={int(mismatch)}",
         ".param mc_pr_switch=0",
         *([f".option seed={seed:d}"] if seed is not None else []),
-        subckt(sizes, devices),
+        subckt(sizes, devices) if netlist is None else netlist,
         f".options reltol={ngspice.RELTOL}",
         f"Vdd vdd 0 {drive.supply:g}",
         f"Vref vref 0 {drive.reference:g}",
@@ -526,14 +538,46 @@ OFFSET_SPAN = 40e-3
 OFFSET_POINTS = 11
 
 
-def _one_part(workdir, sizes: Sizes, devices, differences, drive: Drive, common, seed):
-    """The separation curve of the one part `seed` names."""
+def _one_part(
+    workdir,
+    sizes: Sizes,
+    devices,
+    differences,
+    drive: Drive,
+    common,
+    seed,
+    netlist=None,
+    mismatch: bool = True,
+):
+    """The separation curve of the one part `seed` names.
+
+    With `mismatch` off there is no part: what comes back is the netlist's own
+    asymmetry, which is the quantity to compare an extraction against an ideal
+    netlist on -- the ideal one is symmetric by construction, so whatever the
+    extracted one reads is what the layout put there.
+    """
     return separations(
-        workdir, sizes, devices, around(common, differences), drive, mismatch=True, seed=seed
+        workdir,
+        sizes,
+        devices,
+        around(common, differences),
+        drive,
+        mismatch=mismatch,
+        seed=seed if mismatch else None,
+        netlist=netlist,
     )[0]
 
 
-def offset(workdir, sizes: Sizes, devices, drive: Drive, common: float, seed: int) -> float:
+def offset(
+    workdir,
+    sizes: Sizes,
+    devices,
+    drive: Drive,
+    common: float,
+    seed: int,
+    netlist: str | None = None,
+    mismatch: bool = True,
+) -> float:
     """One part's input-referred offset, volts of input difference.
 
     Contract: `seed` names the part, so both passes measure the same devices
@@ -552,10 +596,14 @@ def offset(workdir, sizes: Sizes, devices, drive: Drive, common: float, seed: in
     answer the long strobe gives.
     """
     coarse = np.linspace(-OFFSET_SPAN, OFFSET_SPAN, OFFSET_POINTS)
-    rough = boundary(coarse, _one_part(workdir, sizes, devices, coarse, drive, common, seed))
+    rough = boundary(
+        coarse, _one_part(workdir, sizes, devices, coarse, drive, common, seed, netlist, mismatch)
+    )
     step = float(coarse[1] - coarse[0])
     fine = np.linspace(rough - step, rough + step, OFFSET_POINTS)
-    return boundary(fine, _one_part(workdir, sizes, devices, fine, drive, common, seed))
+    return boundary(
+        fine, _one_part(workdir, sizes, devices, fine, drive, common, seed, netlist, mismatch)
+    )
 
 
 #: Where inside the strobe the integration is read from, as a fraction of the
