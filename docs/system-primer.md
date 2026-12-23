@@ -81,16 +81,11 @@ units share a *lower* plate node.
 A **trunk** is the metal wire that collects one branch's lower plates into
 that single node and carries it to that branch's switch.
 
-```
-   top plate ──┬───────┬───────┬───────┬───────┬───────┬──────   one isolated node
-               │       │       │       │       │       │
-              ═╪═     ═╪═     ═╪═     ═╪═     ═╪═     ═╪═        identical units
-               │       │       │       │       │       │
-               └───────┴───────┘       └───────┴───────┘
-                  b9 trunk                b8 trunk              one per branch
-                       │                       │
-                   [switch]                [switch]             to VREF or GND
-```
+![The branch weight model](img/trunk-model.png)
+
+*Left: the physical picture. Right: the measured trunk parasitic per unit,
+from `studies/trunk_baseline.txt`. Flat is what keeps the array binary.*
+
 
 The trunk is drawn as a line, and a line on silicon is a capacitor. It runs
 *past* the top plate for its whole length, so every micrometre of trunk adds
@@ -107,19 +102,20 @@ several LSB *wrong* everywhere and still be monotonic, and that is usually
 tolerable, because a constant error is calibrated out. Non-monotonic is a
 different kind of broken: the transfer curve doubles back.
 
-```
-   ideal                            what the array as drawn does
-   code                             code
-   513 |            ___             513 |            ___
-   512 |        ___|                512 |    _______|          <- 512 arrives
-   511 |    ___|                    511 |___|   |                 BEFORE 511 ends
-       |___|                            |       |
-       +----------------- Vin           +----------------- Vin
-            every step up                  thresholds out of order
-```
+![DNL and the mid-scale transition](img/trunk-linearity.png)
+
+*Not a sketch: each code's DAC level is the measured weights through the
+charge-balance law, so the fold is arithmetic on the extraction. Left, DNL
+over all 1024 codes; the dashed line at -1 LSB is where a code becomes
+unreachable. Right, the mid-scale transition, where the interleaved curve
+steps down.*
+
 
 Measured on the extracted layout: at the mid-scale transition the step is
-**-9.51 fF, or -0.987 LSB, giving DNL = -1.987 LSB.** The sign is the whole
+**-9.51 fF, or -0.987 LSB, giving DNL = -1.987 LSB** -- and mid-scale is not
+alone. Over all 1024 codes the interleaved array folds at **five** of them
+(128, 384, 512, 640, 896), with INL running -1.09 to +1.11 LSB. Grouped folds
+at none: DNL -0.204 to +0.129, INL -0.24 to +0.25. The sign is the whole
 finding. Turning the MSB on and all nine lower branches off is supposed to
 *add* one LSB of weight; here it subtracts one. Codes around mid-scale
 overlap, so the converter can report a lower code for a higher input, and no

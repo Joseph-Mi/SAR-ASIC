@@ -103,6 +103,20 @@ FIGURES = [
         ["studies/plots.py", *HOUSE, "studies/placement_baseline.txt"],
     ),
     Figure(
+        "trunk-model.png",
+        "studies.trunk_plots",
+        "trunk_model",
+        "build/studies/trunk-model.png",
+        ["studies/trunk_plots.py", *HOUSE, "studies/trunk_baseline.txt", "tech/sky130.py"],
+    ),
+    Figure(
+        "trunk-linearity.png",
+        "studies.trunk_plots",
+        "trunk_linearity",
+        "build/studies/trunk-linearity.png",
+        ["studies/trunk_plots.py", *HOUSE, "studies/trunk_baseline.txt", "tech/sky130.py"],
+    ),
+    Figure(
         "limits.png",
         "studies.diagrams",
         "limits",
