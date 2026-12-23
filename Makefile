@@ -505,7 +505,11 @@ drc-array: array-layout
 lvs-array: array-layout
 	@OUT=$(BUILD_DIR)/lvs GDS=$(BUILD_DIR)/layout/cap_array.gds PYTHON=$(PYTHON) sh scripts/array-lvs.sh
 
-.PHONY: array-layout verify-layout drc-array lvs-array
+## comparator-layout: place the comparator's devices and ring the two rows
+comparator-layout:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/comparator-layout.py
+
+.PHONY: array-layout verify-layout drc-array lvs-array comparator-layout
 
 
 ## check-layout: validate exactly LAYOUT, without generating or modifying it

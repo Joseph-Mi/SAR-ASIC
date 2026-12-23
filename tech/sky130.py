@@ -243,6 +243,11 @@ VIA2_METAL3_ENCLOSURE = 0.065
 #: by m1") and the deck states its only figure, `m1.4a`, for "specific cells".
 METAL1_WIDTH_MIN = 0.14
 METAL1_SPACING = 0.14
+
+#: `m2.1`. Declared when the comparator's router needed a vertical run on
+#: metal2; the array only ever used that layer at a trunk width it derived
+#: from a via's enclosure, which is wider and so never asked what the floor is.
+METAL2_WIDTH_MIN = 0.14
 METAL2_SPACING = 0.14
 MIM_VIA2_SPACING = 0.14
 
@@ -258,6 +263,12 @@ MIM_VIA2_SPACING = 0.14
 #: `VIA3_SIDE` is one number for what the deck states as two, a minimum width
 #: and a maximum length that are both 0.2: a via3 is square by rule, not by
 #: choice, so a single constant is the honest spelling and the pair is checked.
+#: Metal3 under its own name. `MIM_GDS_BOTTOM` is the same layer: met3 is the
+#: MiM's bottom plate *and* an ordinary routing layer, and the array only ever
+#: met it in the first role. One definition, two names, so a reader routing on
+#: it does not have to know about capacitors.
+METAL3_GDS = MIM_GDS_BOTTOM
+
 METAL3_WIDTH_MIN = 0.3
 METAL3_SPACING = 0.3
 METAL4_WIDTH_MIN = 0.3
@@ -643,6 +654,46 @@ PSDM_TAP_ENCLOSURE = 0.125
 #: must be contacted. A design constraint and not a dimension -- the ring
 #: cannot be a bare tap rectangle with contacts only at its corners.
 TAP_MUST_BE_CONTACTED = True
+
+#: The n-side of the same stack, for a PMOS row's well ring. Every dimension
+#: is the p-side's: `licon.1` and `licon.7` are literally the same rules --
+#: Magic states each twice, once worded for a P-tap and once for an N-tap, at
+#: the same figure -- and nsdm's width, spacing and enclosure of the tap match
+#: psdm's to the digit, the last of them read from the same kind of
+#: `bloat-or` in Magic's layer generation. So the ring is one piece of
+#: geometry with the implant swapped, which is why `rings.py` takes the
+#: implant as an argument rather than carrying two copies.
+NSDM_GDS = (93, 44)
+NSDM_WIDTH_MIN = 0.38
+NSDM_SPACING = 0.38
+NSDM_TAP_ENCLOSURE = 0.125
+
+#: `nwell.1` and `nwell.2a`. The spacing rule reads "merged if less", so two
+#: wells nearer than this are one well and not a violation -- which is what
+#: lets a row of pfets, each carrying its own well from the gencell, come out
+#: as a single well without anything being drawn to join them.
+NWELL_WIDTH_MIN = 0.84
+NWELL_SPACING = 1.27
+
+#: `nwell.4`, "All nwells must contain metal-connected N+ taps". A
+#: containment rule and not a dimension, like `TAP_MUST_BE_CONTACTED`: it is
+#: why a PMOS row's ring is required rather than advisable, and why dropping
+#: the gencell's per-device `guard` obliges us to put one back around the row.
+NWELL_NEEDS_A_TAP = True
+
+#: `diff/tap.10`, how far the well must surround the n+ tap inside it. Only
+#: Magic states it, as a `surround` rather than a spacing. Distinct from
+#: `NSDM_TAP_ENCLOSURE` and larger: the implant hugs the tap, the well has to
+#: contain both. Using the implant's figure for the well is what the first
+#: ring here did, and the rule caught it.
+NWELL_TAP_ENCLOSURE = 0.18
+
+#: `diff/tap.11`, how far a p+ substrate tap must stay from an n-well. Only
+#: Magic states it. It is what decides how far apart two rows of opposite
+#: flavour sit once each has a ring: the gap holds the p-ring, this spacing
+#: and the well's own overhang, and sizing it as a bare well-to-well spacing
+#: put a p-tap 0.045 um *inside* the n-well.
+PTAP_NWELL_SPACING = 0.13
 
 
 def guard_ring_width() -> float:

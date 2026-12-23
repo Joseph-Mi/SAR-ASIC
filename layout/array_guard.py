@@ -24,6 +24,7 @@ number bigger; it has to be satisfied by the shape of the loop.
 from __future__ import annotations
 
 import plates
+import rings
 import sky130
 from array_bottom import metal2_width, rectangle, square
 from array_place import Placement
@@ -40,101 +41,21 @@ CLEARANCE = max(sky130.METAL1_SPACING, sky130.METAL2_SPACING)
 #: the licon and the mcon above it sit on one pitch, so it has to satisfy
 #: whichever of the two spacings is stricter -- mcon's 0.19 against licon's
 #: 0.17. Spacing them at licon's alone is what Magic's `mcon.2` caught.
-CONTACT_PITCH = sky130.LICON_SIDE + max(sky130.LICON_SPACING, sky130.MCON_SPACING)
-
-
-def tap_width() -> float:
-    """`licon.5c` either side of a contact, or the bare tap minimum."""
-    return max(sky130.TAP_WIDTH_MIN, sky130.LICON_SIDE + 2 * sky130.LICON_TAP_ENCLOSURE)
-
-
-def strap_width() -> float:
-    """`li.5` either side of a contact, or the bare li minimum."""
-    return max(sky130.LI_WIDTH_MIN, sky130.LICON_SIDE + 2 * sky130.LI_LICON_ENCLOSURE)
-
-
-def implant_width() -> float:
-    """`PSDM_TAP_ENCLOSURE` either side of the tap, or psdm's own minimum."""
-    return max(sky130.PSDM_WIDTH_MIN, tap_width() + 2 * sky130.PSDM_TAP_ENCLOSURE)
-
-
-def width() -> float:
-    """The ring's whole footprint: the widest of the stacked shapes.
-
-    Equal to `sky130.guard_ring_width()` by construction, and a test holds the
-    two together -- the rule layer states what the process allows and this
-    module states what is drawn, and they are allowed to be different files
-    but not different numbers.
-    """
-    return max(tap_width(), strap_width(), implant_width())
-
-
-def _snap(value: float) -> float:
-    """Round to the manufacturing grid.
-
-    Needed because the contact walk divides a side into equal steps, and an
-    equal division of an arbitrary span lands between grid points: the first
-    ring drew 6512 `licon_OFFGRID` and as many `ct_OFFGRID`, which is the one
-    class of error neither Magic nor the BEOL deck reported.
-    """
-    grid = sky130.LAYOUT_GRID
-    return round(value / grid) * grid
-
-
-def _frame(cell, centre, half, spec) -> None:
-    """Four overlapping bars: a closed loop of `spec`, 2*`half` wide, whose
-    centreline is the rectangle `centre`."""
-    (x0, y0), (x1, y1) = centre
-    rectangle(cell, (x0 - half, y0 - half), (x1 + half, y0 + half), spec)
-    rectangle(cell, (x0 - half, y1 - half), (x1 + half, y1 + half), spec)
-    rectangle(cell, (x0 - half, y0 - half), (x0 + half, y1 + half), spec)
-    rectangle(cell, (x1 - half, y0 - half), (x1 + half, y1 + half), spec)
-
-
-def _contact_runs(centre) -> list[tuple[float, float]]:
-    """Contact centres all the way round the centreline, corners included.
-
-    Walks each side at `CONTACT_PITCH` and keeps the corners exactly, so the
-    loop closes rather than leaving the four turns bare -- which is where a
-    pitch that does not divide the side would otherwise leave a gap, and
-    `licon.16` does not forgive one.
-    """
-    (x0, y0), (x1, y1) = centre
-
-    def walk(lo: float, hi: float) -> list[float]:
-        span = hi - lo
-        steps = max(1, int(span // CONTACT_PITCH))
-        return [_snap(lo + span * i / steps) for i in range(steps + 1)]
-
-    points = set()
-    for x in walk(x0, x1):
-        points.add((x, y0))
-        points.add((x, y1))
-    for y in walk(y0, y1):
-        points.add((x0, y))
-        points.add((x1, y))
-    return sorted(points)
+rings.CONTACT_PITCH = sky130.LICON_SIDE + max(sky130.LICON_SPACING, sky130.MCON_SPACING)
 
 
 def add_guard_ring(top, drawn: Placement) -> None:
     """Draw the ring around everything already in `top`, strapped to `vss`."""
 
     (bx0, by0), (bx1, by1) = top.get_bounding_box()
-    half = width() / 2
+    half = rings.PSUB.width / 2
     inner = CLEARANCE + half
     centre = (
-        (_snap(bx0 - inner), _snap(by0 - inner)),
-        (_snap(bx1 + inner), _snap(by1 + inner)),
+        (rings.snap(bx0 - inner), rings.snap(by0 - inner)),
+        (rings.snap(bx1 + inner), rings.snap(by1 + inner)),
     )
 
-    _frame(top, centre, implant_width() / 2, sky130.PSDM_GDS)
-    _frame(top, centre, tap_width() / 2, sky130.TAP_GDS)
-    _frame(top, centre, strap_width() / 2, sky130.LI_GDS)
-    _frame(top, centre, strap_width() / 2, sky130.METAL1_GDS)
-
-    for x, y in _contact_runs(centre):
-        square(top, x, y, sky130.LICON_SIDE, sky130.LICON_GDS)
-        square(top, x, y, sky130.MCON_SIDE, sky130.MCON_GDS)
+    rings.draw(top, centre, rings.PSUB)
 
     _join_to_tie(top, centre)
 

@@ -128,8 +128,13 @@ KLAYOUT_DECLARED = {
     "ct.2": sky130.MCON_SPACING,
     "psdm.1": sky130.PSDM_SPACING,
     "psdm.2": sky130.PSDM_WIDTH_MIN,
+    "nsdm.1": sky130.NSDM_SPACING,
+    "nsdm.2": sky130.NSDM_WIDTH_MIN,
+    "nwell.1": sky130.NWELL_WIDTH_MIN,
+    "nwell.2a": sky130.NWELL_SPACING,
     "licon.1": sky130.LICON_SIDE,
     "m1.1": sky130.METAL1_WIDTH_MIN,
+    "m2.1": sky130.METAL2_WIDTH_MIN,
 }
 
 #: `m4.4a` is the reason this table grew rather than the tie. `METAL4_MIN_AREA`
@@ -157,6 +162,8 @@ MAGIC_DECLARED = {
     "licon.1": sky130.LICON_SIDE,
     "licon.2": sky130.LICON_SPACING,
     "licon.7": sky130.LICON_TAP_ENCLOSURE,
+    "diff/tap.10": sky130.NWELL_TAP_ENCLOSURE,
+    "diff/tap.11": sky130.PTAP_NWELL_SPACING,
     "capm.1": sky130.MIM_WIDTH_MIN,
     "capm.2a": sky130.MIM_SPACING,
     "capm.3": sky130.MIM_PLATE_ENCLOSURE,
@@ -728,9 +735,16 @@ def test_the_implant_overhangs_the_tap_by_what_magic_grows_it():
     a generation step rather than a rule is the easiest kind to mistype.
     """
     text = sky130.drc_magic().read_text()
-    grown = re.search(r"bloat-or\s+allpactivetap\s+\*\s+(\d+)\s", text)
-    assert grown, "Magic no longer grows PSDM from the tap layer"
-    assert int(grown.group(1)) / PER_MICRON == pytest.approx(sky130.PSDM_TAP_ENCLOSURE)
+    for tap, declared in (
+        ("allpactivetap", sky130.PSDM_TAP_ENCLOSURE),
+        ("allnactivetap", sky130.NSDM_TAP_ENCLOSURE),
+    ):
+        grown = re.search(rf"bloat-or\s+{tap}\s+\*\s+(\d+)\s", text)
+        assert grown, f"Magic no longer grows an implant from {tap}"
+        assert int(grown.group(1)) / PER_MICRON == pytest.approx(declared)
+    # The two are equal, and the ring generator relies on that rather than
+    # asserting it in a comment.
+    assert sky130.NSDM_TAP_ENCLOSURE == pytest.approx(sky130.PSDM_TAP_ENCLOSURE)
 
 
 def test_guard_ring_width_covers_contact_and_implant_rules():
