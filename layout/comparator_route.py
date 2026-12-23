@@ -21,8 +21,6 @@ module does the rails and the ring ties; the signal nets follow.
 
 from __future__ import annotations
 
-import gdspy
-
 import rings
 import sky130
 from array_bottom import rectangle as _rectangle
@@ -428,6 +426,13 @@ def label_block_ports(top, drawn, ports) -> int:
 
     The supplies are not here -- they are labelled on their metal1 rails,
     where they are, rather than on a trunk they do not have.
+
+    `gdspy` is imported in the body and not at the top of the module, as
+    `label_ports` already does it. The digital CI job builds its tools on a
+    bare runner and has no `gdspy`, so a module-level import makes every
+    test that reaches this module fail to *collect* rather than skip --
+    which is what happened, and is why `tests/test_layers.py` now asserts
+    the whole layer imports without it.
     """
     half = TRUNK_WIDTH / 2
     written = 0
@@ -438,6 +443,8 @@ def label_block_ports(top, drawn, ports) -> int:
         # via. Those differ whenever a stub jogged, and the pin then hung
         # past the end of the metal: the KLayout pin deck is the only one
         # of the five that says so, and it did.
+        import gdspy
+
         x0, trunk_y, x1 = drawn[port]
         x = (x0 + x1) / 2
         rectangle(

@@ -89,6 +89,69 @@ def imports(path: str) -> set[str]:
     return names
 
 
+#: Packages the digital CI job does not have. It builds its tools on a bare
+#: ubuntu runner, so a module that imports one of these at the top makes
+#: every test reaching it fail to *collect* -- which is not a skip, and
+#: takes the whole job with it.
+ABSENT_ON_A_BARE_RUNNER = ("gdspy", "gdsfactory", "matplotlib", "yaml")
+
+
+def top_level_imports(path: str) -> set[str]:
+    """Only what runs at import time, which is what collection pays for.
+
+    Not `imports`, which walks the whole tree: an import inside a function
+    is exactly the thing this test is here to permit.
+    """
+    names = set()
+    for node in ast.parse((REPO / path).read_text()).body:
+        if isinstance(node, ast.Import):
+            names |= {a.name.split(".")[0] for a in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            names.add(node.module.split(".")[0])
+    return names
+
+
+def test_a_layout_module_imports_without_the_geometry_packages():
+    """The GDS libraries are called, never imported at the top.
+
+    `layout/` writes geometry, so it needs `gdspy` -- but only when it runs,
+    and the digital job never runs it. `array_bottom` takes a cell instead
+    of importing the library, and `comparator_route.label_ports` imports it
+    in the body. `comparator_route` then grew a module-level one beside
+    that body import, and `layout/tests/test_comparator_routing.py` -- a
+    module of pure arithmetic that needs no geometry at all -- stopped
+    collecting on the bare runner and failed `verify-layout` outright.
+
+    The tests in `layout/tests/` are exempt: they reach for the library
+    with `pytest.importorskip`, which is the supported way to need it.
+    """
+    offenders = {}
+    for path in tracked_sources():
+        if layer_of(path) != "layout" or "/tests/" in path:
+            continue
+        banned = top_level_imports(path) & set(ABSENT_ON_A_BARE_RUNNER)
+        if banned:
+            offenders[path] = sorted(banned)
+    assert not offenders, (
+        "these import at module level what the digital runner lacks, so a "
+        f"test reaching them cannot skip: {offenders}"
+    )
+
+
+def test_the_bare_runner_list_is_not_vacuous():
+    """The control: at least one module really does use one of these.
+
+    A list of packages nobody imports would pass the test above for ever
+    while checking nothing -- the shape this project has shipped ten times.
+    """
+    users = [
+        path
+        for path in tracked_sources()
+        if layer_of(path) == "layout" and set(ABSENT_ON_A_BARE_RUNNER) & imports(path)
+    ]
+    assert users, "no layout module uses any of these -- the guard is untested"
+
+
 def test_every_import_runs_down_the_layers():
     home = {name: layer_of(paths[0]) for name, paths in modules().items()}
     wrong = []

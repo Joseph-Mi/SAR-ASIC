@@ -37,8 +37,6 @@ import pathlib
 import re
 import subprocess
 
-import gdspy
-
 import sky130
 
 #: The block's name, and the artifact's. Taken from the netlist rather than
@@ -273,6 +271,8 @@ def extents(devices, workdir: pathlib.Path) -> dict:
     if len(named) != len(sizes):
         raise ValueError(f"named {len(named)} cells for {len(sizes)} sizes")
 
+    import gdspy
+
     library = gdspy.GdsLibrary(infile=str(probe))
     by_size = {}
     for index, key in enumerate(sizes):
@@ -485,6 +485,8 @@ def write(netlist: str, out: pathlib.Path = OUT, workdir: pathlib.Path | None = 
         raise ValueError(
             f"{len(missing)} devices did not reach the layout: " + ", ".join(sorted(missing))
         )
+    import gdspy
+
     written = gdspy.GdsLibrary(infile=str(out)).cells[TOP]
     if len(written.references) != len(placed):
         raise ValueError(
