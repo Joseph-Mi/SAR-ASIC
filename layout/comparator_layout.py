@@ -160,7 +160,20 @@ _DEVICE = re.compile(
 
 @dataclasses.dataclass(frozen=True)
 class Device:
-    """One transistor, as the netlist states it."""
+    """One transistor, as the netlist states it.
+
+    `m` is here because leaving it out is the same defect that once made a
+    512-unit reference switch netlist as one unit (M3 Step 6). The PDK's
+    wrappers take `mult` only to scale their mismatch term; SPICE's own `m`
+    makes the copies, so a device too wide for the models comes back as
+    `W=4 ... mult=2 m=2` and *is* 8 um. A reader that takes `W` alone draws
+    half of it, and draws it DRC-clean and LVS-clean against a netlist it
+    has silently halved on both sides.
+
+    It cost nothing in the comparator, where every device is `m=1`, which is
+    exactly why it survived there to be found here: the top switch is the
+    first device in this project whose width the netlister had to split.
+    """
 
     name: str
     kind: str
@@ -168,10 +181,22 @@ class Device:
     length: float
     nf: int
     nets: tuple[str, ...]
+    m: int = 1
 
     @property
     def model(self) -> str:
         return f"sky130_fd_pr__{self.kind}fet_01v8"
+
+    @property
+    def total_width(self) -> float:
+        """Every micrometre of channel this element carries.
+
+        What the circuit has, as against what one drawn copy of it is. The
+        drawn geometry may reach it as `m` separate devices or as one device
+        of `nf` fingers -- that choice is the layout's and is made elsewhere
+        -- but it has to reach it, and this is the figure to check against.
+        """
+        return self.w * self.m * self.nf
 
 
 def devices_from(netlist: str) -> tuple[Device, ...]:
@@ -190,6 +215,7 @@ def devices_from(netlist: str) -> tuple[Device, ...]:
                 length=float(params["L"]),
                 nf=int(params.get("nf", 1)),
                 nets=tuple(match["nets"].split()),
+                m=int(params.get("m", 1)),
             )
         )
     if not found:
