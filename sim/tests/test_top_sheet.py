@@ -38,6 +38,14 @@ needs_xschem = pytest.mark.skipif(shutil.which("xschem") is None, reason="xschem
 
 SHEET = "sar_analog.sch"
 
+#: Nets that reach one thing because what else would reach them is not a block
+#: and so cannot be named through `analog`. `vs` is the sampled input: the
+#: forced-input multiplexer that drives it is ideal switches and B-sources
+#: inline in `subckt`, not a block with a symbol, so there is nothing on the
+#: tile's sheet for it to reach yet. Listed by name for the reason the other
+#: waiting terminals are -- a name here that is not in this set is a mistake.
+UNDRAWN = {"vs"}
+
 #: A continued line in a SPICE netlist. The editor wraps at a width of its
 #: own choosing, so a parse that reads lines has to undo that first. A
 #: commented line continues as `*+` rather than `+`, which is how the sheet's
@@ -249,6 +257,24 @@ def test_the_top_switch_on_the_sheet_is_the_top_switchs_own_sheet(netlisted):
 
 
 @needs_xschem
+def test_the_input_switches_are_wired_the_way_the_benches_are(netlisted):
+    """The instance's own wiring, against the block's terminal list.
+
+    Held to `input_switch_terminals()` directly and not to a table of which
+    net each terminal carries, the way the array and the generator are: every
+    terminal of this block is named after the net it carries, so the order is
+    the check. A table could be written to agree with a mistake.
+    """
+    assert instance(netlisted, analog.INPUT_SWITCHES) == analog.input_switch_terminals()
+
+
+@needs_xschem
+def test_the_input_switches_on_the_sheet_are_the_input_switches_own_sheet(netlisted):
+    """One subcircuit, from the block's own drawing, not a second copy of it."""
+    assert netlisted.count(f".subckt {analog.INPUT_SWITCHES_NAME} ") == 1
+
+
+@needs_xschem
 def test_nothing_floats_but_the_switches_that_are_not_drawn_yet(netlisted):
     """Every internal net reaches something at both ends, or is named here.
 
@@ -260,18 +286,20 @@ def test_nothing_floats_but_the_switches_that_are_not_drawn_yet(netlisted):
     itself, because a net stops being listed the moment something else on the
     sheet connects to it.
 
-    What is left are the two halves of the switches that are missing: the
-    array's bottom plates, which reach their branch and nothing else, and the
-    phases that still drive nothing. The top plate is no longer among them,
-    nor `sample`, and nor `phi_top` since the top switch arrived -- which is
-    this check tightening by itself as blocks appear. When the switches are
-    all drawn this set is empty and that is the assertion to leave behind.
+    What is left is `phi_conv`, which waits on the conversion switches and
+    their drivers, and `vs`, which waits on something that is not a switch at
+    all. The top plate is no longer among them, nor `sample`, nor `phi_top`
+    since the top switch arrived, and since the input switches arrived nor
+    any bottom plate and neither of the two sampling phases -- eleven nets
+    and two left this set at once, which is this check tightening by itself
+    as blocks appear. When the switches are all drawn only `UNDRAWN` is left,
+    and when the multiplexer is a block too this set is empty and that is the
+    assertion to leave behind.
 
-    `phi_top` is subtracted from the phases by naming the switch that reads
-    it rather than the net, so that drawing the next switch moves this
-    expectation on its own and a phase that quietly stopped being driven
-    still fails. The generator's other three outputs wait on the input
-    switches and on the conversion switches' drivers.
+    Every net that has stopped floating is subtracted by naming the *block*
+    that reaches it rather than the net, so that drawing the next block moves
+    this expectation on its own and a net that quietly stopped being driven
+    still fails here.
     """
     once = {
         net
@@ -286,9 +314,10 @@ def test_nothing_floats_but_the_switches_that_are_not_drawn_yet(netlisted):
     bottoms = (
         set(analog.array_terminals()) - {analog.COMPARATOR_NETS["inn"]} - {analog.plates.DUMMY_TIE}
     )
-    driven = set(analog.top_switch_terminals())
+    driven = set(analog.top_switch_terminals()) | set(analog.input_switch_terminals())
+    bottoms -= driven
     phases = set(analog.generator_terminals()) - {"vdd", "vss", "sample"} - driven
-    assert once == bottoms | phases
+    assert once == bottoms | phases | UNDRAWN
 
 
 @needs_xschem

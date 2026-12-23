@@ -70,3 +70,24 @@ C {lab_pin.sym} -60 190 0 0 {name=lt2 lab=vcm}
 C {lab_pin.sym} 0 190 0 0 {name=lt3 lab=vss}
 T {the top switch: returns the plate to vcm while sampling, and DD-11's
 first phase to let go} -180 230 0 0 0.25 0.25 {}
+C {input_switches.sym} -30 420 0 0 {name=Xinsw}
+C {lab_pin.sym} -180 400 0 0 {name=li0 lab=vs}
+C {lab_pin.sym} -180 420 0 0 {name=li1 lab=phi_bot}
+C {lab_pin.sym} -180 440 0 0 {name=li2 lab=phi_bot_n}
+C {lab_pin.sym} -60 560 0 0 {name=li3 lab=vdd}
+C {lab_pin.sym} 0 560 0 0 {name=li4 lab=vss}
+C {lab_pin.sym} 120 320 0 0 {name=li5 lab=b0}
+C {lab_pin.sym} 120 340 0 0 {name=li6 lab=b1}
+C {lab_pin.sym} 120 360 0 0 {name=li7 lab=b2}
+C {lab_pin.sym} 120 380 0 0 {name=li8 lab=b3}
+C {lab_pin.sym} 120 400 0 0 {name=li9 lab=b4}
+C {lab_pin.sym} 120 420 0 0 {name=li10 lab=b5}
+C {lab_pin.sym} 120 440 0 0 {name=li11 lab=b6}
+C {lab_pin.sym} 120 460 0 0 {name=li12 lab=b7}
+C {lab_pin.sym} 120 480 0 0 {name=li13 lab=b8}
+C {lab_pin.sym} 120 500 0 0 {name=li14 lab=b9}
+C {lab_pin.sym} 120 520 0 0 {name=li15 lab=bd}
+T {the input switches: eleven transmission gates holding the array's bottom plates
+at the sampled input. DD-11's second phase to let go -- after the top switch, so
+their Vin-dependent charge lands on plates about to be driven anyway. `vs` reaches
+nothing else yet: the forced-input multiplexer is not drawn.} -180 620 0 0 0.25 0.25 {}

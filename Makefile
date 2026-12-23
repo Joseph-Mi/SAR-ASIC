@@ -383,6 +383,7 @@ schematic:
 	@PYTHONPATH=$(TECH_DIR):$(FIG_DIR):$(REF_DIR):$(MODEL_DIR):$(SIM_DIR) $(PYTHON) $(SIM_DIR)/cap_array.py $(FORCE)
 	@PYTHONPATH=$(TECH_DIR):$(FIG_DIR):$(REF_DIR):$(MODEL_DIR):$(SIM_DIR) $(PYTHON) $(SIM_DIR)/phase_gen.py $(FORCE)
 	@PYTHONPATH=$(TECH_DIR):$(FIG_DIR):$(REF_DIR):$(MODEL_DIR):$(SIM_DIR) $(PYTHON) $(SIM_DIR)/top_switch.py $(FORCE)
+	@PYTHONPATH=$(TECH_DIR):$(FIG_DIR):$(REF_DIR):$(MODEL_DIR):$(SIM_DIR) $(PYTHON) $(SIM_DIR)/input_switches.py $(FORCE)
 
 ## figures: draw every figure the model can produce, into build/
 figures: plots diagrams
@@ -425,11 +426,19 @@ readme-figures-check:
 
 .PHONY: readme-figures readme-figures-check
 
-#: The sheets and what each is held to: the comparator's, the array's and
-#: the phase generator's against the netlists every bench and every closed
-#: loop ran, and the tile's against all three of theirs.
+#: The sheets and what each is held to: the comparator's, the array's, the
+#: phase generator's and both switch blocks' against the netlists every bench
+#: and every closed loop ran, and the tile's against all five of theirs.
+#:
+#: `test_top_switch.py` was missing from this list from the commit that added
+#: that sheet until the input switches' arrived. It still ran, under
+#: `verify-analog`, which is all of `sim/` -- so it was covered, and covered
+#: inside the eighty-minute simulation step rather than this two-second parse.
+#: That is exactly the split this variable exists to make, so a sheet left out
+#: of it is not an untested sheet but it is an unheeded one.
 SHEET_TESTS = $(SIM_DIR)/tests/test_schematic.py $(SIM_DIR)/tests/test_cap_array.py \
-	$(SIM_DIR)/tests/test_phase_gen.py $(SIM_DIR)/tests/test_top_sheet.py
+	$(SIM_DIR)/tests/test_phase_gen.py $(SIM_DIR)/tests/test_top_switch.py \
+	$(SIM_DIR)/tests/test_input_switches.py $(SIM_DIR)/tests/test_top_sheet.py
 
 ## verify-schematic: the sheets against the netlists the benches use
 ## 	seconds, and the only analog check that is: it is a parse and a netlist,

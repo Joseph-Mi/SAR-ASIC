@@ -172,6 +172,38 @@ def test_the_arrays_elements_are_the_ones_the_sheet_is_held_to():
         assert line in inside
 
 
+def test_the_input_switches_are_the_ones_the_sheet_is_held_to():
+    """`input_switch_devices` is what the switches' drawing is compared
+    against, so it has to be the very lines the block is simulated with and
+    not a second statement of them.
+
+    Checked for both schemes that build transistor switches, because `Gapped`
+    makes its phases by ideal delays and `NonOverlap` by the generator, and
+    the switches themselves have to be the same devices either way.
+    """
+    for scheme in (analog.NonOverlap(), analog.Gapped(gap=1e-9)):
+        inside = analog.subckt(N_BITS, analog.MIM_SIZED, sampling=scheme).splitlines()
+        emitted = analog.input_switch_devices(N_BITS, scheme)
+        assert len(emitted) == 2 * (N_BITS + 1), "a pair per branch, the dummy included"
+        for line in emitted:
+            assert line in inside
+
+
+def test_an_nmos_only_row_still_matches_what_the_block_builds():
+    """The one scheme where a branch is one device and not a pair.
+
+    `w_unit_p = 0` is a bench, not a design -- it is how the order experiment
+    shows what one channel's charge costs -- but the generator the sheet reads
+    has to follow the block into it rather than keeping a pair of its own.
+    """
+    scheme = analog.NonOverlap(switches=analog.MosSwitches(w_unit_p=0.0))
+    inside = analog.subckt(N_BITS, analog.MIM_SIZED, sampling=scheme).splitlines()
+    emitted = analog.input_switch_devices(N_BITS, scheme)
+    assert len(emitted) == N_BITS + 1, "one device a branch when there is no PMOS"
+    for line in emitted:
+        assert line in inside
+
+
 def test_a_bench_must_start_by_sampling():
     with pytest.raises(ValueError):
         bench.deck(Bench([Phase(sample=0)]))

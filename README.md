@@ -210,7 +210,7 @@ percentages in it is the first thing to go stale without anyone noticing.
 | Comparator | yes | yes | in progress | pads only | in progress | no |
 | Phase generator | yes | yes | no | - | no | no |
 | Top switch | yes | yes | no | - | no | no |
-| Input switches | yes | no | no | - | no | no |
+| Input switches | yes | yes | no | - | no | no |
 | DAC switches + drivers | yes | no | no | - | no | no |
 
 The sheet that integrates them, `xschem/sar_analog.sch`, keeps its own live
