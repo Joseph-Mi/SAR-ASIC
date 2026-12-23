@@ -63,17 +63,31 @@ reads the trunk as drawn.
 
 ## The LVS comparison, and what it is not
 
-The sheet carries five load capacitors -- `Cbias`, `Cxp`, `Cxn`, `Coutp`,
-`Coutn`. They model what the block drives and none of them is drawn, so the
-comparison is against the devices alone and `scripts/comparator-lvs.sh`
-removes exactly the five `strongarm.LOAD_CAPACITORS` names. A capacitor the
-block does not declare as a load fails the run instead of being dropped by
-it. PEX confirms those values; LVS never can.
+The sheet carries five capacitors, and **two of them are loads while three
+are circuit.** This paragraph said all five were loads, on the grounds that
+"none of them is drawn", and that sentence was how a layout missing 510 fF of
+its own filter capacitance passed this gate for as long as it did. The
+distinction is ownership, not spelling:
+
+* `Coutp`, `Coutn` -- 10 fF each, the digital half's input. Not this block's,
+  not drawn here, and `EXTERNAL_CAPACITORS` removes them. PEX confirms what
+  the outputs actually see; LVS never can.
+* `Cxp`, `Cxn`, `Cbias` -- 200, 200 and 100 fF, `ONCHIP_CAPACITORS`. These are
+  the latch's noise budget (DD-19: four sigma is 0.41 LSB at this value and
+  0.58 at half of it), so they stay in the comparison and the layout has to
+  contain them. It does, as five MiM plates in a band below the devices --
+  see `layout/comparator_caps.py` for the construction and why the flavour,
+  the orientation and the column order are all forced rather than chosen.
+
+A capacitor the block declares as neither fails the run instead of being
+dropped by it, and the script refuses to write the netlist at all if the
+drawn plates do not add up to the value they replace.
 
 `inp` and `inn` are drawn as two half-width segments each. The sheet states
 one device of twice the width, so the match depends on netgen's parallel
-reduction summing them: 19 drawn devices against the schematic's 17, with
-`pfet 10->8` in the report. That is a property of the comparison and is
+reduction summing them: 24 drawn devices against the schematic's 22 -- 19 transistors and 5
+plates against 17 and 5 -- both reducing to 20, with `pfet 10->8` in the
+report. That is a property of the comparison and is
 asserted by the device counts the script prints.
 
 **The gate can fail**, which is the only reason a clean verdict means

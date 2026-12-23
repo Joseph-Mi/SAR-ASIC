@@ -451,6 +451,87 @@ what the generic block's *top* transition does. So the least reproducible
 code in the sweep is the one the bend is measured at, by construction, and
 the figure to carry is the ratio rather than either endpoint.
 
+**DD-19 - The comparator's filter capacitance is drawn, as five identical
+MiM plates on one `vss` plane, and the flavour is forced rather than chosen.**
+`Cxp`, `Cxn` and `Cbias` are not load models. `Sizes.c_node` says so --
+"added deliberately... a design knob and not a parasitic" -- and the noise
+law makes it load-bearing: `sigma = sqrt(4kT/(gm*t_int))` with
+`gm*t_int = efficiency * C_node * dV`, which at the worst corner's measured
+1.647 pF puts four sigma at **0.41 LSB** against a half-LSB budget. Halve it
+and that becomes 0.58; quarter it, 0.82. So 200 fF a node is the
+specification, not padding, and a layout without it is a layout of a
+different circuit.
+
+**Which is what the gate was excusing.** `scripts/comparator-lvs.sh` removed
+all five declared capacitors to make LVS pass, and `docs/comparator-layout.md`
+recorded that as a virtue on the grounds that "none of them is drawn". Two of
+the five -- `Coutp`, `Coutn` -- are the digital half's input and legitimately
+absent. The other three were 510 fF of this block's own circuit, excused by a
+filter that could not tell a component from a load because both are spelled
+with a leading C. `EXTERNAL_CAPACITORS` and `ONCHIP_CAPACITORS` are separate
+lists now and only the first is removed.
+
+**The flavour is `cap_mim_m3_1`, and the alternative is not available.**
+sky130 ships two MiMs; `cap_mim_m3_2` sits a level up and would have cost no
+floor area, because this block's met4 is empty -- and `docs/floorplan.md`
+forbids met5, which is where its contact goes. VPP is worse than a density
+problem: it is absent from `libs.tech/combined/continuous/` entirely, 0
+occurrences, and exists only in the 76 superseded `libs.ref` files that the
+same document calls superseded. A MOS capacitor is 8.33 fF/um2 against the
+MiM's 2.00 (`toxe = 4.148e-9`, read from the PDK) and would fit in a
+quarter the area, and it is wrong here for a reason that is not area:
+`t_int` depends on `C_node`, so a voltage-dependent capacitance makes the
+integration time a function of the signal, on the node the decision is taken
+from. MiM is linear. `Cbias` sits at a fixed mirror voltage and is the one
+of the three where a MOSCAP would be defensible; it is drawn the same way
+for uniformity.
+
+**It does not fit over the block, and the figure that said it might was a
+bound.** `capm.11` holds a plate 1.34 um off unrelated met3 -- Magic's
+value; the running klayout deck says 0.5 and the strict one is corroborated
+twice. Growing the twelve met3 trunks by that leaves 199 um2 of the 415 um2
+footprint free against 250 um2 needed, which reads as a near miss and is
+not one: what is left sits in bands about 3 um tall and no plate is under
+6.9 um on a side. **A free area is not a free rectangle** -- the same error
+`docs/floorplan.md` records making with the array's pitch, made again here
+and caught by asking where the rectangles were. So the band is new area,
+below the devices: the block goes 25.77 x 16.12 to 25.77 x 33.59 um, which
+is 2.6% of the analog strip against 1.3%.
+
+**Every bottom plate is `vss`, and that pays for the matching.** All three
+capacitors return to one rail, so the met3 under all five plates is a single
+polygon: two plates on one bottom plate need only `capm.2a` (0.84) between
+them, where two on different bottom plates need 1.48. Sharing the plane puts
+every pitch at the narrow figure -- the distinction `mim_pitch` already draws
+for the array -- and it settles the orientation in favour of the netlist as
+written, since `c0` is the upper plate, so `Cxp xp vss` puts the signal on
+`capm` with the rail beneath it shielding the node from the devices and
+routing below. The plates are identical squares because `mim_unit` warns
+that the bias acts on both dimensions, so equal area is not equal value, and
+`Cxp` against `Cxn` is offset.
+
+**Common centroid was considered and declined on a number.** Interleaving
+the two integration capacitors diagonally cannot be wired without crossing
+met4 over the plates, since the 0.84 gaps cannot carry met3 and met5 is
+forbidden. What it would cancel is random mismatch of `CAP_A_C/sqrt(area)` =
+0.047%, about 0.09 fF on 200 fF, against a latch whose own threshold
+mismatch gives several LSB of offset -- two orders larger, and calibrated in
+the field by DFT mode 4. So the term is below the term that dominates and
+the price is coupling over the quietest node in the block.
+
+**What it cost to build, and both are the recurring lesson.** A plate side
+of 6.925 um -- one grid step, not two -- put every centred shape's edges on
+opposite roundings and drew a 0.205 um via3 against the exact 0.2 allowed;
+only the BEOL deck saw it. And the first strap scheme gave each capacitor a
+horizontal met4 lane at its own height, which reads as the obvious thing and
+**shorted all three nets onto one**: a riser climbs through the lanes above
+it, met4 is one layer, and a crossing is a short. Five plates extracted onto
+`xp` and **all five DRC decks called it clean**. `ORDER` is now chosen so
+that each column rises straight into its own trunk with no jog at all, the
+origin is solved for rather than nudged (`band_origin_x`), and `connect`
+refuses to draw a jog rather than drawing a short. Mutation-checked:
+bridging two risers gives 13 nets against 14 and fails pin matching.
+
 ---
 
 ## Environment

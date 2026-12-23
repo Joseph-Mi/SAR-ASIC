@@ -223,6 +223,16 @@ MIM_GDS_UPPER_LABEL = (71, 5)
 #: fully and correctly labelled and netgen refused it.
 MIM_GDS_UPPER_PIN = (71, 16)
 MIM_CONTACT_SIDE = 0.2
+
+#: via3, which is the same layer as `MIM_GDS_CONTACT` and deliberately so:
+#: the running klayout deck resolves `via3_wildcard` to 70/44, and the MiM's
+#: top-plate contact is an ordinary via3 that happens to land on `capm`
+#: instead of on met3. So what makes a 70/44 square a capacitor terminal
+#: rather than a metal3-to-metal4 via is only what is underneath it. Named
+#: separately because a router asking for a via should not have to reach for
+#: a constant called a capacitor contact, and because the two uses must not
+#: be allowed to overlap.
+VIA3_GDS = (70, 44)
 METAL4_MIN_AREA = 0.240
 LAYOUT_GRID = 0.005
 
