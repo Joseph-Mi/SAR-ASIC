@@ -33,17 +33,17 @@ import re
 import analog
 import devices
 from sheet import (
-    BULK,
     FORMAT,
-    LABEL,
     PORT,
     REPO,
     SECTIONS,
     SHEET_DIR,
+    Gates,
     elements,
+    gate,
     instance,
-    placed,
     regenerate,
+    stack,
 )
 from sheet import symbol as sheet_symbol
 
@@ -97,6 +97,15 @@ STEP = 100
 LEG_PITCH = 100
 CELL_GAP = 100
 
+#: The output node's wire runs from the drain pin's own x, which the symbol
+#: puts a little to the right of the instance's origin.
+SPINE = 20
+
+#: Those three put together, as `sheet.gate` wants them. The supplies are the
+#: only thing this sheet carries by name from every cell: its gates reach
+#: nothing else in common.
+GATES = Gates(step=STEP, leg_pitch=LEG_PITCH, spine=SPINE, rails=RAILS)
+
 
 def cells(scheme: analog.NonOverlap) -> dict[str, dict[tuple[str, int], str]]:
     """Every gate the netlist builds, and which device plays each part in it.
@@ -119,16 +128,9 @@ def cells(scheme: analog.NonOverlap) -> dict[str, dict[tuple[str, int], str]]:
     return found
 
 
-def _stack(place: dict[tuple[str, int], str], flavour: str) -> list[str]:
-    """One gate's devices of one flavour, in the order the netlist stacks
-    them: the first is the one nearest the supply."""
-    wanted = [(f, k) for f, k in place if f.endswith(flavour)]
-    return [place[part] for part in sorted(wanted, key=lambda part: part[1])]
-
-
 def _width(place: dict[tuple[str, int], str]) -> int:
     """How wide a cell is on the page: its parallel legs, plus a gap."""
-    return LEG_PITCH * (len(_stack(place, "n")) - 1) + CELL_GAP
+    return LEG_PITCH * (len(stack(place, "n")) - 1) + CELL_GAP
 
 
 def _columns(scheme: analog.NonOverlap) -> dict[str, tuple[int, int]]:
@@ -149,81 +151,6 @@ def _columns(scheme: analog.NonOverlap) -> dict[str, tuple[int, int]]:
             places[name] = (x, ROW_Y + index * ROW_PITCH)
             x += _width(built[name])
     return places
-
-
-def _signal(element) -> set[str]:
-    """What a device carries on the two terminals that are not its gate or its
-    bulk, leaving out the rails: for any gate here that is its output alone,
-    and for a device inside a series stack it is the stack's node as well."""
-    return {
-        net
-        for terminal, net in element.nets.items()
-        if terminal not in (BULK, "G") and net not in RAILS
-    }
-
-
-def _cell(name: str, place: dict[tuple[str, int], str], x: int, y: int, found, tag) -> list[str]:
-    """One gate: its devices, the wires inside it, and the names on its lines.
-
-    Every terminal is dealt with by the net it carries rather than by which of
-    drain and source it is, because the two FET symbols disagree about that --
-    a PMOS keeps its drain where an NMOS keeps its source, so a table of
-    offsets written from one flavour swaps the other's two and draws a circuit
-    that is wrong. A rail is a label, the output node is a wire to the gate's
-    own output line, and a node inside a series stack is named where it sits,
-    since a net nothing names is a net the editor names itself.
-    """
-    pmos, nmos = _stack(place, "p"), _stack(place, "n")
-    shared = set.intersection(*(_signal(found[leg]) for leg in nmos))
-    outputs = sorted(shared)
-    if len(outputs) != 1:
-        raise ValueError(f"{name}'s legs share {outputs}, so its output is not one net")
-    output = outputs[0]
-
-    legs = [x + LEG_PITCH * k for k in range(len(nmos))]
-    spine = x + SPINE
-    records = [instance(LABEL, spine, y, f"name=l{next(tag)} lab={output}")]
-    # The line along the output node, where there is more than one leg to
-    # join. A gate with one leg would otherwise get a wire from a point to
-    # itself, which the editor drops on the next save -- so the sheet it
-    # writes back differs from the one this wrote, for no reason anyone
-    # reading the diff could see.
-    if len(legs) > 1:
-        records.insert(0, f"N {spine} {y} {legs[-1] + SPINE} {y} {{}}")
-    for depth, device in enumerate(pmos):
-        at = (x, y - STEP * (len(pmos) - depth))
-        records.append(instance(found[device].symbol, *at, found[device].attributes))
-        records += _terminals(found[device], at, output, spine, y, tag)
-    for leg, device in zip(legs, nmos, strict=True):
-        at = (leg, y + STEP)
-        records.append(instance(found[device].symbol, *at, found[device].attributes))
-        records += _terminals(found[device], at, output, leg + SPINE, y, tag)
-    return records
-
-
-def _terminals(element, at, output: str, spine: int, row: int, tag) -> list[str]:
-    """Each of one device's four terminals, wired or named."""
-    drawn = []
-    for terminal, (px, py) in placed(element.symbol, *at, 0, 0).items():
-        net = element.nets[terminal]
-        px, py = round(px), round(py)
-        if terminal == "G":
-            # The name on the pin itself and not on a stub reaching out to
-            # it. A stub is what a person draws, and it is what this drew
-            # first: between parallel legs a stub one pitch long put the
-            # label of one gate on top of its neighbour's body tie, and the
-            # two nets merged. The sheet drew correctly and netlisted a NOR
-            # whose second input was the ground rail -- a gate that can never
-            # go high, so the phase it guards would have been free to move
-            # whatever the line it was supposed to wait for was doing. Caught
-            # by netlisting it back, which is the whole reason that check
-            # exists and the reason it is not a formality here.
-            drawn.append(instance(LABEL, px, py, f"name=l{next(tag)} lab={net}"))
-        elif net == output and terminal != BULK:
-            drawn.append(f"N {px} {py} {spine} {row} {{}}")
-        else:
-            drawn.append(instance(LABEL, px, py, f"name=l{next(tag)} lab={net}"))
-    return drawn
 
 
 def sheet(scheme: analog.NonOverlap | None = None) -> str:
@@ -254,7 +181,7 @@ def sheet(scheme: analog.NonOverlap | None = None) -> str:
         records.append(f"T {{{caption}}} {TITLE_X} {y - STEP * 3} 0 0 0.25 0.25 {{}}")
         for name in row:
             x, _ = places[name]
-            records += _cell(name, built[name], x, y, found, tag)
+            records += gate(name, built[name], x, y, found, tag, GATES)
 
     for index, port in enumerate(analog.generator_terminals()):
         x, y = PORTS[port]
@@ -266,10 +193,6 @@ def sheet(scheme: analog.NonOverlap | None = None) -> str:
 #: Which devices the sheet is drawn with. The process's, not the generic
 #: models the benches default to: a sheet is a drawing of what gets laid out.
 DRAWN_WITH = analog.NonOverlap(devices=devices.Sky130())
-
-#: The output node's wire runs from the drain pin's own x, which the symbol
-#: puts a little to the right of the instance's origin.
-SPINE = 20
 
 #: Where the page's title sits, and the row captions.
 TITLE_X = -260

@@ -384,6 +384,7 @@ schematic:
 	@PYTHONPATH=$(TECH_DIR):$(FIG_DIR):$(REF_DIR):$(MODEL_DIR):$(SIM_DIR) $(PYTHON) $(SIM_DIR)/phase_gen.py $(FORCE)
 	@PYTHONPATH=$(TECH_DIR):$(FIG_DIR):$(REF_DIR):$(MODEL_DIR):$(SIM_DIR) $(PYTHON) $(SIM_DIR)/top_switch.py $(FORCE)
 	@PYTHONPATH=$(TECH_DIR):$(FIG_DIR):$(REF_DIR):$(MODEL_DIR):$(SIM_DIR) $(PYTHON) $(SIM_DIR)/input_switches.py $(FORCE)
+	@PYTHONPATH=$(TECH_DIR):$(FIG_DIR):$(REF_DIR):$(MODEL_DIR):$(SIM_DIR) $(PYTHON) $(SIM_DIR)/dac_switches.py $(FORCE)
 
 ## figures: draw every figure the model can produce, into build/
 figures: plots diagrams
@@ -438,7 +439,8 @@ readme-figures-check:
 #: of it is not an untested sheet but it is an unheeded one.
 SHEET_TESTS = $(SIM_DIR)/tests/test_schematic.py $(SIM_DIR)/tests/test_cap_array.py \
 	$(SIM_DIR)/tests/test_phase_gen.py $(SIM_DIR)/tests/test_top_switch.py \
-	$(SIM_DIR)/tests/test_input_switches.py $(SIM_DIR)/tests/test_top_sheet.py
+	$(SIM_DIR)/tests/test_input_switches.py $(SIM_DIR)/tests/test_dac_switches.py \
+	$(SIM_DIR)/tests/test_top_sheet.py
 
 ## verify-schematic: the sheets against the netlists the benches use
 ## 	seconds, and the only analog check that is: it is a parse and a netlist,

@@ -2146,6 +2146,58 @@ Delete each one when it is fixed.
   So a detector that moves onto the gate breaks that test, which is the right
   way for this finding to be deleted.
 
+- **The DAC switches do not fit the free area beside the comparator, and the
+  gap is not close.** The block is drawn and held to its netlist now
+  (`sim/dac_switches.py`, `xschem/dac_switches.sch`), which is the first time
+  its size could be counted rather than guessed: 205 devices, of which 4,095
+  switch fingers and the rest logic, coming to **4,498 um2 of bare drawn
+  device** -- W times L summed over every finger, which is a lower bound on
+  what the transistors occupy and not an estimate of a block.
+
+  **The free region is 3,728.6 um2.** The array leaves one rectangle 59.975 x
+  95.76 = 5,743 um2; the comparator takes 865.6 um2 of it (25.77 x 33.59, per
+  DD-19), and what remains partitions into 3,728.6 um2 above it and 1,149.0
+  um2 beside. Those are two rectangles and not one: **a free area is not a
+  free rectangle**, which is the error `docs/floorplan.md` records making with
+  the array's pitch and DD-19 records making with the capacitor band, and
+  which was made a third time while scoping this block -- 4,898 um2 was quoted
+  as a rectangle and is the sum of the two.
+
+  **Against the only density factor this project has measured, it is short by
+  about eight times.** The comparator is 865.6 um2 of block for 128.7 um2 of
+  device, a factor of 6.726 -- ties, ring, channel and routing. At that
+  factor the DAC block is roughly 30,000 um2, against 3,728.6. Reducing the
+  digital half from 130 um to 110 um would take the free region to 12,152
+  um2, which does not close it either. So this is not a floorplan split to
+  retune; the digital height stays at 130 um and the reserve stays in
+  reserve.
+
+  **What is wrong is the lumped reading, and the layout this block wants is
+  not the comparator's.** A compact block is what matching demands, and these
+  switches match nothing: each branch's switch wants to sit beside that
+  branch's own capacitor columns, so its bottom-plate wire is short and its
+  parasitic scales with its own weight. DD-13 already says where they go --
+  "`dac_b` buffers at the array edge". The strip is 334.88 um wide and the
+  array occupies about 97 of it, so the room is alongside and beneath the
+  array rather than in the rectangle beside the comparator, which is where
+  the drivers' few wide final stages belong. None of that is measured yet,
+  which is exactly why this is a finding: the honest statement is that the
+  one density figure available says a lumped block does not fit, and that
+  nobody has drawn the distributed one.
+
+  **And a construction question sits upstream of the area one.**
+  `layout/device_strap.py` needs `RAIL_WIDTH + RAIL_GAP` = 0.320 + 0.140 =
+  **0.780 um** of diffusion height and refuses anything narrower. `w_unit`
+  and `w_dac_n` are **0.5 um**, so 2,048 of the 4,095 switch fingers have no
+  drawable construction today. Widening the unit past 0.780 would fix that
+  *and* reduce the finger count for the same total width -- but it moves
+  every measured transistor figure in the repository, which is a DD-16-class
+  change and not a layout detail. Decide it with the fingering question the
+  leakage finding leaves open, at M7, from an extracted switch.
+
+  Nothing on the sheet depends on any of this: the schematic is device for
+  device and placement free, and the netlist it is held to has not moved.
+
 - **The reset distribution does not meet max slew.** All 109 of the LibreLane
   run's max-slew violations name `rst_n` or `RESET_B`, at 2.518 ns against a
   0.75 ns limit at `ss_100C_1v60`. The flow did build a reset tree -- each

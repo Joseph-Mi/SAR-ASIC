@@ -44,14 +44,11 @@ SHEET = "sar_analog.sch"
 #: inline in `subckt`, not a block with a symbol, so there is nothing on the
 #: tile's sheet for it to reach yet. Listed by name for the reason the other
 #: waiting terminals are -- a name here that is not in this set is a mistake.
+#:
+#: It is now the whole of that set: every switch block of the tile is drawn,
+#: so the one net still floating waits on the forced-input multiplexer and on
+#: nothing else.
 UNDRAWN = {"vs"}
-
-#: A continued line in a SPICE netlist. The editor wraps at a width of its
-#: own choosing, so a parse that reads lines has to undo that first. A
-#: commented line continues as `*+` rather than `+`, which is how the sheet's
-#: own header wraps -- and a fold that misses it reads a boundary that stops
-#: wherever the editor happened to break the line.
-CONTINUED = re.compile(r"\n\*?\+\s*")
 
 #: The header the editor writes for the sheet it was asked for: commented,
 #: because a top-level sheet is a deck rather than a subcircuit, and carrying
@@ -113,7 +110,7 @@ def netlisted(tmp_path_factory) -> str:
     drawn = sheet.SHEET_DIR / SHEET
     if not drawn.exists():
         pytest.skip(f"{SHEET} not drawn yet")
-    return CONTINUED.sub(" ", sheet.netlist(SHEET, tmp_path_factory.mktemp("top")))
+    return sheet.joined(sheet.netlist(SHEET, tmp_path_factory.mktemp("top")))
 
 
 def instance(netlisted: str, name: str) -> list[str]:
@@ -275,6 +272,44 @@ def test_the_input_switches_on_the_sheet_are_the_input_switches_own_sheet(netlis
 
 
 @needs_xschem
+def test_the_dac_switches_are_wired_the_way_the_benches_are(netlisted):
+    """The instance's own wiring, against the block's terminal list.
+
+    Held to `dac_switch_terminals()` directly for the reason the input
+    switches are: every terminal of this block is named after the net it
+    carries, so the order is the check and a table could be written to agree
+    with a mistake. It matters more here than on any other instance, because
+    ten of these twenty-five terminals are one bus whose members are
+    interchangeable to look at -- two of them transposed is a converter with
+    two bits swapped, and every other check on the sheet passes.
+    """
+    assert instance(netlisted, analog.DAC_SWITCHES) == analog.dac_switch_terminals()
+
+
+@needs_xschem
+def test_the_dac_switches_on_the_sheet_are_the_dac_switches_own_sheet(netlisted):
+    """One subcircuit, from the block's own drawing, not a second copy of it."""
+    assert netlisted.count(f".subckt {analog.DAC_SWITCHES_NAME} ") == 1
+
+
+@needs_xschem
+def test_the_conversion_line_the_generator_makes_reaches_the_drivers(netlisted):
+    """`phi_conv` is what crosses this boundary, and its complement is not.
+
+    The generator makes `phi_conv`; the drivers read it inverted, and that
+    inversion is one copy for the whole array, tapered for the array's own
+    fan-in. Keeping it inside the DAC block is what makes this sheet's wiring
+    say so -- a tile that carried `cnv_n` between two blocks would have the
+    generator driving a node it has never heard of.
+    """
+    assert "phi_conv" in instance(netlisted, analog.DAC_SWITCHES)
+    assert "cnv_n" not in _connections(netlisted), (
+        "the inverted conversion line is a net of the tile, so it is drawn between "
+        "blocks rather than inside the one block that makes and reads it"
+    )
+
+
+@needs_xschem
 def test_nothing_floats_but_the_switches_that_are_not_drawn_yet(netlisted):
     """Every internal net reaches something at both ends, or is named here.
 
@@ -286,15 +321,14 @@ def test_nothing_floats_but_the_switches_that_are_not_drawn_yet(netlisted):
     itself, because a net stops being listed the moment something else on the
     sheet connects to it.
 
-    What is left is `phi_conv`, which waits on the conversion switches and
-    their drivers, and `vs`, which waits on something that is not a switch at
-    all. The top plate is no longer among them, nor `sample`, nor `phi_top`
-    since the top switch arrived, and since the input switches arrived nor
-    any bottom plate and neither of the two sampling phases -- eleven nets
-    and two left this set at once, which is this check tightening by itself
-    as blocks appear. When the switches are all drawn only `UNDRAWN` is left,
-    and when the multiplexer is a block too this set is empty and that is the
-    assertion to leave behind.
+    What is left is `vs` alone, which waits on something that is not a switch
+    at all. The top plate stopped floating when the array arrived, `sample`
+    and `phi_top` when the top switch did, every bottom plate and both
+    sampling phases when the input switches did -- eleven nets and two at
+    once -- and `phi_conv` when the DAC switches did, which is the last of
+    the switch blocks. So every switch is drawn and this set is exactly
+    `UNDRAWN`: when the forced-input multiplexer is a block too it is empty,
+    and that is the assertion to leave behind.
 
     Every net that has stopped floating is subtracted by naming the *block*
     that reaches it rather than the net, so that drawing the next block moves
@@ -314,7 +348,11 @@ def test_nothing_floats_but_the_switches_that_are_not_drawn_yet(netlisted):
     bottoms = (
         set(analog.array_terminals()) - {analog.COMPARATOR_NETS["inn"]} - {analog.plates.DUMMY_TIE}
     )
-    driven = set(analog.top_switch_terminals()) | set(analog.input_switch_terminals())
+    driven = (
+        set(analog.top_switch_terminals())
+        | set(analog.input_switch_terminals())
+        | set(analog.dac_switch_terminals())
+    )
     bottoms -= driven
     phases = set(analog.generator_terminals()) - {"vdd", "vss", "sample"} - driven
     assert once == bottoms | phases | UNDRAWN
@@ -329,7 +367,11 @@ def test_every_terminal_the_block_declares_is_a_net_or_waits_for_its_block(netli
     touches yet are listed by name: each belongs to a block that is not drawn,
     and a name appearing here that is not in that list is a mistake.
     """
-    waiting = {"dac_b", "force_en", "force_hi", "vin"}
+    # `dac_b` left this set when the DAC switches arrived: ten bits at once,
+    # which is the same tightening the eleven plates did when the input
+    # switches did. What is left is the forced-input multiplexer's three,
+    # which is not a switch block but a mode select inline in `subckt`.
+    waiting = {"force_en", "force_hi", "vin"}
     connected = set(_connections(netlisted))
     loose = {port for port in _ports(netlisted) if port not in connected}
     assert {port.split("[")[0] for port in loose} == waiting

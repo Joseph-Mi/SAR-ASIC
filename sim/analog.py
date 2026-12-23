@@ -578,6 +578,87 @@ def _dac_switches(scheme: NonOverlap, tag: str, bottom: str, bit: str | None, un
     ]
 
 
+def dac_switch_terminals(n_bits: int = N_BITS) -> list[str]:
+    """The DAC switches' boundary, in the order its symbol declares it.
+
+    The reference first, for the reason `vs` leads the input switches and
+    `top` leads the array: it is the one terminal here that is neither a
+    branch nor a rail. Then the one phase the block is given, then the
+    supplies, then the two resolution-wide groups -- the bus the digital half
+    drives, MSB-last the way `branch_multipliers` counts, and one bottom
+    plate per branch with the dummy at the end.
+
+    Frozen in this order for the reason every boundary here is frozen: a
+    symbol's port order is the order of its pin records and a SPICE instance
+    wires by position, so a symbol whose pins were ordered by where they
+    looked best would hand a branch its neighbour's bit and draw correctly
+    doing it. On this block that mistake is invisible in a way it is not
+    elsewhere -- every branch has the same shape, so a sheet with two bits
+    transposed converts, and converts wrong.
+
+    The bus is given LSB first rather than the MSB-first order
+    `interface.PORTS` expands it in, because here each bit is paired with the
+    branch it drives and the branches are counted LSB first; the tile's sheet
+    is where the two orders meet, and it meets them by name.
+
+    `vss` is a rail and a switch terminal at once: the NMOS of every branch
+    returns to it. That is why the block cannot be read as a row of
+    two-terminal switches -- one side of half of them *is* the supply the
+    drivers run on, which the layout pays for in ties rather than in routing.
+
+    The resolution-wide groups come last so that narrowing the resolution for
+    a quick test renumbers nothing ahead of them, and so that the ports the
+    conversion off-detectors will want (the heaviest branch's two real gate
+    lines, the open finding on DD-11's guarantee) append rather than insert.
+    """
+    return (
+        ["vref", "phi_conv", "vdd", "vss"]
+        + [f"dac_b[{k}]" for k in range(n_bits)]
+        + [plates.branch_label(k, n_bits) for k in range(n_bits + 1)]
+    )
+
+
+def dac_switch_devices(n_bits: int = N_BITS, scheme: NonOverlap | None = None) -> list[str]:
+    """The DAC switches, their drivers and the line that feeds them, as the
+    benches build them.
+
+    Here under a name rather than only inside `subckt` for the reason
+    `input_switch_devices` and `top_switch_devices` are: this block's sheet is
+    netlisted back and compared against these very lines, so what the drawing
+    is held to is what is simulated rather than a second statement of it.
+
+    **The inverted conversion line is inside this block and not a port of
+    it.** It belongs to no other: one copy serves the whole array, it is
+    tapered for the array's own fan-in (`conversion_fan_in`), and every one
+    of its readers is a driver here. Drawn as an input the sheet would carry a
+    line arriving from nowhere, and the generator -- which makes `phi_conv`
+    and not its complement -- would appear to drive a node it has never
+    heard of. So the port is `phi_conv` and the inversion is the block's
+    first six devices.
+
+    `NonOverlap` only, where `input_switch_devices` takes either scheme:
+    `Gapped` keeps ideal bottom-plate switches, which are a `.model` and a
+    control voltage rather than devices, so there is nothing for a sheet to
+    be held to. That is not a gap in the drawing -- Gapped's results are
+    verified and its switches are deliberately not what gets built.
+    """
+    sampling = NonOverlap() if scheme is None else scheme
+    lines = _taper(
+        sampling.devices,
+        "bcnvn",
+        "phi_conv",
+        "cnv_n",
+        conversion_fan_in(n_bits, sampling),
+        sampling.gates,
+        odd=True,
+    )
+    tags, units = branch_tags(n_bits), branch_multipliers(n_bits)
+    for k, (tag, count) in enumerate(zip(tags, units, strict=True)):
+        bit = None if k == n_bits else f"dac_b[{k}]"
+        lines += _dac_switches(sampling, tag, plates.branch_label(k, n_bits), bit, count)
+    return lines
+
+
 #: Ideal capacitors of a round size: with ideal switches only the ratios reach
 #: a result, so the farads are arbitrary until a realism step makes them count.
 DEFAULT_UNIT = Ideal(1e-15)
@@ -680,6 +761,20 @@ INPUT_SWITCHES_NAME = "input_switches"
 #: call is spelled that way, and the editor writes an instance's name
 #: verbatim, so a block named `insw` netlists to a line no simulator reads.
 INPUT_SWITCHES = "Xinsw"
+
+#: The DAC switches and their drivers, which are one block because the ratio
+#: is the circuit here too -- but a different circuit from the input switches'
+#: row, because each branch's switches are driven rather than passed through.
+#: What that costs is a taper per branch as deep as that branch's own load
+#: (DD-18), so the block is eleven branches of the same shape at eleven
+#: different depths, and the 512-to-1 spread across `dac_b` lives entirely
+#: inside it.
+DAC_SWITCHES_NAME = "dac_switches"
+
+#: The DAC switches, as the tile's sheet names their instance. The leading X
+#: for the reason `INPUT_SWITCHES` carries it: a SPICE subcircuit call is
+#: spelled that way and the editor writes an instance's name verbatim.
+DAC_SWITCHES = "Xdacsw"
 
 
 def terminals(n_bits: int = N_BITS) -> list[str]:

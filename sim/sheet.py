@@ -121,7 +121,17 @@ PIN = re.compile(
 
 #: A continued line in a SPICE netlist. The editor wraps at a width of its
 #: own choosing, so a parse that reads lines has to undo that first.
-CONTINUED = re.compile(r"\n\+\s*")
+#:
+#: A *commented* line continues as `*+` rather than `+`, which is how a
+#: sheet's own `**.subckt` header wraps -- and the header is where the
+#: boundary is declared, so a fold that misses it reads a port list that
+#: stops wherever the editor happened to break the line. The DAC switches'
+#: twenty-five terminals are the first boundary here long enough to wrap; a
+#: sixteen-port one agreed with the unfolded pattern and could not fail.
+#: `test_top_sheet.py` had already found this and fixed it with a copy of its
+#: own, which is the project's own named failure -- a fix applied to one of
+#: several callers -- so the copy is gone and this is the definition.
+CONTINUED = re.compile(r"\n\*?\+\s*")
 
 #: The editor's own symbols: a net name, and the three kinds of port.
 LABEL = "lab_pin.sym"
@@ -428,6 +438,138 @@ def elements(netlist: str) -> dict[str, Element]:
                 nets=dict(zip(CAP_TERMINALS, (cap["plus"], cap["minus"]), strict=True)),
             )
     return found
+
+
+# ------------------------------------------------------------- a logic sheet
+#
+# A gate drawn as the stack it is: the series devices above the output line and
+# the parallel ones below it, the wires inside the gate drawn and the lines
+# between gates carried by name. Here rather than in either sheet that draws
+# one because two sheets draw them -- the phase generator's and the DAC
+# switches' -- and the repository's own lesson about this is that the failure
+# mode is a fix applied to one of two callers, so there is one definition.
+#
+# What stays with each sheet is its *arrangement*: which gates sit where, in
+# what order, under what captions. That is the drawing and it is not shared.
+
+
+@dataclass(frozen=True)
+class Gates:
+    """How one logic sheet spaces a gate's devices, and what it carries by name.
+
+    `step` is the height of one device in a stack, `leg_pitch` the distance
+    between the parallel devices of one gate, and `spine` the offset from an
+    instance's origin to the drain pin its output line runs from -- a property
+    of the symbol, which is why it is a number here and not a guess.
+
+    `rails` is the nets a gate reaches and never draws a wire to. The two
+    supplies always, and whatever else a given block touches from every one of
+    its cells: a line that every gate on the page reaches is one a wire would
+    have to cross every other gate to deliver.
+    """
+
+    step: int
+    leg_pitch: int
+    spine: int
+    rails: tuple[str, ...] = ("vdd", "vss")
+
+
+def stack(place: dict[tuple[str, int], str], flavour: str) -> list[str]:
+    """One gate's devices of one flavour, in the order the netlist stacks
+    them: the first is the one nearest the supply."""
+    wanted = [(f, k) for f, k in place if f.endswith(flavour)]
+    return [place[part] for part in sorted(wanted, key=lambda part: part[1])]
+
+
+def driven(element: Element, rails: tuple[str, ...]) -> set[str]:
+    """What a device carries on the two terminals that are not its gate or its
+    bulk, leaving out the rails: for a simple gate that is its output alone,
+    and for a device inside a series stack it is the stack's node as well."""
+    return {
+        net
+        for terminal, net in element.nets.items()
+        if terminal not in (BULK, "G") and net not in rails
+    }
+
+
+def gate(
+    name: str,
+    place: dict[tuple[str, int], str],
+    x: int,
+    y: int,
+    found: dict[str, Element],
+    tag,
+    geometry: Gates,
+) -> list[str]:
+    """One gate: its devices, the wires inside it, and the names on its lines.
+
+    Every terminal is dealt with by the net it carries rather than by which of
+    drain and source it is, because the two FET symbols disagree about that --
+    a PMOS keeps its drain where an NMOS keeps its source, so a table of
+    offsets written from one flavour swaps the other's two and draws a circuit
+    that is wrong. A rail is a label, the output node is a wire to the gate's
+    own output line, and a node inside a series stack is named where it sits,
+    since a net nothing names is a net the editor names itself.
+
+    The output is read from the devices rather than passed in: it is the net
+    every parallel device shares, which for a pull-down stack is what the gate
+    drives. A cell with no pull-down at all -- a single PMOS pass device, which
+    is what a switch to the reference is -- is read from its own devices
+    instead, so that a one-device cell is not a special case of the caller's.
+    """
+    pmos, nmos = stack(place, "p"), stack(place, "n")
+    if not pmos and not nmos:
+        raise ValueError(f"{name} has no devices to draw")
+    shared = set.intersection(*(driven(found[leg], geometry.rails) for leg in (nmos or pmos)))
+    outputs = sorted(shared)
+    if len(outputs) != 1:
+        raise ValueError(f"{name}'s legs share {outputs}, so its output is not one net")
+    output = outputs[0]
+
+    legs = [x + geometry.leg_pitch * k for k in range(len(nmos))]
+    spine = x + geometry.spine
+    records = [instance(LABEL, spine, y, f"name=l{next(tag)} lab={output}")]
+    # The line along the output node, where there is more than one leg to
+    # join. A gate with one leg would otherwise get a wire from a point to
+    # itself, which the editor drops on the next save -- so the sheet it
+    # writes back differs from the one this wrote, for no reason anyone
+    # reading the diff could see.
+    if len(legs) > 1:
+        records.insert(0, f"N {spine} {y} {legs[-1] + geometry.spine} {y} {{}}")
+    for depth, device in enumerate(pmos):
+        at = (x, y - geometry.step * (len(pmos) - depth))
+        records.append(instance(found[device].symbol, *at, found[device].attributes))
+        records += _gate_terminals(found[device], at, output, spine, y, tag)
+    for leg, device in zip(legs, nmos, strict=True):
+        at = (leg, y + geometry.step)
+        records.append(instance(found[device].symbol, *at, found[device].attributes))
+        records += _gate_terminals(found[device], at, output, leg + geometry.spine, y, tag)
+    return records
+
+
+def _gate_terminals(element: Element, at, output: str, spine: int, row: int, tag) -> list[str]:
+    """Each of one device's four terminals, wired or named."""
+    drawn = []
+    for terminal, (px, py) in placed(element.symbol, *at, 0, 0).items():
+        net = element.nets[terminal]
+        px, py = round(px), round(py)
+        if terminal == "G":
+            # The name on the pin itself and not on a stub reaching out to
+            # it. A stub is what a person draws, and it is what the generator's
+            # sheet drew first: between parallel legs a stub one pitch long put
+            # the label of one gate on top of its neighbour's body tie, and the
+            # two nets merged. The sheet drew correctly and netlisted a NOR
+            # whose second input was the ground rail -- a gate that can never
+            # go high, so the phase it guards would have been free to move
+            # whatever the line it was supposed to wait for was doing. Caught
+            # by netlisting it back, which is the whole reason that check
+            # exists and the reason it is not a formality here.
+            drawn.append(instance(LABEL, px, py, f"name=l{next(tag)} lab={net}"))
+        elif net == output and terminal != BULK:
+            drawn.append(f"N {px} {py} {spine} {row} {{}}")
+        else:
+            drawn.append(instance(LABEL, px, py, f"name=l{next(tag)} lab={net}"))
+    return drawn
 
 
 #: The symbol's box, and where its pins sit around it. The pin itself is a
