@@ -316,18 +316,17 @@ def joined(netlist: str) -> str:
     The multiplier is the same quantity whose absence made a 512-unit
     reference switch netlist as a single transistor (M3 Step 6) -- the
     defect was known, and this is a second road to it.
+
+    **And it was already fixed, in one of the three parsers.** `compared`
+    has folded continuations since it was written, and its own comment says
+    exactly this: a parse that reads lines "reads a truncated geometry
+    without noticing". `calls` and `elements` did not. So this is the
+    project's own named failure -- a fix applied to one of several callers,
+    where "the test for it is that there is only one definition to fix" --
+    and the answer is that this function is that definition now, and the
+    only caller of the regex.
     """
-    out: list[str] = []
-    for line in netlist.splitlines():
-        if line.lstrip()[:1] == "+" and out:
-            out[-1] = f"{out[-1]} {line.lstrip()[1:].strip()}".rstrip()
-        else:
-            out.append(line)
-    # Keep the trailing newline the text arrived with. `splitlines` drops it
-    # and `join` does not put it back, and a netlist is handed on to tools
-    # that read a last line only when it is terminated.
-    tail = "\n" if netlist.endswith("\n") else ""
-    return "\n".join(out) + tail
+    return CONTINUED.sub(" ", netlist)
 
 
 def calls(netlist: str) -> dict[str, Call]:
@@ -387,8 +386,8 @@ def compared(netlist: str) -> dict[str, tuple]:
     # The continuations first: the editor wraps a device line at a width of
     # its own, and a parse that reads lines reads a truncated geometry
     # without noticing -- which comes out as every device differing, not as
-    # an error.
-    netlist = CONTINUED.sub(" ", netlist)
+    # an error. Through `joined`, which is the one place that knows how.
+    netlist = joined(netlist)
     for name, call in calls(netlist).items():
         geometry = dict(call.parameters)
         geometry.setdefault(COPIES, ONE)
@@ -397,7 +396,7 @@ def compared(netlist: str) -> dict[str, tuple]:
             tuple(call.nets.values()),
             {key: _number(value) for key, value in geometry.items()},
         )
-    for line in CONTINUED.sub(" ", netlist).splitlines():
+    for line in netlist.splitlines():
         if (cap := CAP.match(line)) is not None:
             found[f"C{cap['name']}"] = ((cap["plus"], cap["minus"]), _number(cap["value"]))
     return found
