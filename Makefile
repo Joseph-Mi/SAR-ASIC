@@ -409,6 +409,22 @@ diagrams:
 plots:
 	@PYTHONPATH=$(TECH_DIR):$(FIG_DIR):$(REF_DIR):$(MODEL_DIR):$(STUDY_DIR) $(PYTHON) $(STUDY_DIR)/plots.py
 
+## readme-figures: redraw the four figures the README shows, into docs/img/
+## 	Committed, because a README cannot point at a file nobody has. Each one
+## 	records the digest of everything it was drawn from, so that
+## 	`readme-figures-check` can say when one has gone stale
+readme-figures:
+	@PYTHONPATH=$(TECH_DIR):$(FIG_DIR):$(REF_DIR):$(MODEL_DIR):$(STUDY_DIR):$(SIM_DIR) $(PYTHON) scripts/readme_figures.py
+
+## readme-figures-check: has anything a committed figure was drawn from moved?
+## 	Standard library only -- no plotting stack and no PDK -- so every CI job
+## 	can run it. Compares provenance, never pixels: antialiasing moves with
+## 	the toolchain and a check that cries wolf is one somebody turns off
+readme-figures-check:
+	@$(PYTHON) scripts/readme_figures.py --check
+
+.PHONY: readme-figures readme-figures-check
+
 #: The sheets and what each is held to: the comparator's, the array's and
 #: the phase generator's against the netlists every bench and every closed
 #: loop ran, and the tile's against all three of theirs.

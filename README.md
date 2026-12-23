@@ -1,7 +1,90 @@
 # SAR-ASIC
 
-Successive-approximation-register ADC: RTL, verification, system models, and
-physical design monorepo.
+A charge-redistribution successive-approximation ADC for a Tiny Tapeout analog
+tile, in sky130. A binary-weighted capacitor array is both the sample-and-hold
+and the internal DAC; a StrongARM latch makes each bit decision; a Verilog
+state machine runs the binary search and hands the result out on the digital
+pins. This repository is the whole of it -- the golden model, the RTL and its
+verification, the circuit harness, the schematics, and the layout generators.
+
+**The tile is submitted as finished GDS.** TinyTapeout hardens nothing on our
+behalf for an analog submission, so the merged layout is ours to produce and to
+prove:
+
+```
+hdl/      --LibreLane-->  macro.gds + macro.lef  --+
+                                                    +--> tile GDS --> DRC/LVS --> submit
+xschem/   --Magic-->      analog GDS             --+
+```
+
+Two things shape everything else. The converter is **single-ended**, so there
+is one node -- the top plate, floating between the sample and the result --
+that turns any coupled charge into a threshold shift, and it is protected by
+layout, supplies and timing rather than by symmetry ([DD-13](.claude/CLAUDE.md),
+[docs/topology.md](docs/topology.md)). And the array is a **passive divider
+whose ratios are areas**, so accuracy is decided by matching, placement and
+drawing rules, not by any active circuit.
+
+The working rule for every number here is that **a measurement has to be able
+to fail**. Ten measurements in this project could not, and each one reported a
+pass; every conclusion the record has had to withdraw traces to one of them.
+What they are and what they cost is the longest section of
+[.claude/CLAUDE.md](.claude/CLAUDE.md), and it is the part worth reading first.
+
+## What it does, and how well
+
+Four figures, each drawn from a committed artifact rather than from a run
+nobody kept. `make readme-figures` redraws them; `make readme-figures-check`
+fails when anything one was drawn from has moved since, so a stale picture is
+reported rather than noticed.
+
+### One conversion
+
+![One conversion, cycle by cycle](docs/img/conversion.png)
+
+The sequence the rest of the project is written against -- every testbench
+compares waveforms to it, so this is what "correct" looks like. The top plate
+is sampled to the common mode, then each trial moves it by a weighted fraction
+of the reference and the comparator reports which side of Vcm it landed on. The
+middle panel carries the contract from [DD-08](.claude/CLAUDE.md): leaving the
+sample, the bottom plates go straight to the first trial word and never through
+all-ground, which would drag the floating node below the rail and leak the
+charge being held.
+
+### What mismatch costs
+
+![Transfer curve, DNL and INL](docs/img/linearity.png)
+
+Drawn at the unit size the design actually keeps rather than at one that would
+make the curve interesting -- and the answer is that it is not interesting,
+which is the result. The worst step sits thirteen standard deviations from
+where a code would go missing. A figure that had to exaggerate the mismatch to
+show something would be drawing a different converter.
+
+### Why the array is interleaved
+
+![Placement against a gradient](docs/img/placement.png)
+
+The evidence behind [DD-17](.claude/CLAUDE.md), over ten thousand arrays a
+point. A process gradient is not random, so it does not average out and
+Pelgrom says nothing about it; what decides how much of it reaches the worst
+transition is which physical positions each branch owns. Grouped placement
+scraps 62 % of parts at a gradient of -0.4 % across the array and **every**
+part past -0.5 %. Interleaved holds flat across the whole sweep. The sign
+matters and a one-sided sweep measures the gentle half: only the slope that
+narrows the top branch closes a code.
+
+### What stops it going finer
+
+![The three error terms against resolution](docs/img/limits.png)
+
+Three error terms, each in the least-significant step it has to hide under.
+Sampling noise never reaches a fifth of one, and the process's own matching
+floor is still under one well past the resolution being built. The comparator
+is the term that crosses: its volts are fixed, the step halves with every bit
+added, so its cost doubles. The right panel is what trying anyway would cost --
+four times the area and four times the settling for every two bits, at the
+smallest unit sky130 will draw.
 
 ## Layout
 
@@ -67,8 +150,8 @@ Why the converter is single-ended with conventional switching, what each analog
 pin is for, and how the single-ended top plate is protected, is in
 [docs/topology.md](docs/topology.md).
 
-What the comparator is, why its tail is a switch rather than a current
-source, and what its noise costs the converter, is in
+What the comparator is, why its tail is a mirror rather than the strobe
+itself, and what its noise costs the converter, is in
 [docs/comparator.md](docs/comparator.md).
 
 Which description of a circuit is the authored one, which are produced from it,
@@ -115,3 +198,56 @@ a pytest entry point that builds the DUT.
 
 `hdl/verification/unit/tb_smoke/` is a toolchain check, not part of the design —
 delete it once real RTL has tests.
+
+## Where it stands
+
+Hand-maintained, and deliberately coarse: a per-block table with dates or
+percentages in it is the first thing to go stale without anyone noticing.
+
+| Block | Circuit | Schematic | Layout | DRC | LVS | PEX |
+|---|---|---|---|---|---|---|
+| Capacitor array | yes | yes | yes | yes | **yes** | no |
+| Comparator | yes | yes | in progress | pads only | in progress | no |
+| Phase generator | yes | yes | no | - | no | no |
+| Top switch | yes | yes | no | - | no | no |
+| Input switches | yes | no | no | - | no | no |
+| DAC switches + drivers | yes | no | no | - | no | no |
+
+The sheet that integrates them, `xschem/sar_analog.sch`, keeps its own live
+inventory: `test_nothing_floats_but_the_switches_that_are_not_drawn_yet` names
+every net still reaching one thing, and a net leaves that list the moment a
+block arrives to drive it.
+
+Everything measured so far is level 2 of the fidelity ladder in
+[.claude/MATH.md](.claude/MATH.md) -- devices simulated, no extracted
+parasitics. Level 3 arrives with the layout, and the gap between the two is
+routing.
+
+The digital half is complete and verified: cocotb benches, SymbiYosys proofs
+mutation-checked against four known defects, and coverage. It has been
+hardened by LibreLane once, into 334.88 x 80 um with no DRC, LVS, XOR or
+antenna violations. **That run is recorded but not reproducible** -- its
+configuration and constraints were never committed, which by this project's
+own rule leaves the numbers in the weakest form available, a paragraph. A
+committed config beside a committed baseline is the open finding that fixes it.
+
+## Design for test
+
+Six modes, all in the digital half, at near-zero area. They exist so that a
+person on a bench can measure linearity and comparator offset on a part that
+already works, and so firmware can calibrate offset in the field:
+
+1. **Raw DAC** -- drive the array's bottom plates from a register, bypass the
+   state machine. Characterises the array independently of the comparator, and
+   the highest-value item of the six.
+2. Comparator output exposed on the dedicated pins.
+3. The search's state and bit index exposed.
+4. **Forced input** -- short the input to the reference and to ground on-chip,
+   which is what makes the corner-dependent offset a field measurement rather
+   than a factory one.
+5. Programmable conversion clock.
+6. Single-shot and continuous modes with a ready flag.
+
+These are characterisation DFT. The initials are shared with manufacturing
+DFT -- scan, ATPG, MBIST -- and this chip has none of that, for reasons and
+with a cost table in [docs/dft.md](docs/dft.md).

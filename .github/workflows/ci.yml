@@ -38,6 +38,14 @@ jobs:
         with:
           python-version: "3.12"
 
+      # Before the toolchain build, because it costs a second and a stale
+      # figure in the README is a wrong claim on the front page. Standard
+      # library only: no plotting stack and no PDK, so it runs here as
+      # happily as in the container. Compares what each image was drawn
+      # from, never the pixels -- antialiasing moves with freetype.
+      - name: README figures are drawn from the current data
+        run: make readme-figures-check
+
       # Unconditional, not inside a cache-miss branch: a restored Yosys binary
       # still links libreadline/libtcl at run time, and missing those surfaces
       # as "error while loading shared libraries" from check-tools rather than
