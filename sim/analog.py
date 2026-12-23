@@ -369,6 +369,83 @@ def top_switch_devices(scheme: Gapped | NonOverlap | None = None) -> list[str]:
     return [sampling.devices.nmos("top", "top", "phi_top", "vcm", "vss", sw.w_top, sw.length)]
 
 
+def input_switch_terminals(n_bits: int = N_BITS) -> list[str]:
+    """The input switches' boundary, in the order its symbol declares it.
+
+    The terminals every branch shares first, then one bottom plate per
+    branch, LSB first with the dummy last -- the array's own order, because
+    this block is that array's row of switches and the two sheets are read
+    side by side. `vs` leads for the reason `top` leads the array: it is the
+    one terminal here that is not a branch. Frozen in this order for the
+    reason every boundary here is frozen -- a SPICE instance wires by
+    position, so a symbol whose pins were ordered by where they looked best
+    would hand a branch its neighbour's switch and draw correctly doing it.
+
+    The two phases keep the order the generator makes them in
+    (`generator_terminals`), and the part that depends on the resolution is
+    last, so narrowing the resolution for a quick test renumbers nothing
+    ahead of it -- which is what `plates.terminals` records about appending
+    rather than inserting.
+
+    `vs` and a bottom plate are not interchangeable even though a
+    transmission gate conducts both ways: `vs` is driven, through the pin and
+    the forced-input mux, and the plate is the node that keeps the branch's
+    charge once the gate lets go. Which of the two the channel charge lands
+    on is the whole of DD-11.
+    """
+    return ["vs", "phi_bot", "phi_bot_n", "vdd", "vss"] + [
+        plates.branch_label(k, n_bits) for k in range(n_bits + 1)
+    ]
+
+
+def _input_switch(sampling: Gapped | NonOverlap, tag: str, bottom: str, units: int) -> list[str]:
+    """One branch's input switch: a transmission gate, or an NMOS alone.
+
+    Each device is `units` copies of one unit-width device rather than one
+    device `units` times as wide, which is what the trailing multiplier says.
+    That is not a detail of the netlister: `units` parallel copies of one
+    geometry have exactly `R_unit / units` of on-resistance, so a branch's
+    time constant is `R_unit * C_unit` whatever the branch weighs -- an
+    identity, where a widened device would only approximate it, and the
+    reason the top switch's measured R*W droop does not reach these.
+    """
+    sw = sampling.switches
+    lines = [
+        sampling.devices.nmos(
+            f"in{tag}", bottom, "phi_bot", "vs", "vss", sw.w_unit, sw.length, units
+        )
+    ]
+    if sw.w_unit_p:
+        lines.append(
+            sampling.devices.pmos(
+                f"inp{tag}", bottom, "phi_bot_n", "vs", "vdd", sw.w_unit_p, sw.length, units
+            )
+        )
+    return lines
+
+
+def input_switch_devices(
+    n_bits: int = N_BITS, scheme: Gapped | NonOverlap | None = None
+) -> list[str]:
+    """The input switches themselves, as the benches build them.
+
+    Here under a name rather than only inside `subckt` for the reason
+    `array_capacitors` and `top_switch_devices` are: this block's sheet is
+    netlisted back and compared against these very lines, so what the drawing
+    is held to has to be what is simulated rather than a second statement of
+    the same circuit.
+
+    One transmission gate per branch and not one per unit, the way the array
+    is one element per branch: what a schematic carries here is the ratio and
+    the pair, and which 1024 devices build the row is the layout's business.
+    """
+    sampling = NonOverlap() if scheme is None else scheme
+    lines: list[str] = []
+    for tag, units in zip(branch_tags(n_bits), branch_multipliers(n_bits), strict=True):
+        lines += _input_switch(sampling, tag, f"{plates.BRANCH_PREFIX}{tag}", units)
+    return lines
+
+
 def _generator(scheme: NonOverlap) -> list[str]:
     """Three phases from `sample`, each able to change only after the one it
     must follow has finished, because it takes that one's own line as input.
@@ -591,6 +668,19 @@ GENERATOR = "Xphases"
 #: The top switch, as the tile's sheet names its instance.
 TOP_SWITCH = "Xtopsw"
 
+#: The input switches, which are one block for the reason the array is one:
+#: eleven of the same thing in a binary row, whose ratio is the circuit. Each
+#: is a transmission gate, because an NMOS alone cannot pass the top of the
+#: input range -- measured at the slow cold corner, where it reads over a
+#: thousand times the pair's resistance (`sim/tests/test_probe.py`).
+INPUT_SWITCHES_NAME = "input_switches"
+
+#: The input switches, as the tile's sheet names their instance. The leading
+#: X is part of the name and not a prefix something adds: a SPICE subcircuit
+#: call is spelled that way, and the editor writes an instance's name
+#: verbatim, so a block named `insw` netlists to a line no simulator reads.
+INPUT_SWITCHES = "Xinsw"
+
 
 def terminals(n_bits: int = N_BITS) -> list[str]:
     """Every terminal, in declaration order, the bus expanded MSB first.
@@ -787,7 +877,6 @@ def subckt(
             "S_top top vcm c_smp vss sw_top",
         ]
     else:
-        sw = sampling.switches
         dev = sampling.devices
         lines += dev.models()
         if isinstance(sampling, Gapped):
@@ -834,18 +923,7 @@ def subckt(
         if sampling is None:
             lines.append(f"S_in{tag} {bottom} vs c_smp vss {model}")
         else:
-            sw = sampling.switches
-            lines.append(
-                sampling.devices.nmos(
-                    f"in{tag}", bottom, "phi_bot", "vs", "vss", sw.w_unit, sw.length, units
-                )
-            )
-            if sw.w_unit_p:
-                lines.append(
-                    sampling.devices.pmos(
-                        f"inp{tag}", bottom, "phi_bot_n", "vs", "vdd", sw.w_unit_p, sw.length, units
-                    )
-                )
+            lines += _input_switch(sampling, tag, bottom, units)
         if isinstance(sampling, NonOverlap):
             lines += _dac_switches(
                 sampling, tag, bottom, None if is_dummy else f"dac_b[{k}]", units
