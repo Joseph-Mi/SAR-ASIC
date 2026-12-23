@@ -295,6 +295,41 @@ def _parameters(text: str) -> dict[str, str]:
     return dict(pair.split("=", 1) for pair in text.split())
 
 
+def joined(netlist: str) -> str:
+    """Fold SPICE continuation lines onto the line they continue.
+
+    A line whose first non-blank character is `+` is not a line: it is the
+    rest of the one above it. The PDK's FET symbols emit their parameters
+    that way -- `nfet_01v8.sym`'s `format` is four lines joined by `+` --
+    so a device's tail arrives as `+ sd=0 mult=2 m=2`.
+
+    Every parse here used to read the netlist a line at a time, which made
+    that tail invisible. What it hid is the **multiplier**: `calls` reported
+    `m=None` for a device whose sheet says `m=2`, and the LVS scripts
+    filtered the continuation away before netgen ever saw it, so an 8 um
+    layout was compared against a 4 um schematic and the gate called the
+    difference a property error on the *layout*.
+
+    Nothing caught it for the reason the project's own table keeps
+    collecting: every device compared until now has `m=1`, which the editor
+    suppresses, so "absent" and "one" agreed and the check could not fail.
+    The multiplier is the same quantity whose absence made a 512-unit
+    reference switch netlist as a single transistor (M3 Step 6) -- the
+    defect was known, and this is a second road to it.
+    """
+    out: list[str] = []
+    for line in netlist.splitlines():
+        if line.lstrip()[:1] == "+" and out:
+            out[-1] = f"{out[-1]} {line.lstrip()[1:].strip()}".rstrip()
+        else:
+            out.append(line)
+    # Keep the trailing newline the text arrived with. `splitlines` drops it
+    # and `join` does not put it back, and a netlist is handed on to tools
+    # that read a last line only when it is terminated.
+    tail = "\n" if netlist.endswith("\n") else ""
+    return "\n".join(out) + tail
+
+
 def calls(netlist: str) -> dict[str, Call]:
     """Every PDK device instance in a netlist, by name.
 
@@ -304,7 +339,7 @@ def calls(netlist: str) -> dict[str, Call]:
     draws do not agree about it.
     """
     found: dict[str, Call] = {}
-    for call in CALL.finditer(netlist):
+    for call in CALL.finditer(joined(netlist)):
         *nets, model = call["fields"].split()
         names = NETS.get(len(nets))
         if names is None:
@@ -386,7 +421,7 @@ def elements(netlist: str) -> dict[str, Element]:
             attributes=f"name={name} {drawn}",
             nets=dict(call.nets),
         )
-    for line in netlist.splitlines():
+    for line in joined(netlist).splitlines():
         if (cap := CAP.match(line)) is not None:
             found[f"C{cap['name']}"] = Element(
                 symbol=CAPACITOR,
