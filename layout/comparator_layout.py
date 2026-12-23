@@ -183,6 +183,17 @@ class Device:
     nf: int
     nets: tuple[str, ...]
     m: int = 1
+    #: How many fingers to draw, when the layout has decided. `None` means
+    #: take the netlist's own structure. This is a *policy* field and not a
+    #: reading of the netlist: how a device is split for the model's width
+    #: bins and how it is best drawn are different questions, and the
+    #: netlister answers only the first. The top switch is the case -- it
+    #: netlists as two 4 um copies because `W_FINGER_MAX` is 5.0, and the
+    #: model's L=0.15 cards actually bin width at 0.42/1/3/5/7/1010 um, so
+    #: one 8 um device is legal to simulate and measures 173 ohm against the
+    #: split 181 at tt. Drawing it whole also leaves bare D/G/S ports, where
+    #: any fingered cell needs its alternating diffusions strapped.
+    fingers: int | None = None
 
     @property
     def model(self) -> str:
@@ -220,7 +231,7 @@ class Device:
         netlist's geometry. It is the same channel with the junctions a real
         one has, and netgen's parallel reduction holds the two together.
         """
-        return self.m * self.nf
+        return self.m * self.nf if self.fingers is None else self.fingers
 
     @property
     def finger_width(self) -> float:
@@ -513,12 +524,17 @@ def write(
     out: pathlib.Path = OUT,
     workdir: pathlib.Path | None = None,
     top: str = TOP,
+    devices=None,
 ):
     """Run Magic over the emitted script and return what it reported."""
     workdir = pathlib.Path("build/cmp") if workdir is None else workdir
     workdir.mkdir(parents=True, exist_ok=True)
     out.parent.mkdir(parents=True, exist_ok=True)
-    found = segments(devices_from(netlist))
+    # The caller may hand in devices it has already made a drawing decision
+    # about -- a finger count, say, which the netlist cannot state because
+    # how a device is binned for the models and how it is best drawn are
+    # different questions. Default is to read the netlist and decide nothing.
+    found = segments(devices_from(netlist) if devices is None else devices)
     sizes = extents(found, workdir)
     # One column per stub that leaves the block: three per device, less
     # the supply terminals, which reach their rail on metal1 and never
