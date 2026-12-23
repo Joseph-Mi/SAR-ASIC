@@ -132,8 +132,17 @@ needs_magic = pytest.mark.skipif(
 
 
 @needs_magic
-def test_a_split_device_is_drawn_at_its_whole_width(sky130_switch):
+def test_a_split_device_selects_the_whole_width_cell(sky130_switch):
     """Magic's own geometry, measured, against what the netlist asked for.
+
+    What this checks is *which cell* is selected, and that is all it checks.
+    A fingered cell does not deliver its width until its alternating
+    diffusions are strapped -- `nf=2` extracts as two transistors sharing a
+    source, with one drain on an unported internal node -- so selecting the
+    right cell is necessary and is not sufficient. The strapping is pinned
+    by `test_a_fingered_cell_needs_its_diffusions_strapped` below, and the
+    earlier name for this test ("is_drawn_at_its_whole_width") claimed the
+    pair of them.
 
     This is the half of the defect DRC cannot see. Before `m` was folded into
     the drawn finger count the top switch came out 0.980 x 4.920 um -- one
@@ -171,4 +180,52 @@ def test_a_split_device_is_drawn_at_its_whole_width(sky130_switch):
     assert sizes["asked"][2] == sizes["whole"][2], (
         f"the netlist states {switch.total_width} um of channel and the "
         f"layout drew the cell for {halved.w * halved.nf} um"
+    )
+
+
+@needs_magic
+def test_a_fingered_cell_needs_its_diffusions_strapped():
+    """A multi-finger gencell is several transistors, not one wide one.
+
+    Measured by extracting it. At `nf=2` the cell comes back as
+
+        .subckt ..._96H6GF D0 G0 S1 G1 VSUBS
+        X0 a_63_n400# G1 S1 ...
+        X1 S1         G0 D0 ...
+
+    -- two devices sharing a source, the gates on separate ports, and one
+    drain on `a_63_n400#`, an internal node with no port at all. So the
+    width is there in geometry and not yet in circuit: whatever places such
+    a cell owes it a strap across the alternating diffusions and the gates,
+    and `conn_gates 1` buys only the gates.
+
+    This is pinned rather than remembered because every wide device in the
+    design is fingered -- the MSB's reference switch is 512 um -- while all
+    seventeen of the comparator's are nf=1 with bare D/G/S ports, which is
+    why the router has never had to do it and why nothing failed when the
+    top switch became the first fingered device in the tree.
+    """
+    scratch = pathlib.Path("build/devstrap")
+    scratch.mkdir(parents=True, exist_ok=True)
+    one = layout.Device("one", "n", 4.0, 0.15, 1, ("d", "g", "s", "b"), 1)
+    two = layout.Device("two", "n", 4.0, 0.15, 2, ("d", "g", "s", "b"), 1)
+    sizes = layout.extents([one, two], scratch)
+    import gdspy
+
+    library = gdspy.GdsLibrary(infile=str(scratch / "probe.gds"))
+    ports = {
+        name: sorted(
+            label.text
+            for label in library.cells[sizes[name][2]].labels
+            if label.text not in ("VSUBS",)
+        )
+        for name in ("one", "two")
+    }
+    assert ports["one"] == ["D", "G", "S"], ports["one"]
+    assert ports["two"] != ports["one"], (
+        "a fingered cell presents the same ports as a single one, so this "
+        "measurement cannot see the strapping requirement"
+    )
+    assert len([p for p in ports["two"] if p.startswith("G")]) > 1, (
+        f"expected a gate port per finger, got {ports['two']}"
     )
