@@ -134,6 +134,7 @@ KLAYOUT_DECLARED = {
     "nwell.2a": sky130.NWELL_SPACING,
     "licon.1": sky130.LICON_SIDE,
     "m1.1": sky130.METAL1_WIDTH_MIN,
+    "m1.5": sky130.METAL1_MCON_ENCLOSURE,
     "m2.1": sky130.METAL2_WIDTH_MIN,
 }
 

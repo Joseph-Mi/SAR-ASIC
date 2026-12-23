@@ -1,23 +1,22 @@
-"""Route the comparator's placed devices.
+"""Wiring for the comparator: the supply rails first.
 
-Its own module for the reason the array's routing is: placement and routing
-answer different questions and fail in different ways.
+The predecessor tried one vertical met2 stub per terminal in a single
+channel and could not work, which the geometry says before any simulation:
+a device presents D and S 0.44 um apart at the same height, and met2 needs
+0.46 um of pitch, so two stubs never fit between them. It reported 138 lane
+conflicts and would have shorted nets.
 
-**The scheme, and why it is this one.** Magic's gencell already brings each
-device's drain, gate and source up to metal1 over an mcon, and wraps the
-device in its own tapped well ring. Routing on metal1 would therefore have to
-cross that ring to leave the device. So nothing is drawn on metal1 at all: a
-via1 lands on the pad the gencell already made, and every wire is on metal2
-and metal3, which no device touches. Vertical runs are metal2, horizontal
-trunks metal3, via2 between -- two layers, because one layer cannot carry two
-nets across each other.
+What the measured terminals ask for instead:
 
-**What it does not do.** It is a trunk router, not a maze router: every net
-gets one horizontal track and a vertical drop to each of its terminals. That
-is enough for a block of this size and it is checkable, which matters more
-here -- `collisions` reports two nets asking for the same vertical lane
-rather than letting them merge silently, because a silent merge is how the
-array's filler stubs shorted eleven branches while passing DRC.
+* **D and S sit at y = 0**, symmetric about the device centre, and so do
+  every other device's in the same row. Anything joining them along a row is
+  therefore a horizontal run at one height, which is met1's job.
+* **G sits above**, at a height that follows the device's `w` and so differs
+  from cell to cell. Only the gate needs to leave vertically.
+
+So met1 carries within-row work and the rails, met2 carries anything that
+has to cross a row, and the gate is the only terminal that climbs. This
+module does the rails and the ring ties; the signal nets follow.
 """
 
 from __future__ import annotations
@@ -25,113 +24,190 @@ from __future__ import annotations
 import sky130
 from array_bottom import rectangle, square
 
-#: Where the metal3 tracks sit, relative to the top of the placed devices.
-TRACK_CLEARANCE = 1.0
+#: Label layer the gencell writes its port names on. Not `LI_PIN_GDS`: the
+#: devices carry theirs on 67/5, which is where `doports 1` puts them.
+PORT_LABEL_GDS = (67, 5)
 
-#: Centre-to-centre of the horizontal tracks. The wider of metal3's own pitch
-#: and what a via2 landing on one needs.
-TRACK_PITCH = max(
-    sky130.METAL3_WIDTH_MIN + sky130.METAL3_SPACING,
-    sky130.VIA2_SIDE + 2 * sky130.VIA2_METAL3_ENCLOSURE + sky130.METAL3_SPACING,
-)
+#: A pin's own shape, which has to enclose the contact that lands on it.
+PIN_WIDTH = sky130.MCON_SIDE + 2 * sky130.METAL1_MCON_ENCLOSURE
 
-#: A vertical metal2 run's width, and the lane it needs.
-STUB_WIDTH = max(
-    sky130.METAL2_WIDTH_MIN,
-    sky130.VIA1_SIDE + 2 * sky130.VIA1_METAL2_ENCLOSURE,
-)
-LANE_PITCH = STUB_WIDTH + sky130.METAL2_SPACING
+#: The tie strip's width, which is the bare minimum on purpose. It carries
+#: no contact -- both ends are metal1 already -- so nothing widens it, and
+#: the channel it runs down is narrow: 0.58 um of clear metal between two
+#: neighbours' pads allows 0.30 once `m1.2` is taken off each side, and a
+#: strip sized for a contact it does not have came to 0.33 and failed by
+#: 0.015 in twenty-one places.
+TIE_WIDTH = sky130.METAL1_WIDTH_MIN
 
-#: The netlist states a MOSFET's nodes in SPICE order. The gencell labels them
-#: by name, so this is the one place the two orders are tied together, and a
-#: test asserts it rather than a comment claiming it.
+#: Which terminal of each device the row's supply hangs on, by net name.
+SUPPLY = {"n": "vss", "p": "vdd"}
+
+#: How far the row's last device's channel sits past its own edge, when
+#: there is no neighbour to share a gap with.
+EDGE_CHANNEL = 0.3
+
+#: The order a sky130 FET subcircuit states its terminals in.
 PORT_ORDER = ("D", "G", "S", "B")
 
 
-def terminals(top, devices, placed) -> dict[str, list[tuple[float, float]]]:
-    """Absolute position of every device terminal, grouped by the net it is on.
+def terminals(library, top: str, placed, cells) -> dict:
+    """Absolute position of every device terminal.
 
-    Two halves, from two places, because neither alone is enough. The port
-    *offsets* are read out of the streamed device cell, because the gencell
-    decides where inside itself a port lands and predicting it is how a
-    generator comes to disagree with its own output. The *instance* each
-    offset belongs to comes from `placed`, Magic's own report, because GDS
-    throws instance names away -- so a reference is matched to a device by its
-    origin, which is the only identity the stream keeps.
-
-    A reference whose origin matches no placement is an error rather than
-    something to skip: it means the geometry and the report disagree about
-    what was built.
+    Read from the device cells' own labels and the placement, because the
+    offsets are not uniform: the gate's height follows `w`, so it runs from
+    0.775 um on a short device to 1.32 on a tall one, and D-to-S spans 0.44
+    to 2.29. Nothing here may assume a pitch.
     """
-    by_origin = {(round(x, 3), round(y, 3)): name for name, (x, y) in placed.items()}
-    by_name = {device.name: device for device in devices}
-    nets: dict[str, list[tuple[float, float]]] = {}
-    seen = set()
-    for ref in top.references:
-        key = (round(float(ref.origin[0]), 3), round(float(ref.origin[1]), 3))
-        name = by_origin.get(key)
-        if name is None:
-            raise ValueError(f"an instance at {key} is in the layout and not in the report")
-        seen.add(name)
-        device = by_name[name]
-        ports = {label.text: label.position for label in ref.ref_cell.labels}
-        for port, net in zip(PORT_ORDER, device.nets, strict=True):
-            if port not in ports:
+    found = {}
+    for name, (cx, cy) in placed.items():
+        cell = library.cells[cells[name]]
+        for label in cell.labels:
+            if tuple((label.layer, label.texttype)) != PORT_LABEL_GDS:
                 continue
-            x = float(ref.origin[0] + ports[port][0])
-            y = float(ref.origin[1] + ports[port][1])
-            nets.setdefault(net, []).append((x, y))
-    missing = set(by_name) - seen
-    if missing:
-        raise ValueError(f"placed but not in the layout: {sorted(missing)}")
-    return nets
+            found[(name, label.text)] = (
+                cx + float(label.position[0]),
+                cy + float(label.position[1]),
+            )
+    if not found:
+        raise ValueError("no port labels found on the device cells")
+    return found
 
 
-def collisions(nets) -> list[tuple[str, str, float]]:
-    """Two different nets wanting the same vertical lane.
+def pad_extents(library, placed, cells) -> dict:
+    """How far a device's source/drain pad reaches, measured per cell.
 
-    Reported rather than resolved: a router that silently nudges a wire is a
-    router whose output no longer matches what it was asked for, and the
-    failure the array had was exactly a stub quietly sharing a column with
-    somebody else's contact.
+    The tie has to step sideways somewhere inside that pad and clear of the
+    gate pads above and below it, and those heights differ by cell -- the
+    pad runs to 1.0 um on a tall device and less on a short one. Measured
+    off the cell's own metal1 rather than assumed.
     """
-    lanes: dict[float, str] = {}
-    clashes = []
-    for net, points in sorted(nets.items()):
-        for x, _ in points:
-            key = round(x / LANE_PITCH)
-            owner = lanes.setdefault(key, net)
-            if owner != net:
-                clashes.append((owner, net, x))
-    return clashes
+    out = {}
+    for name in placed:
+        cell = library.cells[cells[name]]
+        flat = cell.copy(f"pads_{name}", deep_copy=True).flatten()
+        reach = 0.0
+        for poly in flat.get_polygons(by_spec=True).get(sky130.METAL1_GDS, []):
+            lo, hi = poly.min(axis=0), poly.max(axis=0)
+            # The tall strips are the source and drain; the gate's pads are
+            # wide and short, so height is what tells them apart.
+            if hi[1] - lo[1] > hi[0] - lo[0]:
+                reach = max(reach, float(hi[1]))
+        if reach <= 0.0:
+            raise ValueError(f"no source/drain pad found in {cells[name]}")
+        out[name] = {"inner": reach}
+    return out
 
 
-def route(top, devices, placed) -> dict:
-    """Draw the metal2/metal3 trunks and return what was drawn."""
-    nets = terminals(top, devices, placed)
-    if not nets:
-        raise ValueError("no terminals found: the placement carries no port labels")
-    (_, _), (_, top_y) = top.get_bounding_box()
-    half_stub = STUB_WIDTH / 2
-    half_track = max(sky130.METAL3_WIDTH_MIN, sky130.VIA2_SIDE) / 2
+def rail_y(arranged, centres, sizes, kind, flavour) -> float:
+    """Where a row's rail runs: on its ring's inner frame.
+
+    The ring is already a closed metal1 loop at the right potential, so the
+    rail is not a new shape to place beside it -- it is that loop, and the
+    only question is which of its four bars the row's terminals drop onto.
+    """
+    import comparator_guard
+
+    _, y0, _, y1 = comparator_guard.row_extent(arranged, centres, sizes, kind)
+    inner = comparator_guard.CLEARANCE + flavour.width / 2
+    return y0 - inner if kind == "n" else y1 + inner
+
+
+def channel_centre(arranged, centres, sizes, name, kind, side) -> float:
+    """The middle of the clear gap on one side of a device.
+
+    From the neighbour's actual edge and not from the placement's nominal
+    gap: the devices are not all the same width, so a lane placed at a fixed
+    offset lands inside whichever neighbour happens to be wide. It did --
+    0.015 um from a drain pad, against a 0.14 um rule.
+    """
+    cx, _ = centres[name]
+    edge = cx + side * sizes[name][0] / 2
+    beyond = [
+        centres[other][0] - side * sizes[other][0] / 2
+        for other, (row, _) in arranged.items()
+        if row == kind and other != name and side * (centres[other][0] - cx) > 0
+    ]
+    if not beyond:
+        return edge + side * EDGE_CHANNEL
+    nearest = min(beyond, key=lambda v: abs(v - edge))
+    return (edge + nearest) / 2
+
+
+def tie_supplies(top, arranged, centres, sizes, found, nets, rails, pads) -> dict:
+    """Drop each device's supply terminal onto its row's rail.
+
+    Not straight down the terminal's own column, which is the obvious route
+    and shorts the device: the gencell contacts each gate at *both* ends, so
+    a bottom gate pad sits across the middle of the cell's lower edge, and a
+    strip from source to rail crosses it. Metal1 cannot dodge it either --
+    clearing it by `m1.2` leaves 0.05 um of width where the minimum is 0.14.
+
+    Nor up to metal2, which is the textbook answer and does not fit as
+    drawn: `via.4a` wants 0.055 um of metal1 around a via1 and the gencell
+    sizes its pads for an mcon, so a source pad is 0.23 um wide where a via
+    would need 0.26. Widening it toward the gate violates `m1.2` again.
+
+    What is actually free is the channel between two devices: metal1 runs
+    out at the source pad's edge and does not resume until the neighbour's
+    drain pad, which at this pitch is 0.58 um away. So the tie steps
+    sideways *within* the pad's own height -- where the only metal1 is that
+    pad and the drain's, and the drain is on the far side -- and drops in
+    the clear channel. An L, and all of it on one layer.
+    """
     drawn = {}
-    for index, (net, points) in enumerate(sorted(nets.items())):
-        track = top_y + TRACK_CLEARANCE + index * TRACK_PITCH
-        xs = [x for x, _ in points]
-        rectangle(
-            top,
-            (min(xs) - half_track, track - half_track),
-            (max(xs) + half_track, track + half_track),
-            sky130.METAL3_GDS,
-        )
-        for x, y in points:
+    half = TIE_WIDTH / 2
+    for name, (kind, _) in arranged.items():
+        supply = SUPPLY[kind]
+        for port in ("D", "S"):
+            if nets[name].get(port) != supply:
+                continue
+            x, y = found[(name, port)]
+            cx, _ = centres[name]
+            pad = pads[name]
+            # Outward, away from the device's own centre: the drain leaves
+            # left and the source right, so neither crosses the other.
+            side = 1.0 if x >= cx else -1.0
+            lane = channel_centre(arranged, centres, sizes, name, kind, side)
+            # Inside the pad, clear of the gate pads at either end.
+            step = y + (pad["inner"] - half) * (-1.0 if kind == "n" else 1.0)
             rectangle(
                 top,
-                (x - half_stub, min(y, track) - half_stub),
-                (x + half_stub, max(y, track) + half_stub),
-                sky130.METAL2_GDS,
+                (min(x, lane) - half, step - half),
+                (max(x, lane) + half, step + half),
+                sky130.METAL1_GDS,
             )
-            square(top, x, y, sky130.VIA1_SIDE, sky130.VIA1_GDS)
-            square(top, x, track, sky130.VIA2_SIDE, sky130.VIA2_GDS)
-        drawn[net] = len(points)
-    return {"nets": drawn, "tracks": len(drawn), "collisions": collisions(nets)}
+            low, high = sorted((step, rails[kind]))
+            rectangle(
+                top,
+                (lane - half, low),
+                (lane + half, high),
+                sky130.METAL1_GDS,
+            )
+            drawn[(name, port)] = supply
+    if not drawn:
+        raise ValueError("no supply terminals were tied to a rail")
+    return drawn
+
+
+def label_ports(top, rails, anchors) -> None:
+    """Name the rails, so the extraction has `vdd` and `vss` to report.
+
+    A shape on the pin purpose and the text on the label purpose, which is
+    what the array does and what the extraction actually reads. A label on
+    the drawing purpose is an annotation: the first version put one there
+    and the extracted top still declared no ports at all, which is the state
+    LVS cannot begin from.
+    """
+    import gdspy
+
+    for kind, net in SUPPLY.items():
+        x = anchors[kind]
+        square(top, x, rails[kind], PIN_WIDTH, sky130.METAL1_PIN_GDS)
+        top.add(
+            gdspy.Label(
+                net,
+                (x, rails[kind]),
+                layer=sky130.METAL1_LABEL_GDS[0],
+                texttype=sky130.METAL1_LABEL_GDS[1],
+            )
+        )

@@ -17,6 +17,7 @@ import gdspy  # noqa: E402
 
 import comparator_guard  # noqa: E402
 import comparator_layout  # noqa: E402
+import comparator_route  # noqa: E402
 import devices  # noqa: E402
 import strongarm  # noqa: E402
 
@@ -27,6 +28,40 @@ def main() -> int:
     library = gdspy.GdsLibrary(infile=str(comparator_layout.OUT))
     top = library.cells[comparator_layout.TOP]
     rings = comparator_guard.add_rings(top, report["arranged"], report["placed"], report["sizes"])
+
+    # --- wiring -------------------------------------------------------
+    found = comparator_layout.devices_from(netlist)
+    segmented = comparator_layout.segments(found)
+    nets = {d.name: dict(zip(comparator_route.PORT_ORDER, d.nets, strict=False)) for d in segmented}
+    cells = {name: value[2] for name, value in report["sizes"].items()}
+    terminals = comparator_route.terminals(library, comparator_layout.TOP, report["placed"], cells)
+    flavours = {"n": comparator_guard.rings.PSUB, "p": comparator_guard.rings.NWELL}
+    rails = {
+        kind: comparator_route.rail_y(
+            report["arranged"], report["placed"], report["sizes"], kind, flavour
+        )
+        for kind, flavour in flavours.items()
+    }
+    pads = comparator_route.pad_extents(library, report["placed"], cells)
+    tied = comparator_route.tie_supplies(
+        top,
+        report["arranged"],
+        report["placed"],
+        report["sizes"],
+        terminals,
+        nets,
+        rails,
+        pads,
+    )
+    # Anchor each rail's port on a terminal that is actually on it, so the
+    # pin sits on metal the rail owns rather than on an empty coordinate.
+    anchors = {
+        kind: terminals[next(k for k in tied if report["arranged"][k[0]][0] == kind)][0]
+        for kind in ("n", "p")
+    }
+    comparator_route.label_ports(top, rails, anchors)
+    print(f"  terminals {len(terminals)}, supply ties {len(tied)}")
+
     library.write_gds(str(comparator_layout.OUT))
     (lo, hi) = top.get_bounding_box()
     print(

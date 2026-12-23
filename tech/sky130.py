@@ -228,6 +228,21 @@ LAYOUT_GRID = 0.005
 
 #: Lower-metal routing and the via enclosures used on every side of a landing.
 METAL1_GDS = (68, 20)
+
+#: Metal1's pin and label purposes, mirroring metal2's. A label on the
+#: *drawing* purpose is an annotation and nothing else -- the extraction
+#: reports no port for it -- so naming a net takes a shape on the pin layer
+#: and the text on the label layer, which is what the array already does.
+#: Read from the PDK's own layer properties, where they are spelled
+#: `met1.pin` and `met1.label`.
+#: `m1.5`, metal1's enclosure of an mcon on two adjacent edges. Not li's
+#: enclosure of a licon, which is 0.08 and a different rule for a different
+#: layer -- using that one made a tie strip 0.33 um wide where the channel
+#: it had to fit allowed 0.30.
+METAL1_MCON_ENCLOSURE = 0.06
+
+METAL1_PIN_GDS = (68, 16)
+METAL1_LABEL_GDS = (68, 5)
 VIA1_GDS = (68, 44)
 METAL2_GDS = (69, 20)
 METAL2_LABEL_GDS = (69, 5)
