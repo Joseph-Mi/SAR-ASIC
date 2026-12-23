@@ -544,7 +544,13 @@ drc-comparator: comparator-layout
 ## 	LVS asks whether the layout is the right circuit; this asks what it added,
 ## 	so run it after lvs-comparator and not instead of it.
 pex-comparator: comparator-layout
-	@./scripts/comparator-pex.sh
+	@sh scripts/comparator-pex.sh
+
+## pex-array: extract the capacitor array's parasitics -- CTHRESH=<fF> to sweep.
+## 	The top-plate parasitic and the coupling onto it are the two axes DD-16
+## 	parked for want of a layout; this is what measures them.
+pex-array: array-layout
+	@sh scripts/array-pex.sh
 
 ## lvs-comparator: device LVS -- Magic extracts, xschem netlists, netgen compares
 lvs-comparator: comparator-layout
@@ -563,7 +569,7 @@ lvs-top-switch: top-switch-layout
 	@OUT=$(BUILD_DIR)/topsw/lvs GDS=$(BUILD_DIR)/layout/top_switch.gds PYTHON=$(PYTHON) sh scripts/top-switch-lvs.sh
 
 .PHONY: array-layout verify-layout drc-array lvs-array comparator-layout
-.PHONY: drc-comparator lvs-comparator pex-comparator
+.PHONY: drc-comparator lvs-comparator pex-comparator pex-array
 .PHONY: top-switch-layout drc-top-switch lvs-top-switch
 
 
