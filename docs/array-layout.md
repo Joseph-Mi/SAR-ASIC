@@ -211,3 +211,43 @@ anything.** Three things:
   Grouped placement loses a code at an end-to-end gradient of 0.4%; this
   loses one outright. The generator draws both, so this is one run and not
   an argument.
+
+### That run is done, and the placements differ by two LSB
+
+The same generator with `interleaved` replaced by the identity permutation,
+extracted and measured by the same script:
+
+```
+                    par/unit, MSB   par/unit, LSB   mid-scale step   DNL(MSB)
+  interleaved          0.3757 fF       0.8568 fF        -9.51 fF     -1.987 LSB
+  grouped              0.3651 fF       0.8340 fF       +10.18 fF     +0.060 LSB
+```
+
+Grouped's per-unit parasitic is **flat across every branch that carries
+weight** -- 0.3495 to 0.3799 fF from b3 to b8 -- and only climbs on the
+one- and two-unit branches, where it cannot do much harm. Interleaved's
+climbs steadily from the MSB down. The mechanism is the obvious one once
+measured: a grouped branch is a compact block with a short trunk, and an
+interleaved branch is scattered across the die and needs a long one.
+
+**This does not by itself reverse DD-17, and the reason is worth stating.**
+What the measurement indicts is the *routing*, not the placement: the
+parasitic is non-uniform because the trunks are, and nothing here shows that
+an interleaved array must have non-uniform trunks. Three ways out, and the
+order to try them in is not obvious yet:
+
+* **Equalise the routing** and keep interleaving. Dummy trunk segments so
+  every branch sees the same route length per unit, which is what the
+  placement already does for the gradient. Costs area in the channels and
+  keeps both properties.
+* **Go grouped** and accept the gradient exposure. DD-17's own study says
+  that costs 0.05% of parts at an end-to-end gradient of 0.3% and 62% at
+  0.4%, so this is a bet on the process, and nothing in this repository has
+  measured sky130's actual gradient over 274 um.
+* **Hybrid**: interleave the branches that dominate the gradient term (the
+  top few) and group the rest, which is where the gradient study says the
+  amplification lives and where this measurement says the routing cost is
+  smallest.
+
+What is now certain is only that the array **as currently drawn** is
+non-monotonic at mid-scale, and that the placement is where the fix lives.
