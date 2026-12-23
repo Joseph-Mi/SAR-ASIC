@@ -150,31 +150,154 @@ nodes themselves. A shield works by intercepting field lines between a victim
 and a third party; there is no third party. You cannot shield a net from the
 net it is supposed to be measuring.
 
-### 2.4 What needs redesigning, and what does not
+### 2.4 Where the capacitance comes from, and why 4% is fatal
+
+The parasitic is small. The plates hold **9466.88 fF** and the routing adds
+**403.50 fF** -- **4.3%**, a ratio of 23 to 1 -- and the intuition that says
+a far-away wire couples weakly is right: met1 sits four layers below the top
+plate, against the MiM's own thin dielectric. It only reaches 4.3% because
+there is more drawn metal than there is plate (7780 um2 of met1 against
+4828 um2 of capm).
+
+What makes 4.3% fatal is the resolution. **One LSB is 1/1024 of full scale,
+0.098%.** So the routing term is worth about **44 LSB** of capacitance, and
+it needs to be only ~2.3% out of proportion to spend a whole one. Measured,
+it is **2.3x out of proportion** between the MSB and LSB branches. At eight
+bits the same layout would cost a quarter of an LSB and nobody would notice.
+
+**Which metal, measured.** Drawn area by layer, interleaved against grouped:
+
+```
+                        interleaved   grouped    ratio
+  met1 (row tracks)        7780.5      2310.5     3.37x
+  met2 (branch trunks)     1250.3      1053.1     1.19x
+  met3 / MiM bottom        6463.9      6463.9     1.00
+  capm (top plate)         4828.0      4828.0     1.00
+  met4 (top-plate bus)     2298.0      2298.0     1.00
+```
+
+Three of five layers are identical, so neither the capacitors nor the
+top-plate bus is where the placements differ. **met1 is**, by 3.37x -- the
+row tracks gathering a branch's units along a row, which a scattered branch
+must traverse whole.
+
+And that rules out the fix that first suggests itself. A shield needs a
+grounded conductor *between* victim and aggressor; between met1 and the top
+plate sit met2 and met3, both carrying branch signals, and `docs/floorplan.md`
+forbids met5. **There is no spare layer.** The fix has to be less wire or
+equal wire.
+
+### 2.5 The answer: scatter in blocks, and there is an optimum
+
+Interleaving is not a yes or no. Units can be scattered in **blocks of `B`**,
+bit-reversing the block indices and keeping each block contiguous -- so a
+branch with no more units than a block lands contiguous, and those are
+exactly the branches whose wire per unit is worst. `B = 1` is today's full
+interleave; `B = 1024` is grouped.
+
+Two failures pull against each other, and the only honest figure of merit
+charges both to one budget:
+
+$$s^{*} \;=\; \frac{\text{budget} - |\mathrm{DNL}_{\text{routing}}|}
+{\text{gradient coefficient}}$$
+
+the widest end-to-end gradient the array survives. The numerator is measured
+from an extraction of that exact placement; the denominator is exact
+arithmetic (`mismatch.gradient_dnl_msb`).
+
+![Block-interleave sweep](img/block-sweep.png)
+
+Every row extracted, `studies/block_baseline.txt`, `make blocks`:
+
+```
+   block   dnl_lsb  folded  grad_per_s   s*(1.0 LSB)  s*(0.5 LSB)   load_fF
+       1    -1.987       5       0.999        broken       broken     3298.1
+       2    -1.595       1       1.497        broken       broken     2880.8
+       4    -1.114       1       2.494        broken       broken     2466.7
+       8    -0.633       0       4.488         8.18%       broken     2082.0
+      16    -0.268       0       8.477         8.64%        2.74%     1722.0   <- best
+      32    -0.173       0      16.453         5.03%        1.99%     1398.4
+      64    -0.204       0      32.406         2.46%        0.91%     1230.1
+     128    -0.204       0      64.312         1.24%        0.46%     1056.7
+     256    -0.204       0     128.125         0.62%        0.23%      975.4
+    1024    -0.204       0     255.749         0.31%        0.12%      921.3
+```
+
+**`B = 16` is the optimum on both budgets**, and it is better than today's
+array on every measured axis but one:
+
+```
+                            now, B=1    proposed, B=16     grouped
+  footprint um2                25673             25673       25673
+  met1 um2                    7780.5            4254.3      2310.5
+  bottom-plate load fF        3298.1            1722.0       921.3
+  routing DNL LSB             -1.987            -0.268      -0.204
+  folded codes                     5                 0           0
+  gradient suppression          256x             30.2x          1x
+  gradient survived            broken             8.64%       0.31%
+```
+
+The footprint is **identical at every `B`** -- 274.17 x 93.64 um, 71 columns
+by 17 rows -- so this costs no die area at all; the metal differences are
+routing inside channels that already exist. The load the DAC drivers must
+charge *halves*, which is a settling gain rather than a cost. And 30x
+gradient suppression is ample: it survives 8.64% where grouped survives 0.31%
+and today's array survives nothing.
+
+**Hypothesis against measurement, because three of four predictions were
+wrong.** Before the sweep ran, the written hypothesis was that DNL would
+improve monotonically with `B` and that the useful point would be the
+smallest `B` that was safe. Measured:
+
+* **Monotonic: no.** DNL bottoms at `B = 32` (-0.173), *better than grouped*
+  (-0.204), then flattens. Mild scattering beats no scattering, which no
+  part of the reasoning predicted.
+* **Smallest safe `B`: no.** `B = 8` is safe against losing a code and the
+  optimum is `B = 16`, because `s*` is a ratio and the numerator is still
+  moving fast at `B = 8`.
+* **A floor exists and is irreducible.** From `B = 64` out to grouped, DNL
+  sits at exactly -0.204 -- that is the one- and two-unit branches, which
+  need a whole trunk apiece however they are placed, and no placement
+  removes it.
+* **Right:** branches fitting inside a block do become contiguous, and the
+  per-unit wire of the small branches is what drives the whole effect.
+
+**What is still owed before this is drawn.** The DNL figures here are
+*arithmetic on extracted capacitances* -- the charge-balance law applied to
+`C_k = 2^k u + p_k` -- and not a simulation of the extracted array through
+the real loop. The arithmetic is simple and the ordering is unambiguous, but
+this project's own rule is that a measurement has to be able to fail, and
+this one has not yet been asked to. Simulate `B = 16` through
+`threshold_study` before committing the placement.
+
+### 2.6 What needs redesigning, and what does not
 
 **Does not:** the unit capacitor and its size (DD-16), the number of units,
 the use of a distributed array at all, the shielding scheme (DD-13), the
 comparator, the switches, the controller, and every result measured through
 the schematic -- none of which this touches.
 
-**Does:** the trunk routing, and possibly the placement that forces it.
-Three candidates, in `docs/array-layout.md` with the numbers:
+**Does:** the trunk routing, and the placement that forces it. Section 2.5
+measured the three candidates and the answer is the third:
 
-1. **Equalise the trunks** and keep interleaving. Add dummy trunk segments so
-   every branch presents the same wire length per unit, the same way the
-   placement already equalises the gradient. Keeps both properties; costs
-   routing channel.
-2. **Group the array.** Measured monotonic, and trades back the gradient
-   immunity DD-17 bought. Nothing in this repository has measured sky130's
-   actual gradient over 274 um, so this is a bet on an unmeasured quantity.
-3. **Hybrid** -- interleave the top branches, where the gradient study says
-   the amplification lives, and group the rest, where this measurement says
-   the routing cost is worst.
+1. **Equalise the trunks** with dummy metal. Would work, and costs total
+   capacitance -- every branch pays the worst branch's wire -- so it is a
+   settling cost for a linearity gain. Not measured; worth keeping if
+   block interleaving ever proves insufficient.
+2. **Group the array.** Monotonic, and gives back the gradient immunity
+   entirely: it survives 0.31%.
+3. **Scatter in blocks** -- measured, and `B = 16` is better than either
+   extreme on both budgets while costing no area. **This is the
+   recommendation.**
 
-The decision wants one more measurement before it is taken, and it is the one
-nobody has: how large sky130's capacitance gradient actually is across this
-array. Until that exists, option 1 is the only one that does not require
-choosing which of two unquantified risks to accept.
+**And the gradient itself cannot be measured in advance.** The PDK ships no
+spatial model whatever: zero files in `libs.tech/` mention a gradient, a
+systematic or an across-chip term, and the only MiM mismatch parameter is
+`sw_mm_cmim = 4.700e-03` through an `AGAUSS` draw that is independent per
+instance and takes no position argument. A simulation literally cannot
+express "one end of the array is thicker". That is why `s*` is the figure of
+merit: the gradient is unknowable, so the right thing to maximise is how much
+of it the array could survive.
 
 Authority: **`docs/array-layout.md`**, section "What the extraction reads".
 

@@ -117,6 +117,13 @@ FIGURES = [
         ["studies/trunk_plots.py", *HOUSE, "studies/trunk_baseline.txt", "tech/sky130.py"],
     ),
     Figure(
+        "block-sweep.png",
+        "studies.trunk_plots",
+        "block_sweep",
+        "build/studies/block-sweep.png",
+        ["studies/trunk_plots.py", *HOUSE, "studies/block_baseline.txt"],
+    ),
+    Figure(
         "limits.png",
         "studies.diagrams",
         "limits",

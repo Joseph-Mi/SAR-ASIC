@@ -176,8 +176,78 @@ def trunk_linearity(out_dir: pathlib.Path = pathlib.Path("build/studies")) -> pa
     return house.save(fig, out_dir / "trunk-linearity.png")
 
 
+
+
+BLOCK_BASELINE = pathlib.Path("studies/block_baseline.txt")
+
+
+def block_table(path: pathlib.Path = BLOCK_BASELINE) -> dict[str, np.ndarray]:
+    rows = []
+    for line in path.read_text().splitlines():
+        f = line.split()
+        if len(f) != 8 or line.startswith("#") or f[0] == "block":
+            continue
+        rows.append([float(x) for x in f])
+    a = np.array(rows)
+    return {"block": a[:, 0], "dnl": a[:, 1], "folded": a[:, 2], "inl": a[:, 3],
+            "grad": a[:, 4], "s1": a[:, 5], "s05": a[:, 6], "load": a[:, 7]}
+
+
+def block_sweep(out_dir: pathlib.Path = pathlib.Path("build/studies")) -> pathlib.Path:
+    """The two failures against each other, over block-interleave granularity.
+
+    Routing DNL is measured from an extraction of each placement; the
+    gradient coefficient is exact arithmetic. They pull opposite ways, so the
+    figure of merit is the gradient the array survives with both charged
+    against one budget.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    d = block_table()
+    fig, (both, merit) = house.canvas(1, 2, size=(12.0, 4.6))
+
+    both.plot(d["block"], -d["dnl"], "o-", color=house.SERIES[1],
+              label="routing DNL, measured (magnitude)")
+    both.axhline(1.0, color=house.BAD, lw=house.BOUND_WIDTH, ls="--")
+    both.text(1.1, 1.06, "a code is lost above this", color=house.BAD,
+              fontsize=house.FONT_SMALL)
+    both.set_xscale("log", base=2)
+    both.set_yscale("log")
+    both.set_xlabel("block size  $B$   (1 = fully interleaved,  1024 = grouped)")
+    both.set_ylabel("routing DNL  [LSB]", color=house.SERIES[1])
+    twin = both.twinx()
+    twin.plot(d["block"], d["grad"], "s--", color=house.SERIES[2],
+              label="gradient DNL per unit $s$")
+    twin.set_yscale("log")
+    twin.grid(False)
+    twin.set_ylabel("gradient DNL per unit of $s$  [LSB]", color=house.SERIES[2])
+    both.set_title("The two failures pull opposite ways")
+    h1, l1 = both.get_legend_handles_labels()
+    h2, l2 = twin.get_legend_handles_labels()
+    both.legend(h1 + h2, l1 + l2, fontsize=house.FONT_SMALL, loc="lower left")
+
+    for key, budget, col in (("s1", "1.0 LSB: a code is lost", house.SERIES[1]),
+                             ("s05", "0.5 LSB: the design budget", house.SERIES[2])):
+        ok = d[key] > 0
+        merit.plot(d["block"][ok], d[key][ok] * 100, "o-", color=col, label=budget)
+        best = int(np.argmax(np.where(ok, d[key], -np.inf)))
+        merit.plot(d["block"][best], d[key][best] * 100, "o", color=col, ms=11,
+                   mfc="none", mew=1.6)
+        merit.annotate(f"best:  B = {int(d['block'][best])},  {d[key][best] * 100:.2f}%",
+                       xy=(d["block"][best], d[key][best] * 100),
+                       xytext=(22, -14), textcoords="offset points", color=col,
+                       fontsize=house.FONT_SMALL,
+                       arrowprops=dict(arrowstyle="->", color=col, lw=house.THIN))
+    merit.set_xscale("log", base=2)
+    merit.set_yscale("log")
+    merit.set_xlabel("block size  $B$")
+    merit.set_ylabel(r"widest end-to-end gradient survived,  $s^*$  [%]")
+    merit.set_title("Both charged against one budget: there is an optimum")
+    merit.legend(fontsize=house.FONT_SMALL)
+    return house.save(fig, out_dir / "block-sweep.png")
+
+
 def main(out_dir: pathlib.Path = pathlib.Path("build/studies")) -> list[pathlib.Path]:
-    return [trunk_model(out_dir), trunk_linearity(out_dir)]
+    return [trunk_model(out_dir), trunk_linearity(out_dir), block_sweep(out_dir)]
 
 
 if __name__ == "__main__":

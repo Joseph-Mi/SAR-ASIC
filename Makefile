@@ -552,6 +552,12 @@ pex-comparator: comparator-layout
 pex-array: array-layout
 	@sh scripts/array-pex.sh
 
+## blocks: sweep block-interleave granularity, extracting every placement
+## 	Writes studies/block_baseline.txt. Each point draws an array and runs
+## 	Magic over it, so this needs the PDK; a few minutes for the ten rows.
+blocks:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):layout:$(STUDY_DIR) $(PYTHON) $(STUDY_DIR)/block_study.py
+
 ## lvs-comparator: device LVS -- Magic extracts, xschem netlists, netgen compares
 lvs-comparator: comparator-layout
 	@OUT=$(BUILD_DIR)/cmp/lvs GDS=$(BUILD_DIR)/layout/strongarm.gds PYTHON=$(PYTHON) sh scripts/comparator-lvs.sh
