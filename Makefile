@@ -365,6 +365,16 @@ corners:
 leakage:
 	@PYTHONPATH=$(TECH_DIR):$(FIG_DIR):$(REF_DIR):$(MODEL_DIR):$(SIM_DIR) $(PYTHON) $(SIM_DIR)/leak_study.py $(ARGS)
 
+## switch-study: regenerate the input switches' drawing study -- commit the diff
+## 	What finger width the input switches are drawn at. Six ngspice decks,
+## 	about five minutes: one per flavour per corner, every width sharing a
+## 	deck because the PDK library costs fifty seconds to load and the
+## 	devices cost nothing. Reports which axes can discriminate and which
+## 	cannot, and carries the strong-inversion control that makes the
+## 	governing rows a measurement rather than the instrument's own slope.
+switch-study:
+	@PYTHONPATH=$(TECH_DIR):$(FIG_DIR):$(REF_DIR):$(MODEL_DIR):$(SIM_DIR) $(PYTHON) $(SIM_DIR)/switch_study.py $(ARGS)
+
 ## thresholds: regenerate the located-threshold table -- commit the diff
 ## 	Where each code transition actually sits, bisected with the real
 ## 	controller. Says what the corner acceptance cannot: how large the error
