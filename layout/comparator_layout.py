@@ -198,6 +198,25 @@ class Device:
         """
         return self.w * self.m * self.nf
 
+    @property
+    def drawn_nf(self) -> int:
+        """Fingers to draw: the netlist's copies folded into its fingers.
+
+        Magic's gencell takes `w` per finger, so a cell of `w` by `nf` is
+        `w * nf` of channel -- measured, by generating w=4/nf=2 and w=2/nf=4
+        and finding both 8 um wide. The netlist's `m` copies are therefore
+        drawable as fingers of one device rather than as `m` placed cells,
+        and that is the better construction twice over: neighbouring fingers
+        share a diffusion, which is 7.38 um2 against 8.74 for the same 8 um
+        and is exactly the junction the "twice the junction a drawn device
+        would have" finding says every bench is missing.
+
+        So the drawn device is deliberately not a copy of the netlist's
+        geometry. It is the same channel with the junctions a real one has,
+        and netgen's parallel reduction is what holds the two together.
+        """
+        return self.m * self.nf
+
 
 def devices_from(netlist: str) -> tuple[Device, ...]:
     """Read the transistors out of a netlist, in the order it declares them."""
@@ -273,7 +292,7 @@ def extents(devices, workdir: pathlib.Path) -> dict:
     So each distinct size is generated once, streamed out, and measured
     flattened -- the same question DRC will ask of it.
     """
-    sizes = sorted({(d.kind, d.w, d.length, d.nf) for d in devices})
+    sizes = sorted({(d.kind, d.w, d.length, d.drawn_nf) for d in devices})
     probe = workdir / "probe.gds"
     lines = ["drc off"]
     for index, (kind, w, length, nf) in enumerate(sizes):
@@ -306,7 +325,7 @@ def extents(devices, workdir: pathlib.Path) -> dict:
         flat = cell.copy(f"flat{index}", deep_copy=True).flatten()
         (lo, hi) = flat.get_bounding_box()
         by_size[key] = (hi[0] - lo[0], hi[1] - lo[1], named[index])
-    return {d.name: by_size[(d.kind, d.w, d.length, d.nf)] for d in devices}
+    return {d.name: by_size[(d.kind, d.w, d.length, d.drawn_nf)] for d in devices}
 
 
 def arrange(devices, sizes, column_budget: float = 0.0) -> dict:
@@ -368,9 +387,11 @@ def tcl(devices, placed, sizes, gap=None, top: str = TOP, out: pathlib.Path = OU
     # placement produced an empty layout and no error.
     lines = ["drc off"]
     cells = {}
-    for index, key in enumerate(sorted({(d.kind, d.w, d.length, d.nf) for d in devices})):
+    for index, key in enumerate(sorted({(d.kind, d.w, d.length, d.drawn_nf) for d in devices})):
         kind, w, length, nf = key
-        cells[key] = sizes[next(d.name for d in devices if (d.kind, d.w, d.length, d.nf) == key)][2]
+        cells[key] = sizes[
+            next(d.name for d in devices if (d.kind, d.w, d.length, d.drawn_nf) == key)
+        ][2]
         lines += [
             f"load seed{index} -silent",
             "box 0 0 0 0",
@@ -456,7 +477,12 @@ def _magic(script: str, path: pathlib.Path) -> str:
     return result.stdout
 
 
-def write(netlist: str, out: pathlib.Path = OUT, workdir: pathlib.Path | None = None):
+def write(
+    netlist: str,
+    out: pathlib.Path = OUT,
+    workdir: pathlib.Path | None = None,
+    top: str = TOP,
+):
     """Run Magic over the emitted script and return what it reported."""
     workdir = pathlib.Path("build/cmp") if workdir is None else workdir
     workdir.mkdir(parents=True, exist_ok=True)
@@ -483,7 +509,7 @@ def write(netlist: str, out: pathlib.Path = OUT, workdir: pathlib.Path | None = 
     nets = {d.name: dict(zip(comparator_route.PORT_ORDER, d.nets, strict=False)) for d in found}
     gap = row_gap(found, nets, comparator_route.TRUNK_PITCH)
     script = workdir / "comparator.tcl"
-    script.write_text(tcl(found, placed, sizes, gap, out=out))
+    script.write_text(tcl(found, placed, sizes, gap, top=top, out=out))
     pdk = pathlib.Path(__import__("os").environ["PDK_ROOT"]) / __import__("os").environ["PDK"]
     for stale in workdir.glob("*.mag"):
         stale.unlink()
@@ -513,7 +539,7 @@ def write(netlist: str, out: pathlib.Path = OUT, workdir: pathlib.Path | None = 
         )
     import gdspy
 
-    written = gdspy.GdsLibrary(infile=str(out)).cells[TOP]
+    written = gdspy.GdsLibrary(infile=str(out)).cells[top]
     if len(written.references) != len(placed):
         raise ValueError(
             f"{len(placed)} devices asked for, {len(written.references)} instances in {out}"

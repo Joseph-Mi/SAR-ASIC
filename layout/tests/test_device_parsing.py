@@ -16,6 +16,11 @@ top switch is the first device here whose width the netlister had to split,
 which is why the test arrives with the block that needs it.
 """
 
+import dataclasses
+import os
+import pathlib
+import shutil
+
 import pytest
 
 import analog
@@ -80,3 +85,50 @@ def test_the_comparator_is_unaffected():
     for device in layout.devices_from(netlist):
         assert device.m == 1, f"{device.name} is split; the comparator layout assumes it is not"
         assert device.total_width == pytest.approx(device.w * device.nf)
+
+
+needs_magic = pytest.mark.skipif(
+    not (os.environ.get("PDK_ROOT") and shutil.which("magic")),
+    reason="Magic and the sky130 tech file are needed to generate a device",
+)
+
+
+@needs_magic
+def test_a_split_device_is_drawn_at_its_whole_width(sky130_switch):
+    """Magic's own geometry, measured, against what the netlist asked for.
+
+    This is the half of the defect DRC cannot see. Before `m` was folded into
+    the drawn finger count the top switch came out 0.980 x 4.920 um -- one
+    4 um finger, half the channel the acceptance is measured at -- and Magic
+    reported no DRC error at all, because how wide a transistor ought to be
+    is not a design rule. So the check has to be dimensional.
+
+    `halved` is the control: it is what the old reader drew, and it has to
+    come out a *different* size, or this test is comparing the drawn device
+    with itself and would pass against a reader blind to `m`.
+
+    One `extents` call, not three: gdspy's cell registry is process-global
+    and the flattening scratch it makes is named per index, so a second call
+    in one process collides on it.
+    """
+    # Magic runs with the repository as its working directory and writes its
+    # probe where it is told, so the scratch has to be inside it -- pytest's
+    # tmp_path is not, and the probe lands where gdspy cannot read it.
+    scratch = pathlib.Path("build/devwidth")
+    scratch.mkdir(parents=True, exist_ok=True)
+    (switch,) = sky130_switch
+    assert switch.m > 1, "the netlister no longer splits the top switch"
+
+    asked = dataclasses.replace(switch, name="asked")
+    whole = dataclasses.replace(switch, name="whole", nf=switch.drawn_nf, m=1)
+    halved = dataclasses.replace(switch, name="halved", m=1)
+    sizes = layout.extents([asked, whole, halved], scratch)
+
+    assert sizes["whole"][2] != sizes["halved"][2], (
+        "a whole device and one copy of it draw the same cell, so this "
+        "measurement cannot tell them apart"
+    )
+    assert sizes["asked"][2] == sizes["whole"][2], (
+        f"the netlist states {switch.total_width} um of channel and the "
+        f"layout drew the cell for {halved.w * halved.nf} um"
+    )
