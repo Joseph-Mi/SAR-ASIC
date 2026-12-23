@@ -709,7 +709,7 @@ Two things that are easy to get wrong:
 ### A measurement has to be able to fail
 
 The recurring defect in this project is not a wrong circuit. It is a
-measurement that cannot report failure, and then reports a pass. Twelve so
+measurement that cannot report failure, and then reports a pass. Fourteen so
 far, and every wrong conclusion the record has had to withdraw traces to one:
 
 | | Why it could not fail |
@@ -726,16 +726,31 @@ far, and every wrong conclusion the record has had to withdraw traces to one:
 | the full-scale bend finding | it named a clock its own instrument has never used -- 225 ns, which is the acceptance's -- so the experiment it asked for had already been run, and the artifact stated `law_clock per corner` without the values, so nothing could check it against its own condition |
 | every sheet-vs-netlist check, through `sheet.calls` | it read the netlist a line at a time, so a device's `+` continuation was invisible -- and every device compared until the top switch has `m=1`, which the editor suppresses, so "absent" and "one" agreed and the parser's blindness to the multiplier could not show |
 | the generator's ordering bench, PMOS side | `Phase(sample=1)` defaults `dac_b` to zero, a word `protocol.first_trial` exists to say the controller never drives, so the margin it reported belongs to a transition that does not occur |
+| `strongarm.boundary`, and so every offset ever measured | it interpolated a separation read at 0.98 of the strobe, where a regenerated latch puts both outputs on a rail -- so the two straddling points came back equal and opposite, the interpolation returned the midpoint of its own bracket, and all 201 draws landed on a 1.6 mV node |
+| `test_a_boundary_is_interpolated_and_not_rounded_to_a_step` | its ramp crossed dead between two points, where the interpolated answer *is* the bracket midpoint -- so bisection satisfied the one test named for telling the two apart |
 
 They do not look alike while you are writing them, and they all look like a
 pass afterwards. What they share is that the quantity reported is a property
 of the instrument rather than of the circuit. So:
 
 - **A bounded search refuses an answer at its bound.** `strongarm.boundary`
-  does, and is the one instrument here that has never lied; `locate` does now.
-  A search that does not bracket converges on whichever end it was walking
-  toward and returns a column of identical numbers -- which reads as a
-  beautifully consistent measurement and is the shape of the window.
+  does, and `locate` does now. A search that does not bracket converges on
+  whichever end it was walking toward and returns a column of identical
+  numbers -- which reads as a beautifully consistent measurement and is the
+  shape of the window.
+  This file called `boundary` "the one instrument here that has never lied",
+  and that was wrong in a way the sentence itself invited: refusing one
+  failure is not evidence against the others. It refused its bound faithfully
+  and was meanwhile reporting its own grid, because the separation it
+  interpolates is read where the latch has railed, so both straddling points
+  come back equal and opposite and the interpolation is the midpoint. A clean
+  refusal at the edges says nothing about the middle.
+- **An interpolation earns its decimals only if the quantity varies between
+  the points.** Interpolating a sign returns the bracket, which is bisection
+  -- correct, and not what six decimals report. `strongarm.informative` is
+  that check, and the rule generalises past this instrument: before trusting
+  a number finer than the grid it came from, show that what was interpolated
+  actually changed across the step.
 - **A bench asserts that its own inputs can disagree with it**, before
   spending the simulation. `straddles` is that check for the designed-block
   benches: each pair must sit either side of a threshold, so the model
