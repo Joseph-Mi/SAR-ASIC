@@ -207,7 +207,11 @@ def test_the_mirrored_pmos_lands_on_the_nmoss_own_terminals():
 @needs_xschem
 def test_the_sheet_declares_exactly_the_blocks_terminals(netlisted):
     """The boundary, in the order an instance of the symbol would wire it."""
-    header = re.search(r"^\*\*\.subckt\s+(?P<name>\S+)\s+(?P<ports>.+)$", netlisted, re.M)
+    # Folded first: this boundary is sixteen ports and does not wrap today, so
+    # the unfolded read agrees with it and cannot fail. The DAC switches'
+    # twenty-five do wrap, which is where that was found.
+    joined = sheet.joined(netlisted)
+    header = re.search(r"^\*\*\.subckt\s+(?P<name>\S+)\s+(?P<ports>.+)$", joined, re.M)
     assert header is not None, "the editor wrote no subcircuit header"
     assert header["name"] == analog.INPUT_SWITCHES_NAME
     assert header["ports"].split() == analog.input_switch_terminals()

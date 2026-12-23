@@ -127,7 +127,7 @@ a live inventory of what is not drawn yet.
 | Phase generator | `sim/analog.py` | `phase_gen.sch` | — |
 | Top switch | `sim/top_switch.py` | `top_switch.sch` | — |
 | Input switches | `sim/input_switches.py` | `input_switches.sch` | — |
-| DAC switches + drivers | `sim/analog.py` | — | — |
+| DAC switches + drivers | `sim/dac_switches.py` | `dac_switches.sch` | — |
 
 **The array.** Branches of binary-weighted units, interleaved so each
 branch's centroid-times-unit-count cancels against its pair. Its schematic
@@ -402,6 +402,7 @@ studies/noise_baseline.txt  unit_baseline.txt
 ```
 sim/analog.py  strongarm.py  cap_array.py  phase_gen.py  top_switch.py
 input_switches.py
+dac_switches.py
 sim/bench.py  devices.py  sweep.py  loop.py  measure.py
 xschem/*.sch  xschem/*.sym
 ```

@@ -211,7 +211,7 @@ percentages in it is the first thing to go stale without anyone noticing.
 | Phase generator | yes | yes | no | - | no | no |
 | Top switch | yes | yes | no | - | no | no |
 | Input switches | yes | yes | no | - | no | no |
-| DAC switches + drivers | yes | no | no | - | no | no |
+| DAC switches + drivers | yes | yes | no | - | no | no |
 
 The sheet that integrates them, `xschem/sar_analog.sch`, keeps its own live
 inventory: `test_nothing_floats_but_the_switches_that_are_not_drawn_yet` names

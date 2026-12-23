@@ -2087,43 +2087,79 @@ Delete each one when it is fixed.
   by 364 ps at the fast corner and 676 ps at the slow one.
 
   **Nothing fails, and what separates them is two independent delays.**
-  Measured on the MSB at every supply and temperature corner, its switches
-  let go 114 to 310 ps before the input switches start turning on. Load those
-  gate lines and the margin is spent: 2 pF leaves 103 ps, 5 pF loses the
-  order by 8 ps, 10 pF by 51 ps -- but a margin is what the off-detectors
+  Measured on the MSB at every supply and temperature corner, against the
+  word the controller actually drives, the reference switch lets go 92.5 to
+  254.4 ps before the input PMOS starts turning on and branch 8's ground
+  switch 136.5 to 359.5 ps, both worst at high supply and cold. The reference
+  side on the heaviest branch governs. A margin is what the off-detectors
   exist to replace, and the generator's first version failed a slowed-line
   test for exactly this before they were put in.
 
-  **"Five picofarads is some twenty times a plausible gate wire" was wrong by
-  a factor of about twenty-five, and it pointed the reader at the wrong
-  thing.** Read out of Magic's own tech file, metal1 is 25.78 aF/um2 of area
-  and 40.57 aF/um of perimeter, so 95 um of micrometre-wide met1 is
-  2.45 + 7.71 = about 10 fF. Five picofarads is therefore some *five hundred*
-  times a plausible gate wire, and the figure implied by "twenty times" --
-  250 fF -- is not a wire anything here would draw. The margin that is thin
-  is against two independent delays skewing over process and temperature,
-  which is a different and much weaker guarantee than one against wire; a
-  reader told to watch the wire would watch the wrong quantity and conclude
-  the block was fine.
+  **The bench that produced the old figures measured a transition the
+  converter never performs, and the correction is 3.06x to 4.14x.**
+  `order()` ran `Phase(sample=1)`, whose `dac_b` defaults to zero, and DD-08
+  forbids zero at exactly that moment -- `protocol.first_trial` is where the
+  word is decided and its docstring says "that is why it is this word and not
+  zero". What the default cost is not a slightly wrong number. With bit 9
+  falling, `bit_n9` *rises*, so the MSB's reference pre-gate is pulled down by
+  two NMOS instead of one and its 90-10% fall goes 80.3 ps to 47.8 ps -- and
+  it is pulled down by the **bus**, 290 ps before the conversion line has
+  arrived at all. Measured at 1.8 V and 27 C: `bit_n9` rises at +86.4 ps after
+  the phase edge, `gp_pre9` falls at +126.2 ps, and `cnv_n` does not rise
+  until +416.0 ps. So the run timed an event triggered by a signal that is not
+  the one the ordering is about, and the gate went off at +422.9 ps against
+  +775.2 ps for the word that is driven: 522.8 ps of margin against 150.3 ps.
+  Over the nine corners the overstatement is 3.06x to 4.14x. Fixed: both
+  sampling phases hold `first_trial`, the conversion phase defaults to it as
+  well so the word is unchanged across the boundary and every pre-gate is
+  pulled by `cnv_n` alone -- the worst case by construction rather than by
+  argument, confirmed by the three word pairs the converter really produces
+  agreeing to 0.4 ps -- every crossing is windowed to the phase with `td`, and
+  an absent crossing is refused rather than defaulted. Mutation-checked:
+  setting the word back to zero fails three tests.
 
-  **And the PMOS half of the figure is a property of a word the controller
-  never drives.** `test_dac_drivers.order()` runs `Phase(sample=1)`, whose
-  `dac_b` defaults to zero -- and `protocol.first_trial`'s own docstring says
-  the word leaving the sample is the MSB branch on VREF "and that is why it
-  is this word and not zero", because DD-08's contract forbids passing
-  through all-ground. With zero, both inputs of the MSB's PMOS pre-gate rise
-  together and two NMOS pull it down; with the word that actually occurs, bit
-  9 stays high and one does. Both premises are confirmed in the code. The
-  margin measured against the real word is reported as 93 to 254 ps against
-  the 384 to 779 this finding used to quote, and the slow case is the only
-  case that occurs, because branch 9's PMOS only has to turn off when the
-  result's bit 9 was one -- and then the first trial word always keeps it
-  high. Those picosecond figures are a subagent's measurement and are not
-  reproduced here yet; the premise is, and the premise is the part that makes
-  the committed number wrong. Re-run `order()` against `first_trial` before
-  quoting either figure, and make the bench state the word it drives -- a
-  default is not a condition, which is the lesson the committed baseline's
-  missing clock column already taught.
+  **The MSB's ground-side margin was never a margin.** `first_trial` holds
+  bit 9 high, so that branch's ground pre-gate is pinned low for the whole
+  sample and its gate line has no edge at all -- the 114 to 310 ps this
+  finding used to quote is that non-event, and it was the *smaller* of the two
+  columns, so the headline came from the transition that does not occur while
+  the one that does sat at 522.8 ps unread. The two happened to land within
+  1.23x of each other, which is why the conclusion survived and the number did
+  not. `GROUND_BRANCH` is derived from the word now, and a test asserts the
+  non-event rather than silently skipping it.
+
+  **And the load bar belonged to a glitch rather than to the order.** 2 pF and
+  5 pF were the mutation, and 5 pF leaves +105.7 ps against the real word and
+  loses nothing; the reference side crosses zero between 17 and 18 pF, about
+  17.3 pF. Which also corrects "five picofarads is some twenty times a
+  plausible gate wire", wrong by about twenty-five: metal1 is 25.78 aF/um2 of
+  area and 40.57 aF/um of perimeter, so 95 um of micrometre-wide met1 is about
+  10 fF, and the losing load is some *seventeen hundred* times a plausible
+  wire. No route loses this. What is thin is the two delays skewing over
+  process and temperature, which is a weaker guarantee than one against wire,
+  and a reader told to watch the wire would watch the wrong quantity.
+
+  **What the correction turned up is a glitch nobody had recorded.** `cnv_n`
+  cannot rise until the conversion line has fallen and the shared taper has
+  run, while the bus changes on the phase edge -- so every branch whose bit
+  goes from one to zero has a window where its NOR sees both inputs low and
+  its switch to ground turns **fully on**. Nine of ten under `first_trial`,
+  staggered by taper depth from +61.5 to +287.3 ps and conducting 424 to
+  457 ps, peaking at 1.010 to 1.017 of the supply. The plates are pulled to
+  about -0.1 V: 599 mV below the sampled level, **613 LSB**. It is harmless,
+  and the measurement says so rather than the argument -- the plates recover
+  to the sampled level with 1.0 uV left, fifty times below what reltol
+  resolves on that node, because during a sample both ends of the array are
+  driven and the charge goes to the sources. The deepest excursion over the
+  nine corners is -115.9 mV at 1.98 V and 125 C, 4.3x clear of the roughly
+  -0.5 V where DD-08 says the junction forward-biases. It is pinned because it
+  was invisible twice over:
+  `test_both_switches_of_every_branch_are_off_while_the_array_samples` reads
+  the *end* of a phase, and its phase 0 has no conversion before it, so
+  neither half of that bench can see a glitch at the start of a sample that
+  follows one. A level read at the end of a phase cannot report an event at
+  its beginning -- the same defect as reading a margin at a clock the
+  instrument never used.
 
   **The fix is the one the generator already made once**: move the conversion
   off-detectors onto the heaviest branch's two real gate lines -- `_still_on`
@@ -2145,6 +2181,58 @@ Delete each one when it is fixed.
   order`, which fails if the margin is eaten *and* if the mechanism changes.
   So a detector that moves onto the gate breaks that test, which is the right
   way for this finding to be deleted.
+
+- **The DAC switches do not fit the free area beside the comparator, and the
+  gap is not close.** The block is drawn and held to its netlist now
+  (`sim/dac_switches.py`, `xschem/dac_switches.sch`), which is the first time
+  its size could be counted rather than guessed: 205 devices, of which 4,095
+  switch fingers and the rest logic, coming to **4,498 um2 of bare drawn
+  device** -- W times L summed over every finger, which is a lower bound on
+  what the transistors occupy and not an estimate of a block.
+
+  **The free region is 3,728.6 um2.** The array leaves one rectangle 59.975 x
+  95.76 = 5,743 um2; the comparator takes 865.6 um2 of it (25.77 x 33.59, per
+  DD-19), and what remains partitions into 3,728.6 um2 above it and 1,149.0
+  um2 beside. Those are two rectangles and not one: **a free area is not a
+  free rectangle**, which is the error `docs/floorplan.md` records making with
+  the array's pitch and DD-19 records making with the capacitor band, and
+  which was made a third time while scoping this block -- 4,898 um2 was quoted
+  as a rectangle and is the sum of the two.
+
+  **Against the only density factor this project has measured, it is short by
+  about eight times.** The comparator is 865.6 um2 of block for 128.7 um2 of
+  device, a factor of 6.726 -- ties, ring, channel and routing. At that
+  factor the DAC block is roughly 30,000 um2, against 3,728.6. Reducing the
+  digital half from 130 um to 110 um would take the free region to 12,152
+  um2, which does not close it either. So this is not a floorplan split to
+  retune; the digital height stays at 130 um and the reserve stays in
+  reserve.
+
+  **What is wrong is the lumped reading, and the layout this block wants is
+  not the comparator's.** A compact block is what matching demands, and these
+  switches match nothing: each branch's switch wants to sit beside that
+  branch's own capacitor columns, so its bottom-plate wire is short and its
+  parasitic scales with its own weight. DD-13 already says where they go --
+  "`dac_b` buffers at the array edge". The strip is 334.88 um wide and the
+  array occupies about 97 of it, so the room is alongside and beneath the
+  array rather than in the rectangle beside the comparator, which is where
+  the drivers' few wide final stages belong. None of that is measured yet,
+  which is exactly why this is a finding: the honest statement is that the
+  one density figure available says a lumped block does not fit, and that
+  nobody has drawn the distributed one.
+
+  **And a construction question sits upstream of the area one.**
+  `layout/device_strap.py` needs `RAIL_WIDTH + RAIL_GAP` = 0.320 + 0.140 =
+  **0.780 um** of diffusion height and refuses anything narrower. `w_unit`
+  and `w_dac_n` are **0.5 um**, so 2,048 of the 4,095 switch fingers have no
+  drawable construction today. Widening the unit past 0.780 would fix that
+  *and* reduce the finger count for the same total width -- but it moves
+  every measured transistor figure in the repository, which is a DD-16-class
+  change and not a layout detail. Decide it with the fingering question the
+  leakage finding leaves open, at M7, from an extracted switch.
+
+  Nothing on the sheet depends on any of this: the schematic is device for
+  device and placement free, and the netlist it is held to has not moved.
 
 - **The reset distribution does not meet max slew.** All 109 of the LibreLane
   run's max-slew violations name `rst_n` or `RESET_B`, at 2.518 ns against a
