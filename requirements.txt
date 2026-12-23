@@ -10,6 +10,26 @@ pytest==8.4.2
 numpy==2.5.2
 ruff==0.16.4
 
+# What the digital job used to go without, and the reason it no longer does:
+# three jobs' worth of tests were skipping there, and for two of the three
+# packages *nothing else in CI ran them at all*. The analog job does not run
+# `make model`, which is the only target that reaches `studies/` and
+# `reference/`, so 17 plot and diagram tests and one `info.yaml` test had
+# never executed anywhere. A skip that no other job covers is not a skip, it
+# is a test that does not exist.
+#
+# Versions match what the container runs, so a figure drawn in CI and a
+# figure drawn at a desk are the same figure.
+#
+# gdspy ships no wheel -- only an sdist -- so this one compiles on the
+# runner against the numpy pinned above. It is the slowest line here and the
+# one to look at first if the install step ever breaks. Its 31 layout tests
+# are *also* run by the analog job inside the image, which is belt and
+# braces rather than the only cover.
+gdspy==1.6.13
+matplotlib==3.11.1
+PyYAML==6.0.3
+
 # Coverage, so "the suite passed" and "the suite reached the code" stop being
 # the same claim. The plugin and the library are pinned separately because the
 # Verilog side is measured by Verilator and merged alongside this one, and a

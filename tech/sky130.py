@@ -228,6 +228,30 @@ LAYOUT_GRID = 0.005
 
 #: Lower-metal routing and the via enclosures used on every side of a landing.
 METAL1_GDS = (68, 20)
+
+#: Metal1's pin and label purposes, mirroring metal2's. A label on the
+#: *drawing* purpose is an annotation and nothing else -- the extraction
+#: reports no port for it -- so naming a net takes a shape on the pin layer
+#: and the text on the label layer, which is what the array already does.
+#: Read from the PDK's own layer properties, where they are spelled
+#: `met1.pin` and `met1.label`.
+#: `m1.5`, metal1's enclosure of an mcon on two adjacent edges. Not li's
+#: enclosure of a licon, which is 0.08 and a different rule for a different
+#: layer -- using that one made a tie strip 0.33 um wide where the channel
+#: it had to fit allowed 0.30.
+METAL1_MCON_ENCLOSURE = 0.06
+
+#: `m1.6`, the smallest metal1 shape the process will draw. The gencell's
+#: own gate pads are 0.29 by 0.23 um -- 0.0667 um2 -- so a device placed
+#: with its gate unconnected violates this twice over, once at each end of
+#: the poly. It is a rule about the drawn shape and not about the net, so
+#: the far pad has to be grown even though nothing will ever connect to it.
+METAL1_MIN_AREA = 0.083
+
+METAL3_PIN_GDS = (70, 16)
+METAL3_LABEL_GDS = (70, 5)
+METAL1_PIN_GDS = (68, 16)
+METAL1_LABEL_GDS = (68, 5)
 VIA1_GDS = (68, 44)
 METAL2_GDS = (69, 20)
 METAL2_LABEL_GDS = (69, 5)
@@ -243,6 +267,11 @@ VIA2_METAL3_ENCLOSURE = 0.065
 #: by m1") and the deck states its only figure, `m1.4a`, for "specific cells".
 METAL1_WIDTH_MIN = 0.14
 METAL1_SPACING = 0.14
+
+#: `m2.1`. Declared when the comparator's router needed a vertical run on
+#: metal2; the array only ever used that layer at a trunk width it derived
+#: from a via's enclosure, which is wider and so never asked what the floor is.
+METAL2_WIDTH_MIN = 0.14
 METAL2_SPACING = 0.14
 MIM_VIA2_SPACING = 0.14
 
@@ -258,6 +287,12 @@ MIM_VIA2_SPACING = 0.14
 #: `VIA3_SIDE` is one number for what the deck states as two, a minimum width
 #: and a maximum length that are both 0.2: a via3 is square by rule, not by
 #: choice, so a single constant is the honest spelling and the pair is checked.
+#: Metal3 under its own name. `MIM_GDS_BOTTOM` is the same layer: met3 is the
+#: MiM's bottom plate *and* an ordinary routing layer, and the array only ever
+#: met it in the first role. One definition, two names, so a reader routing on
+#: it does not have to know about capacitors.
+METAL3_GDS = MIM_GDS_BOTTOM
+
 METAL3_WIDTH_MIN = 0.3
 METAL3_SPACING = 0.3
 METAL4_WIDTH_MIN = 0.3
@@ -620,6 +655,47 @@ LICON_TAP_ENCLOSURE = 0.12
 #: direction); the stricter is the corroborated one, as with `capm.11`.
 VIA1_METAL2_ENCLOSURE = 0.085
 
+#: The rest of the via1 and via2 stacks, for routing above metal1.
+#:
+#: Note what the "2 adjacent edges" rules mean, because reading them as
+#: all-round costs a layout: `via.5a` and `m2.5` require 0.085 on one
+#: horizontal *and* one vertical edge, with `via.4a`/`m2.4`'s 0.055
+#: elsewhere. So the smallest legal landing pad is not 0.15 + 2*0.085 and
+#: not 0.15 + 2*0.055 either -- it is 0.15 + 0.085 + 0.055 a side.
+VIA1_METAL1_ENCLOSURE = 0.055
+VIA1_METAL1_ENCLOSURE_ADJACENT = 0.085
+VIA1_METAL2_ENCLOSURE_MIN = 0.055
+VIA1_SPACING = 0.17
+
+VIA2_SPACING = 0.20
+VIA2_METAL2_ENCLOSURE = 0.04
+VIA2_METAL3_ENCLOSURE_ADJACENT = 0.085
+
+#: `via2.4a`, metal2's enclosure of a via2 on two adjacent edges. Only
+#: Magic states it, and as a difference: `surround v2/m2 45 directional`
+#: against `via2.4`'s 0.04. The klayout deck has no such rule, so reading
+#: only that deck gives 0.04 and a landing pad 0.09 um too small -- which
+#: is exactly the mistake the via1 stack invited and this one repeated.
+VIA2_METAL2_ENCLOSURE_ADJACENT = 0.085
+
+#: Metal3 is coarse next to metal2 -- more than twice the width and spacing
+#: and three times the area -- which is what decides how many trunks fit
+#: over the block rather than any clearance between the rows. Its width and
+#: spacing are declared above, with the MiM that shares the layer, and so
+#: is its minimum area as `METAL3_MIN_AREA`.
+METAL2_MIN_AREA = 0.0676
+
+
+def via1_landing() -> float:
+    """The smallest square metal1 pad a via1 may sit in."""
+    return VIA1_SIDE + VIA1_METAL1_ENCLOSURE + VIA1_METAL1_ENCLOSURE_ADJACENT
+
+
+def via2_landing() -> float:
+    """The smallest square metal2 pad a via2 may sit in."""
+    return VIA2_SIDE + 2 * VIA2_METAL2_ENCLOSURE
+
+
 #: KLayout `li.1`, `li.3`, `li.5` (two adjacent edges) and `li.6`.
 LI_WIDTH_MIN = 0.17
 LI_SPACING = 0.17
@@ -643,6 +719,46 @@ PSDM_TAP_ENCLOSURE = 0.125
 #: must be contacted. A design constraint and not a dimension -- the ring
 #: cannot be a bare tap rectangle with contacts only at its corners.
 TAP_MUST_BE_CONTACTED = True
+
+#: The n-side of the same stack, for a PMOS row's well ring. Every dimension
+#: is the p-side's: `licon.1` and `licon.7` are literally the same rules --
+#: Magic states each twice, once worded for a P-tap and once for an N-tap, at
+#: the same figure -- and nsdm's width, spacing and enclosure of the tap match
+#: psdm's to the digit, the last of them read from the same kind of
+#: `bloat-or` in Magic's layer generation. So the ring is one piece of
+#: geometry with the implant swapped, which is why `rings.py` takes the
+#: implant as an argument rather than carrying two copies.
+NSDM_GDS = (93, 44)
+NSDM_WIDTH_MIN = 0.38
+NSDM_SPACING = 0.38
+NSDM_TAP_ENCLOSURE = 0.125
+
+#: `nwell.1` and `nwell.2a`. The spacing rule reads "merged if less", so two
+#: wells nearer than this are one well and not a violation -- which is what
+#: lets a row of pfets, each carrying its own well from the gencell, come out
+#: as a single well without anything being drawn to join them.
+NWELL_WIDTH_MIN = 0.84
+NWELL_SPACING = 1.27
+
+#: `nwell.4`, "All nwells must contain metal-connected N+ taps". A
+#: containment rule and not a dimension, like `TAP_MUST_BE_CONTACTED`: it is
+#: why a PMOS row's ring is required rather than advisable, and why dropping
+#: the gencell's per-device `guard` obliges us to put one back around the row.
+NWELL_NEEDS_A_TAP = True
+
+#: `diff/tap.10`, how far the well must surround the n+ tap inside it. Only
+#: Magic states it, as a `surround` rather than a spacing. Distinct from
+#: `NSDM_TAP_ENCLOSURE` and larger: the implant hugs the tap, the well has to
+#: contain both. Using the implant's figure for the well is what the first
+#: ring here did, and the rule caught it.
+NWELL_TAP_ENCLOSURE = 0.18
+
+#: `diff/tap.11`, how far a p+ substrate tap must stay from an n-well. Only
+#: Magic states it. It is what decides how far apart two rows of opposite
+#: flavour sit once each has a ring: the gap holds the p-ring, this spacing
+#: and the well's own overhang, and sizing it as a bare well-to-well spacing
+#: put a p-tap 0.045 um *inside* the n-well.
+PTAP_NWELL_SPACING = 0.13
 
 
 def guard_ring_width() -> float:

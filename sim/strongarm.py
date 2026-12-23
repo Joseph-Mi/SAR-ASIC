@@ -35,6 +35,16 @@ NAME = "strongarm"
 #: Terminals, in the order the subcircuit declares them.
 TERMINALS = ("vdd", "vss", "vref", "clk", "inp", "inn", "outp", "outn")
 
+#: Every capacitor this module can emit. They are models of what the block
+#: drives -- the mirror's own decoupling, the integration nodes' load and
+#: whatever the outputs see -- and not one of them is drawn, so LVS cannot
+#: match them and the layout is compared against the devices alone. Named
+#: here, rather than recognised by their leading C, so that a capacitor
+#: this list does not know fails the comparison instead of being dropped by
+#: it. `sim/tests/test_schematic.py` holds the netlist to the list, and
+#: `scripts/comparator-lvs.sh` removes exactly these.
+LOAD_CAPACITORS = ("Cbias", "Cxp", "Cxn", "Coutp", "Coutn")
+
 #: Which way each terminal faces, which the symbol a schematic is drawn
 #: behind has to declare and the netlist itself does not say. The supplies
 #: carry current both ways, the latch's two wires leave, and everything else

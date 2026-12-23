@@ -570,10 +570,23 @@ Two things that are easy to get wrong:
   with `SAR_REQUIRE_TOOLS=1` (root `conftest.py`: a skip fails). Each level
   writes a report under `build/verify/`, which becomes a table on the run's
   summary page and an artifact.
-  The `digital` job still builds its tools on ubuntu-latest -- so it has no
-  PyYAML and no container packages, and a test that imports one has to skip
-  rather than fail there (`pytest.importorskip`); check a new dependency
-  against that job, not against the container, which has everything.
+  The `digital` job builds its tools on ubuntu-latest and installs
+  `requirements.txt`, which now carries `gdspy`, `matplotlib` and `PyYAML`
+  because it did not and that was a coverage hole rather than a saving.
+  `make model` is the only target reaching `studies/` and `reference/`, and
+  only the digital job runs it, so with those packages absent **17 plot and
+  diagram tests and one `info.yaml` test had never executed anywhere in
+  CI**: a skip no other job covers is not a skip, it is a test that does not
+  exist. Cost, measured: about 55 s of plots and one source build of gdspy.
+  What the runner still does not have is the **PDK and the EDA tools**, and
+  nothing puts them there -- so a test needing those must still skip rather
+  than fail (`pytest.importorskip`, the `needs_pdk` mark), and the way to
+  check a new dependency is to run it with `PDK_ROOT=/nonexistent`, not
+  against the container, which has everything. Two failures on one branch
+  came of not doing that: a decorator split from its function left
+  `test_the_declared_area_is_the_klayout_decks` unguarded, and a
+  module-level `import gdspy` turned a skip into a collection error that
+  took the whole target with it.
 - **The expensive measurements are committed artifacts, and a schedule is
   what keeps them honest.** `threshold_baseline.txt` costs six corners of
   closed-loop bisection to produce and half a second to check, so PR CI reads
@@ -799,7 +812,33 @@ Make the divider a clock-enable tick, not a divided clock — one clock domain.
   remain layout work. Folding
   the scalar study's physical-index order into rows preserves the permutation,
   not a proof of cancellation for every gradient direction in the plane.
-- **M7** — Comparator laid out, DRC/LVS clean. Its schematic was generated
+- **M7** — Comparator laid out, DRC/LVS clean. The geometry is generated,
+  from the same netlist the benches measure, and both gates pass: all five
+  DRC decks clean, and netgen matching uniquely at 17 devices and 14 nets
+  with no property errors, in 25.77 x 16.12 um. `make comparator-layout`,
+  `make drc-comparator`, `make lvs-comparator`; the physical contract and
+  the three findings below are in `docs/comparator-layout.md`.
+  Two rows by flavour sharing one ring each (`layout/rings.py`, the array's
+  definition reused rather than copied), the input pair split into two
+  segments each and interleaved ABBA so netgen's parallel reduction is what
+  sums them back, supply ties on metal1, and one metal3 trunk a net --
+  in the channel if the net crosses both rows, outside its own row if it
+  does not, so a row-local net's stubs travel away from the channel.
+  **What this milestone taught, and it is the recurring one:** three
+  defects that every deck but one called clean. A **short is not a DRC
+  error** -- overlapping metal merges into a single polygon, so three
+  joined pairs of nets passed all five decks and only the extraction's net
+  count disagreed, 11 against 14. **Off-grid geometry** was seen by the
+  FEOL deck alone, 46 shapes from two midpoint divisions, while Magic and
+  BEOL passed it. And a **port pin hanging off the end of its own metal**
+  was seen by the pin deck alone. So the gate here is the pair -- all five
+  decks *and* the extraction -- and neither half is evidence without the
+  other. The LVS gate is mutation-checked both ways
+  (`build/cmp/mutate.py`): a bridged trunk and a deleted via2 each fail it.
+  The first short mutation bridged at an x where only one of the two trunks
+  existed and got a clean verdict that was *correct*; a mutation that does
+  not mutate tests nothing, so it now reports the bar it drew.
+  Its schematic was generated
   from the netlist the benches are measured on (`make schematic` ->
   `xschem/strongarm.sch` and its symbol), so what LVS is handed and what M5
   measured cannot be two circuits; `sim/tests/test_schematic.py` netlists the

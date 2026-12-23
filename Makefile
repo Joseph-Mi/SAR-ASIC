@@ -505,7 +505,20 @@ drc-array: array-layout
 lvs-array: array-layout
 	@OUT=$(BUILD_DIR)/lvs GDS=$(BUILD_DIR)/layout/cap_array.gds PYTHON=$(PYTHON) sh scripts/array-lvs.sh
 
-.PHONY: array-layout verify-layout drc-array lvs-array
+## comparator-layout: place the comparator's devices and ring the two rows
+comparator-layout:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/comparator-layout.py
+
+## drc-comparator: all five decks on the comparator layout
+drc-comparator: comparator-layout
+	@sak-drc.sh -b -w $(BUILD_DIR)/cmp/drc $(BUILD_DIR)/layout/strongarm.gds
+
+## lvs-comparator: device LVS -- Magic extracts, xschem netlists, netgen compares
+lvs-comparator: comparator-layout
+	@OUT=$(BUILD_DIR)/cmp/lvs GDS=$(BUILD_DIR)/layout/strongarm.gds PYTHON=$(PYTHON) sh scripts/comparator-lvs.sh
+
+.PHONY: array-layout verify-layout drc-array lvs-array comparator-layout
+.PHONY: drc-comparator lvs-comparator
 
 
 ## check-layout: validate exactly LAYOUT, without generating or modifying it
