@@ -58,6 +58,130 @@ the accuracy rather than any active circuit.
 Authority: **`docs/sar-primer.md`** walks one conversion by hand, at the level
 of charge. Read it second.
 
+### 2.1 Units, branches and trunks -- and why the wiring is a circuit element
+
+Three words get used loosely and mean different things, and the open
+linearity finding is entirely about the third.
+
+A **unit** is one MiM capacitor, 2.0 um square, 9.245 fF. There are 1024 of
+them and they are all identical. That is not a style choice: matching between
+capacitors goes as the square root of area and only *identical* shapes match
+predictably, so a converter that needs a 512:1 ratio builds it from 512 copies
+of one thing rather than from one big plate and one small one. There is no
+"single plate" alternative; a 512x bigger plate would not match its 1x
+neighbour to anything like the required accuracy, because the two would differ
+in edge effects, etch and surroundings. **The distributed array is correct and
+is not in question.**
+
+A **branch** is the set of units belonging to one bit. Branch 9 is 512 units
+wired in parallel, branch 8 is 256, down to branch 0's single unit. Every
+unit's upper plate goes to the shared top plate; a branch is defined by which
+units share a *lower* plate node.
+
+A **trunk** is the metal wire that collects one branch's lower plates into
+that single node and carries it to that branch's switch.
+
+```
+   top plate ──┬───────┬───────┬───────┬───────┬───────┬──────   one isolated node
+               │       │       │       │       │       │
+              ═╪═     ═╪═     ═╪═     ═╪═     ═╪═     ═╪═        identical units
+               │       │       │       │       │       │
+               └───────┴───────┘       └───────┴───────┘
+                  b9 trunk                b8 trunk              one per branch
+                       │                       │
+                   [switch]                [switch]             to VREF or GND
+```
+
+The trunk is drawn as a line, and a line on silicon is a capacitor. It runs
+*past* the top plate for its whole length, so every micrometre of trunk adds
+capacitance between that branch and the top plate -- **in parallel with the
+branch's own units, and therefore part of its weight.** The array's accuracy
+depends on branch 9 being exactly 512 times branch 0, and the trunks are a
+second, uncontrolled contribution to both sides of that ratio.
+
+### 2.2 What monotonic means, and what we measured
+
+An ideal converter's thresholds march upward: raise the input and the code
+never falls. Monotonicity is weaker than accuracy -- a converter can be
+several LSB *wrong* everywhere and still be monotonic, and that is usually
+tolerable, because a constant error is calibrated out. Non-monotonic is a
+different kind of broken: the transfer curve doubles back.
+
+```
+   ideal                            what the array as drawn does
+   code                             code
+   513 |            ___             513 |            ___
+   512 |        ___|                512 |    _______|          <- 512 arrives
+   511 |    ___|                    511 |___|   |                 BEFORE 511 ends
+       |___|                            |       |
+       +----------------- Vin           +----------------- Vin
+            every step up                  thresholds out of order
+```
+
+Measured on the extracted layout: at the mid-scale transition the step is
+**-9.51 fF, or -0.987 LSB, giving DNL = -1.987 LSB.** The sign is the whole
+finding. Turning the MSB on and all nine lower branches off is supposed to
+*add* one LSB of weight; here it subtracts one. Codes around mid-scale
+overlap, so the converter can report a lower code for a higher input, and no
+calibration repairs it, because calibration shifts and scales a curve and
+cannot un-fold one.
+
+Why: per unit, the trunk parasitic runs **0.3757 fF on branch 9 and 0.8568 on
+branch 0**. A one-unit branch still needs its own trunk, so its wiring per
+unit is the worst in the array. The nine lower branches therefore carry
+211.38 fF of trunk capacitance between them against the MSB's 192.37, while
+holding one unit *less* capacitance -- and they outweigh it.
+
+### 2.3 Why spreading out and shielding do not address this
+
+Both are real and both are intact; neither is aimed at this.
+
+**Interleaving** (DD-17) spreads each branch across the die so that a smooth
+process gradient -- one end of the array slightly thicker than the other --
+averages out. It does that, and the measurement does not dispute it. But
+spreading a branch out is exactly what makes its trunk long, so the property
+that defeats the gradient is the property that grows the parasitic. Measured
+against grouped placement through the same extractor: grouped reads **+0.060
+LSB** where interleaved reads -1.987.
+
+**Shielding** (DD-13) puts the top plate on the MiM's upper plate with met3
+beneath it, guard rings around the block, and nothing routed over the array.
+That defends the top plate against *outside* aggressors -- the digital half,
+the clock, the supplies. It cannot help here, for a reason worth stating
+plainly: **this coupling is between the array's own two terminals.** The
+offending capacitance is top plate to bottom plates, which are the signal
+nodes themselves. A shield works by intercepting field lines between a victim
+and a third party; there is no third party. You cannot shield a net from the
+net it is supposed to be measuring.
+
+### 2.4 What needs redesigning, and what does not
+
+**Does not:** the unit capacitor and its size (DD-16), the number of units,
+the use of a distributed array at all, the shielding scheme (DD-13), the
+comparator, the switches, the controller, and every result measured through
+the schematic -- none of which this touches.
+
+**Does:** the trunk routing, and possibly the placement that forces it.
+Three candidates, in `docs/array-layout.md` with the numbers:
+
+1. **Equalise the trunks** and keep interleaving. Add dummy trunk segments so
+   every branch presents the same wire length per unit, the same way the
+   placement already equalises the gradient. Keeps both properties; costs
+   routing channel.
+2. **Group the array.** Measured monotonic, and trades back the gradient
+   immunity DD-17 bought. Nothing in this repository has measured sky130's
+   actual gradient over 274 um, so this is a bet on an unmeasured quantity.
+3. **Hybrid** -- interleave the top branches, where the gradient study says
+   the amplification lives, and group the rest, where this measurement says
+   the routing cost is worst.
+
+The decision wants one more measurement before it is taken, and it is the one
+nobody has: how large sky130's capacitance gradient actually is across this
+array. Until that exists, option 1 is the only one that does not require
+choosing which of two unquantified risks to accept.
+
+Authority: **`docs/array-layout.md`**, section "What the extraction reads".
+
 ---
 
 ## 3. The decisions, grouped
