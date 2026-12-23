@@ -295,6 +295,40 @@ def _parameters(text: str) -> dict[str, str]:
     return dict(pair.split("=", 1) for pair in text.split())
 
 
+def joined(netlist: str) -> str:
+    """Fold SPICE continuation lines onto the line they continue.
+
+    A line whose first non-blank character is `+` is not a line: it is the
+    rest of the one above it. The PDK's FET symbols emit their parameters
+    that way -- `nfet_01v8.sym`'s `format` is four lines joined by `+` --
+    so a device's tail arrives as `+ sd=0 mult=2 m=2`.
+
+    Every parse here used to read the netlist a line at a time, which made
+    that tail invisible. What it hid is the **multiplier**: `calls` reported
+    `m=None` for a device whose sheet says `m=2`, and the LVS scripts
+    filtered the continuation away before netgen ever saw it, so an 8 um
+    layout was compared against a 4 um schematic and the gate called the
+    difference a property error on the *layout*.
+
+    Nothing caught it for the reason the project's own table keeps
+    collecting: every device compared until now has `m=1`, which the editor
+    suppresses, so "absent" and "one" agreed and the check could not fail.
+    The multiplier is the same quantity whose absence made a 512-unit
+    reference switch netlist as a single transistor (M3 Step 6) -- the
+    defect was known, and this is a second road to it.
+
+    **And it was already fixed, in one of the three parsers.** `compared`
+    has folded continuations since it was written, and its own comment says
+    exactly this: a parse that reads lines "reads a truncated geometry
+    without noticing". `calls` and `elements` did not. So this is the
+    project's own named failure -- a fix applied to one of several callers,
+    where "the test for it is that there is only one definition to fix" --
+    and the answer is that this function is that definition now, and the
+    only caller of the regex.
+    """
+    return CONTINUED.sub(" ", netlist)
+
+
 def calls(netlist: str) -> dict[str, Call]:
     """Every PDK device instance in a netlist, by name.
 
@@ -304,7 +338,7 @@ def calls(netlist: str) -> dict[str, Call]:
     draws do not agree about it.
     """
     found: dict[str, Call] = {}
-    for call in CALL.finditer(netlist):
+    for call in CALL.finditer(joined(netlist)):
         *nets, model = call["fields"].split()
         names = NETS.get(len(nets))
         if names is None:
@@ -352,8 +386,8 @@ def compared(netlist: str) -> dict[str, tuple]:
     # The continuations first: the editor wraps a device line at a width of
     # its own, and a parse that reads lines reads a truncated geometry
     # without noticing -- which comes out as every device differing, not as
-    # an error.
-    netlist = CONTINUED.sub(" ", netlist)
+    # an error. Through `joined`, which is the one place that knows how.
+    netlist = joined(netlist)
     for name, call in calls(netlist).items():
         geometry = dict(call.parameters)
         geometry.setdefault(COPIES, ONE)
@@ -362,7 +396,7 @@ def compared(netlist: str) -> dict[str, tuple]:
             tuple(call.nets.values()),
             {key: _number(value) for key, value in geometry.items()},
         )
-    for line in CONTINUED.sub(" ", netlist).splitlines():
+    for line in netlist.splitlines():
         if (cap := CAP.match(line)) is not None:
             found[f"C{cap['name']}"] = ((cap["plus"], cap["minus"]), _number(cap["value"]))
     return found
@@ -386,7 +420,7 @@ def elements(netlist: str) -> dict[str, Element]:
             attributes=f"name={name} {drawn}",
             nets=dict(call.nets),
         )
-    for line in netlist.splitlines():
+    for line in joined(netlist).splitlines():
         if (cap := CAP.match(line)) is not None:
             found[f"C{cap['name']}"] = Element(
                 symbol=CAPACITOR,

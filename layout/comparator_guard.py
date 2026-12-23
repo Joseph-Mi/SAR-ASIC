@@ -70,9 +70,21 @@ def row_extent(arranged, centres, sizes, kind):
 
 
 def add_rings(top, arranged, centres, sizes) -> dict:
-    """Draw both rings, and the p-row's well. Returns what was drawn."""
+    """Draw a ring per row the block has, and the p-row's well.
+
+    Per row that is *there*: a block of one flavour has no row for the other,
+    and the comparator -- which has both -- could afford to assume the pair.
+    `row_extent` raises on an absent row rather than returning an empty one,
+    which is the right refusal and is why this reads the rows off the
+    placement instead of being told them.
+
+    Returns what was drawn, keyed by row.
+    """
+    present = {row for row, _ in arranged.values()}
     drawn = {}
     for kind, flavour in (("n", rings.PSUB), ("p", rings.NWELL)):
+        if kind not in present:
+            continue
         x0, y0, x1, y1 = row_extent(arranged, centres, sizes, kind)
         inner = CLEARANCE + flavour.width / 2
         centre = (

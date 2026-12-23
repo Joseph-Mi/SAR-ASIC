@@ -75,6 +75,13 @@ EDGE_CHANNEL = 0.3
 #: The order a sky130 FET subcircuit states its terminals in.
 PORT_ORDER = ("D", "G", "S", "B")
 
+#: The ports a rail tie can land on. Not the bulk: a device's body reaches
+#: its supply through the row's guard ring, so a block whose only supply net
+#: is a bulk connection has nothing for `tie_supplies` to do and is not
+#: broken. Named once because the caller has to ask the same question to
+#: know whether an empty result is a failure or a fact about the block.
+TIED_PORTS = ("D", "S")
+
 
 def terminals(library, top: str, placed, cells) -> dict:
     """Absolute position of every device terminal.
@@ -233,7 +240,7 @@ def tie_supplies(top, arranged, centres, sizes, found, nets, rails, pads) -> dic
     half = TIE_WIDTH / 2
     for name, (kind, _) in arranged.items():
         supply = SUPPLY[kind]
-        for port in ("D", "S"):
+        for port in TIED_PORTS:
             if nets[name].get(port) != supply:
                 continue
             x, y = found[(name, port)]

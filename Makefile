@@ -533,8 +533,21 @@ drc-comparator: comparator-layout
 lvs-comparator: comparator-layout
 	@OUT=$(BUILD_DIR)/cmp/lvs GDS=$(BUILD_DIR)/layout/strongarm.gds PYTHON=$(PYTHON) sh scripts/comparator-lvs.sh
 
+## top-switch-layout: draw the sampling top switch as one 8 um finger
+top-switch-layout:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/top-switch-layout.py
+
+## drc-top-switch: all five decks on the top switch block
+drc-top-switch: top-switch-layout
+	@sak-drc.sh -b -w $(BUILD_DIR)/topsw/drc $(BUILD_DIR)/layout/top_switch.gds
+
+## lvs-top-switch: device LVS -- Magic extracts, xschem netlists, netgen compares
+lvs-top-switch: top-switch-layout
+	@OUT=$(BUILD_DIR)/topsw/lvs GDS=$(BUILD_DIR)/layout/top_switch.gds PYTHON=$(PYTHON) sh scripts/top-switch-lvs.sh
+
 .PHONY: array-layout verify-layout drc-array lvs-array comparator-layout
 .PHONY: drc-comparator lvs-comparator
+.PHONY: top-switch-layout drc-top-switch lvs-top-switch
 
 
 ## check-layout: validate exactly LAYOUT, without generating or modifying it

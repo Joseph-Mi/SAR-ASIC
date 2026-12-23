@@ -33,6 +33,7 @@ Two things about the generator, both measured rather than assumed:
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import pathlib
 import re
 import subprocess
@@ -160,7 +161,20 @@ _DEVICE = re.compile(
 
 @dataclasses.dataclass(frozen=True)
 class Device:
-    """One transistor, as the netlist states it."""
+    """One transistor, as the netlist states it.
+
+    `m` is here because leaving it out is the same defect that once made a
+    512-unit reference switch netlist as one unit (M3 Step 6). The PDK's
+    wrappers take `mult` only to scale their mismatch term; SPICE's own `m`
+    makes the copies, so a device too wide for the models comes back as
+    `W=4 ... mult=2 m=2` and *is* 8 um. A reader that takes `W` alone draws
+    half of it, and draws it DRC-clean and LVS-clean against a netlist it
+    has silently halved on both sides.
+
+    It cost nothing in the comparator, where every device is `m=1`, which is
+    exactly why it survived there to be found here: the top switch is the
+    first device in this project whose width the netlister had to split.
+    """
 
     name: str
     kind: str
@@ -168,10 +182,67 @@ class Device:
     length: float
     nf: int
     nets: tuple[str, ...]
+    m: int = 1
+    #: How many fingers to draw, when the layout has decided. `None` means
+    #: take the netlist's own structure. This is a *policy* field and not a
+    #: reading of the netlist: how a device is split for the model's width
+    #: bins and how it is best drawn are different questions, and the
+    #: netlister answers only the first. The top switch is the case -- it
+    #: netlists as two 4 um copies because `W_FINGER_MAX` is 5.0, and the
+    #: model's L=0.15 cards actually bin width at 0.42/1/3/5/7/1010 um, so
+    #: one 8 um device is legal to simulate and measures 173 ohm against the
+    #: split 181 at tt. Drawing it whole also leaves bare D/G/S ports, where
+    #: any fingered cell needs its alternating diffusions strapped.
+    fingers: int | None = None
 
     @property
     def model(self) -> str:
         return f"sky130_fd_pr__{self.kind}fet_01v8"
+
+    @property
+    def total_width(self) -> float:
+        """Every micrometre of channel this element carries.
+
+        `W` is the *total* width and `nf` subdivides it -- measured, not
+        assumed: at a fixed W=12 the drain current moves 0.8% between nf=1
+        and nf=3 (1.47339 to 1.46102 mA), where a per-finger reading would
+        predict three times. `m` is the one that multiplies, so this is
+        `w * m` and `nf` does not appear.
+
+        Worth stating because the drawing convention is the opposite one.
+        """
+        return self.w * self.m
+
+    @property
+    def drawn_fingers(self) -> int:
+        """Fingers to draw: the netlist's copies folded into its fingers.
+
+        Magic's gencell is the other convention -- there `w` is per finger
+        and a cell of `w` by `nf` is `w * nf` of channel, measured by
+        generating w=4/nf=2 and w=2/nf=4 and finding both 8 um wide. So the
+        netlist's `m` copies become fingers of one device rather than `m`
+        placed cells, which is the better construction twice over:
+        neighbouring fingers share a diffusion, 7.38 um2 against 8.74 for
+        the same 8 um, and that shared junction is exactly what the "twice
+        the junction a drawn device would have" finding says every bench is
+        missing.
+
+        The drawn device is therefore deliberately not a copy of the
+        netlist's geometry. It is the same channel with the junctions a real
+        one has, and netgen's parallel reduction holds the two together.
+        """
+        return self.m * self.nf if self.fingers is None else self.fingers
+
+    @property
+    def finger_width(self) -> float:
+        """What Magic must be given as `w`, which is not what SPICE calls W.
+
+        The two conventions are opposite and spelled with the same letter,
+        so the conversion lives here rather than at each call site. Handing
+        Magic the netlist's `W` directly draws `nf` times too much channel,
+        and draws it DRC-clean.
+        """
+        return self.total_width / self.drawn_fingers
 
 
 def devices_from(netlist: str) -> tuple[Device, ...]:
@@ -190,6 +261,7 @@ def devices_from(netlist: str) -> tuple[Device, ...]:
                 length=float(params["L"]),
                 nf=int(params.get("nf", 1)),
                 nets=tuple(match["nets"].split()),
+                m=int(params.get("m", 1)),
             )
         )
     if not found:
@@ -234,6 +306,11 @@ def interleave(names) -> list:
     return [first[0], second[0], second[1], first[1]]
 
 
+#: Serial number for the throwaway flattened cells `extents` measures, so
+#: that two calls in one process do not collide in gdspy's global registry.
+_FLAT = itertools.count()
+
+
 def extents(devices, workdir: pathlib.Path) -> dict:
     """How big each device actually is, measured off its own geometry.
 
@@ -247,7 +324,7 @@ def extents(devices, workdir: pathlib.Path) -> dict:
     So each distinct size is generated once, streamed out, and measured
     flattened -- the same question DRC will ask of it.
     """
-    sizes = sorted({(d.kind, d.w, d.length, d.nf) for d in devices})
+    sizes = sorted({(d.kind, d.finger_width, d.length, d.drawn_fingers) for d in devices})
     probe = workdir / "probe.gds"
     lines = ["drc off"]
     for index, (kind, w, length, nf) in enumerate(sizes):
@@ -277,10 +354,14 @@ def extents(devices, workdir: pathlib.Path) -> dict:
     by_size = {}
     for index, key in enumerate(sizes):
         cell = library.cells[named[index]]
-        flat = cell.copy(f"flat{index}", deep_copy=True).flatten()
+        # Unique per call, not per index: gdspy keeps a process-global cell
+        # registry, so a second `extents` in one process collided on
+        # `flat0` -- which two tests, or two blocks generated by one script,
+        # reach immediately.
+        flat = cell.copy(f"flat{next(_FLAT)}", deep_copy=True).flatten()
         (lo, hi) = flat.get_bounding_box()
         by_size[key] = (hi[0] - lo[0], hi[1] - lo[1], named[index])
-    return {d.name: by_size[(d.kind, d.w, d.length, d.nf)] for d in devices}
+    return {d.name: by_size[(d.kind, d.finger_width, d.length, d.drawn_fingers)] for d in devices}
 
 
 def arrange(devices, sizes, column_budget: float = 0.0) -> dict:
@@ -342,9 +423,17 @@ def tcl(devices, placed, sizes, gap=None, top: str = TOP, out: pathlib.Path = OU
     # placement produced an empty layout and no error.
     lines = ["drc off"]
     cells = {}
-    for index, key in enumerate(sorted({(d.kind, d.w, d.length, d.nf) for d in devices})):
+    for index, key in enumerate(
+        sorted({(d.kind, d.finger_width, d.length, d.drawn_fingers) for d in devices})
+    ):
         kind, w, length, nf = key
-        cells[key] = sizes[next(d.name for d in devices if (d.kind, d.w, d.length, d.nf) == key)][2]
+        cells[key] = sizes[
+            next(
+                d.name
+                for d in devices
+                if (d.kind, d.finger_width, d.length, d.drawn_fingers) == key
+            )
+        ][2]
         lines += [
             f"load seed{index} -silent",
             "box 0 0 0 0",
@@ -430,12 +519,22 @@ def _magic(script: str, path: pathlib.Path) -> str:
     return result.stdout
 
 
-def write(netlist: str, out: pathlib.Path = OUT, workdir: pathlib.Path | None = None):
+def write(
+    netlist: str,
+    out: pathlib.Path = OUT,
+    workdir: pathlib.Path | None = None,
+    top: str = TOP,
+    devices=None,
+):
     """Run Magic over the emitted script and return what it reported."""
     workdir = pathlib.Path("build/cmp") if workdir is None else workdir
     workdir.mkdir(parents=True, exist_ok=True)
     out.parent.mkdir(parents=True, exist_ok=True)
-    found = segments(devices_from(netlist))
+    # The caller may hand in devices it has already made a drawing decision
+    # about -- a finger count, say, which the netlist cannot state because
+    # how a device is binned for the models and how it is best drawn are
+    # different questions. Default is to read the netlist and decide nothing.
+    found = segments(devices_from(netlist) if devices is None else devices)
     sizes = extents(found, workdir)
     # One column per stub that leaves the block: three per device, less
     # the supply terminals, which reach their rail on metal1 and never
@@ -457,7 +556,7 @@ def write(netlist: str, out: pathlib.Path = OUT, workdir: pathlib.Path | None = 
     nets = {d.name: dict(zip(comparator_route.PORT_ORDER, d.nets, strict=False)) for d in found}
     gap = row_gap(found, nets, comparator_route.TRUNK_PITCH)
     script = workdir / "comparator.tcl"
-    script.write_text(tcl(found, placed, sizes, gap, out=out))
+    script.write_text(tcl(found, placed, sizes, gap, top=top, out=out))
     pdk = pathlib.Path(__import__("os").environ["PDK_ROOT"]) / __import__("os").environ["PDK"]
     for stale in workdir.glob("*.mag"):
         stale.unlink()
@@ -487,7 +586,7 @@ def write(netlist: str, out: pathlib.Path = OUT, workdir: pathlib.Path | None = 
         )
     import gdspy
 
-    written = gdspy.GdsLibrary(infile=str(out)).cells[TOP]
+    written = gdspy.GdsLibrary(infile=str(out)).cells[top]
     if len(written.references) != len(placed):
         raise ValueError(
             f"{len(placed)} devices asked for, {len(written.references)} instances in {out}"

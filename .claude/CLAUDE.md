@@ -709,7 +709,7 @@ Two things that are easy to get wrong:
 ### A measurement has to be able to fail
 
 The recurring defect in this project is not a wrong circuit. It is a
-measurement that cannot report failure, and then reports a pass. Ten so
+measurement that cannot report failure, and then reports a pass. Twelve so
 far, and every wrong conclusion the record has had to withdraw traces to one:
 
 | | Why it could not fail |
@@ -724,6 +724,8 @@ far, and every wrong conclusion the record has had to withdraw traces to one:
 | `test_a_mim_unit_is_the_smallest_drawable_square` | it compared `Mim`'s default side against the constant that default is derived from, so the size was never under test -- and the name asserted a floor the process does not state |
 | the MiM area search, first version | `[^"]` matches newlines, so it joined two distant quotes through 116 lines of unrelated rules and reported a MiM area rule the deck does not have |
 | the full-scale bend finding | it named a clock its own instrument has never used -- 225 ns, which is the acceptance's -- so the experiment it asked for had already been run, and the artifact stated `law_clock per corner` without the values, so nothing could check it against its own condition |
+| every sheet-vs-netlist check, through `sheet.calls` | it read the netlist a line at a time, so a device's `+` continuation was invisible -- and every device compared until the top switch has `m=1`, which the editor suppresses, so "absent" and "one" agreed and the parser's blindness to the multiplier could not show |
+| the generator's ordering bench, PMOS side | `Phase(sample=1)` defaults `dac_b` to zero, a word `protocol.first_trial` exists to say the controller never drives, so the margin it reported belongs to a transition that does not occur |
 
 They do not look alike while you are writing them, and they all look like a
 pass afterwards. What they share is that the quantity reported is a property
@@ -1809,13 +1811,39 @@ Delete each one when it is fixed.
   **What the split actually decides is each finger's width, and that is worth
   twelvefold.** Per micrometre, leakage climbs to a peak at about 5 um and
   then falls to a plateau above 7 um: 0.052 at W_MIN, 0.198 at 4.9 um, 0.016
-  from 7.1 um out to 20. `W_FINGER_MAX` is 5.0, so every finger the netlister
-  makes lands on or just under that peak, and the same switch drawn as one
-  device would sit on the plateau -- 11.6x less at tt and 18.4x less at
-  ff/125. The bands are continuous at their edges, so this is a modelled
-  dependence and not a binning seam: the steps across 2.9/3.1, 4.9/5.1 and
-  6.9/7.1 are 1.047x, 0.875x and 0.891x, and the whole collapse happens
-  inside the 5-7 um band.
+  from 7.1 um out to 20. The same switch drawn as one device would sit on the
+  plateau -- 11.6x less at tt and 18.4x less at ff/125.
+
+  **Two things this paragraph claimed are now measured to be false, and both
+  were load-bearing.** It said `W_FINGER_MAX` is 5.0 "so every finger the
+  netlister makes lands on or just under that peak". Counted out of the
+  netlist, across every PDK device in the block: 98 lines at 0.5 um per
+  finger and 50 at 1.0, against 7 at 4.571 and 9 at 4.923 -- about 4200 of
+  4500 unit devices sit at the *bottom* of the curve, not the peak.
+  `Sky130._instance` computes its finger count from the *per-unit* width, so
+  an input or DAC switch of 512 units netlists as 512 single-finger devices
+  of 0.5 um and the rule never engages. The only devices it splits are the
+  top switch and the driver taper stages -- which is what the 4.923 um lines
+  are. So this axis is about the top switch and the drivers, and about
+  nothing else in the block.
+
+  And it said the bands "are continuous at their edges, so this is a modelled
+  dependence and not a binning seam". That reasoning is backwards:
+  continuity at a seam is what a binned extraction *enforces*, so it is
+  evidence of stitching rather than against it. The tell is elsewhere, and it
+  is decisive -- read from the PDK, the L=0.15 cards bin width at
+  0.42/1/3/5/7/1010 um, and `vth` has a minimum at exactly 4.90 um, the last
+  grid point below a bin edge, with `dvth/dW` negative in [3,5], positive in
+  [5,7] and zero in [7,1010]. Three adjacent bins, three signs, at all four
+  corners. No physical width effect knows where a model's bins are. The
+  control is that `Ron*W` over the same devices in the same solve runs
+  smooth and monotonic through all five bins with no feature at 5 um at all:
+  a device property that moves the off state 12x and leaves the on state's
+  trend untouched is not a device property.
+
+  So the twelvefold is a fit artifact and is unavailable. **The conclusion
+  below was right and its reason was not**, which is the part that matters,
+  because the reason is what a future reader would have reused.
 
   **Do not spend it.** It would take the hot-corner margin below from 1.5x to
   about 28x and retire the thinnest axis of the size decision, which is
@@ -2032,8 +2060,10 @@ Delete each one when it is fixed.
   and is flat); not the DAC step into the marginal trial nor the time
   constants it needs (512 and 768 need more of both and are flat); not the
   reference load at the decision (1023 is the largest and is flat); and not
-  the device sizing (branch 7's switch fingers at 4.923 um, as branches 6, 8
-  and 9 do). A denser sweep is what would say how many such codes there are;
+  the device sizing (branch 7's *driver* final stage has fingers at 4.923 um,
+  as branches 6, 8 and 9 do -- the switch itself is `W=0.5 m=128` and is not
+  fingered at all, so the sentence named the wrong device; the elimination
+  stands, because the drivers really are uniform). A denser sweep is what would say how many such codes there are;
   until then the deviant set cannot be characterised, which is the reason the
   coverage fix below is a family and not this code.
 
@@ -2058,13 +2088,42 @@ Delete each one when it is fixed.
 
   **Nothing fails, and what separates them is two independent delays.**
   Measured on the MSB at every supply and temperature corner, its switches
-  let go 114 to 310 ps before the input switches start turning on, and 384
-  to 779 ps on the PMOS side. Load those gate lines and the margin is spent:
-  2 pF leaves 103 ps, 5 pF loses the order by 8 ps, 10 pF by 51 ps. Five
-  picofarads is some twenty times a plausible gate wire, which is why this is
-  a margin rather than a defect -- but a margin is what the off-detectors
+  let go 114 to 310 ps before the input switches start turning on. Load those
+  gate lines and the margin is spent: 2 pF leaves 103 ps, 5 pF loses the
+  order by 8 ps, 10 pF by 51 ps -- but a margin is what the off-detectors
   exist to replace, and the generator's first version failed a slowed-line
   test for exactly this before they were put in.
+
+  **"Five picofarads is some twenty times a plausible gate wire" was wrong by
+  a factor of about twenty-five, and it pointed the reader at the wrong
+  thing.** Read out of Magic's own tech file, metal1 is 25.78 aF/um2 of area
+  and 40.57 aF/um of perimeter, so 95 um of micrometre-wide met1 is
+  2.45 + 7.71 = about 10 fF. Five picofarads is therefore some *five hundred*
+  times a plausible gate wire, and the figure implied by "twenty times" --
+  250 fF -- is not a wire anything here would draw. The margin that is thin
+  is against two independent delays skewing over process and temperature,
+  which is a different and much weaker guarantee than one against wire; a
+  reader told to watch the wire would watch the wrong quantity and conclude
+  the block was fine.
+
+  **And the PMOS half of the figure is a property of a word the controller
+  never drives.** `test_dac_drivers.order()` runs `Phase(sample=1)`, whose
+  `dac_b` defaults to zero -- and `protocol.first_trial`'s own docstring says
+  the word leaving the sample is the MSB branch on VREF "and that is why it
+  is this word and not zero", because DD-08's contract forbids passing
+  through all-ground. With zero, both inputs of the MSB's PMOS pre-gate rise
+  together and two NMOS pull it down; with the word that actually occurs, bit
+  9 stays high and one does. Both premises are confirmed in the code. The
+  margin measured against the real word is reported as 93 to 254 ps against
+  the 384 to 779 this finding used to quote, and the slow case is the only
+  case that occurs, because branch 9's PMOS only has to turn off when the
+  result's bit 9 was one -- and then the first trial word always keeps it
+  high. Those picosecond figures are a subagent's measurement and are not
+  reproduced here yet; the premise is, and the premise is the part that makes
+  the committed number wrong. Re-run `order()` against `first_trial` before
+  quoting either figure, and make the bench state the word it drives -- a
+  default is not a condition, which is the lesson the committed baseline's
+  missing clock column already taught.
 
   **The fix is the one the generator already made once**: move the conversion
   off-detectors onto the heaviest branch's two real gate lines -- `_still_on`

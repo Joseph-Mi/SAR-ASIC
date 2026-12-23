@@ -293,3 +293,55 @@ def test_no_two_names_sit_on_one_point():
     if not schematic.SHEET.exists():
         pytest.skip(f"{schematic.SHEET.name} not drawn yet")
     assert sheet.stacked(schematic.SHEET.read_text()) == {}
+
+
+#: One device as the PDK's own FET symbol spells it, tail and all. The
+#: `format` of `nfet_01v8.sym` is four lines joined by `+`, so this is the
+#: shape every sheet in this repository netlists to -- inline, because the
+#: literal and what it should parse to are one fact.
+CONTINUED = """.subckt top_switch top phi_top vcm vss
+Xtop top phi_top vcm vss sky130_fd_pr__nfet_01v8 L=0.15 W=4 nf=1 sa=0 sb=0
++ sd=0 mult=2 m=2
+.ends
+"""
+
+
+def test_a_devices_tail_is_not_dropped_at_a_continuation() -> None:
+    """A `+` line is not a line, it is the rest of the one above it.
+
+    Every parse here read the netlist a line at a time, so a device's tail
+    was invisible. What that hid is the **multiplier**: `calls` reported no
+    `m` at all for a device whose sheet says `m=2`, and the LVS scripts
+    filtered the continuation away before netgen saw it -- so an 8 um layout
+    was compared against a 4 um schematic and the gate blamed the layout.
+
+    It could not fail until now because every device compared so far has
+    `m=1`, which the editor suppresses: "absent" and "one" agreed, so the
+    check passed by not being able to tell. The multiplier is the same
+    quantity whose absence made a 512-unit reference switch netlist as a
+    single transistor (M3 Step 6) -- a known defect reached by a new road.
+    """
+    call = sheet.calls(CONTINUED)["top"]
+    assert call.parameters["m"] == "2", "the multiplier is on the continuation line"
+    assert call.parameters["mult"] == "2", "and so is the mismatch scaling"
+    assert call.parameters["sd"] == "0"
+    # The head of the line still parses, so folding did not cost anything.
+    assert call.parameters["W"] == "4"
+    assert call.nets["D"] == "top"
+
+
+def test_the_fold_is_what_finds_the_multiplier() -> None:
+    """The control: unfolded, the same text yields no multiplier at all.
+
+    Without this row the test above is indistinguishable from a parser that
+    was always right, which is the shape this project has believed before.
+    """
+    unfolded = [ln for ln in CONTINUED.splitlines() if ln[:1] == "X"]
+    assert "m=2" not in unfolded[0], "the tail is genuinely on the other line"
+    assert sheet.calls("\n".join(unfolded))["top"].parameters.get("m") is None
+
+
+def test_folding_leaves_an_ordinary_netlist_alone() -> None:
+    """A netlist with no continuation must come through unchanged."""
+    plain = "Xa d g s b sky130_fd_pr__nfet_01v8 L=0.15 W=4 nf=1 m=1\n"
+    assert sheet.joined(plain) == plain

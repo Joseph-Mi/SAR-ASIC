@@ -42,6 +42,11 @@ import sheet
 out, block = pathlib.Path(sys.argv[1]), sys.argv[2]
 text = sheet.netlist(f"{block}.sch", out / "wd")
 text = text.replace("**.subckt", ".subckt").replace("**.ends", ".ends")
+# Fold continuations BEFORE filtering by first character, or a device's
+# tail is dropped: the PDK FET symbol's format spills `sd mult m` onto a
+# `+` line, and filtering first compared an 8 um layout against a 4 um
+# schematic. The multiplier is exactly the quantity M3 Step 6 lost.
+text = sheet.joined(text)
 body = [ln for ln in text.splitlines() if ln[:1] in ("X", "M", "C")]
 import strongarm
 
