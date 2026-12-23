@@ -69,7 +69,45 @@ def test_the_multiplier_is_read_from_the_line():
     line = "Xwide d g s b sky130_fd_pr__nfet_01v8 L=0.15 W=4 nf=3 ad=1.16 as=1.16 mult=2 m=2"
     (device,) = layout.devices_from(line)
     assert (device.w, device.nf, device.m) == (4.0, 3, 2)
-    assert device.total_width == pytest.approx(24.0)
+    # 8 um, not 24: `W` is the total and `nf` subdivides it, so only `m`
+    # multiplies. The first version of this test asserted 24 -- the drawing
+    # convention applied to a netlist -- and passed, which is how a wrong
+    # statement in a committed test comes to be believed.
+    assert device.total_width == pytest.approx(8.0)
+    # The geometry carries that same channel the other way round: six fingers
+    # of 1.333 um is 8 um, because Magic's `w` is per finger.
+    assert device.drawn_fingers == 6
+    assert device.finger_width * device.drawn_fingers == pytest.approx(device.total_width)
+
+
+def test_the_two_width_conventions_are_opposite():
+    """SPICE's W against Magic's w, which are not the same quantity.
+
+    Measured rather than recalled. In ngspice at a fixed W=12 the drain
+    current moves 0.8% between nf=1 and nf=3 (1.47339 to 1.46102 mA), so W is
+    the whole channel; in Magic a cell of w=4 by nf=2 measures 8 um of
+    channel, so w is one finger's. Handing Magic the netlist's W draws `nf`
+    times too much channel, and draws it DRC-clean.
+
+    The control is that the two differ at all: a device with nf=1 cannot tell
+    them apart, which is every device the netlister emits today and is why
+    this needs a constructed case.
+    """
+    spice_w, fingers = 12.0, 3
+    device = layout.Device(
+        name="probe",
+        kind="n",
+        w=spice_w,
+        length=0.15,
+        nf=fingers,
+        nets=("d", "g", "s", "b"),
+        m=1,
+    )
+    assert device.total_width == pytest.approx(spice_w)
+    assert device.finger_width == pytest.approx(spice_w / fingers)
+    assert device.finger_width != pytest.approx(device.w), (
+        "this device cannot distinguish the conventions, so the test is vacuous"
+    )
 
 
 def test_the_comparator_is_unaffected():
@@ -84,7 +122,7 @@ def test_the_comparator_is_unaffected():
     netlist = strongarm.subckt(strongarm.DESIGNED, device_library.Sky130("tt"))
     for device in layout.devices_from(netlist):
         assert device.m == 1, f"{device.name} is split; the comparator layout assumes it is not"
-        assert device.total_width == pytest.approx(device.w * device.nf)
+        assert device.total_width == pytest.approx(device.w)
 
 
 needs_magic = pytest.mark.skipif(
@@ -120,8 +158,10 @@ def test_a_split_device_is_drawn_at_its_whole_width(sky130_switch):
     assert switch.m > 1, "the netlister no longer splits the top switch"
 
     asked = dataclasses.replace(switch, name="asked")
-    whole = dataclasses.replace(switch, name="whole", nf=switch.drawn_nf, m=1)
-    halved = dataclasses.replace(switch, name="halved", m=1)
+    whole = dataclasses.replace(
+        switch, name="whole", w=switch.total_width, nf=switch.drawn_fingers, m=1
+    )
+    halved = dataclasses.replace(switch, name="halved", nf=1, m=1)
     sizes = layout.extents([asked, whole, halved], scratch)
 
     assert sizes["whole"][2] != sizes["halved"][2], (

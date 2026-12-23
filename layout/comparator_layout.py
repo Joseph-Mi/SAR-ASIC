@@ -191,31 +191,46 @@ class Device:
     def total_width(self) -> float:
         """Every micrometre of channel this element carries.
 
-        What the circuit has, as against what one drawn copy of it is. The
-        drawn geometry may reach it as `m` separate devices or as one device
-        of `nf` fingers -- that choice is the layout's and is made elsewhere
-        -- but it has to reach it, and this is the figure to check against.
+        `W` is the *total* width and `nf` subdivides it -- measured, not
+        assumed: at a fixed W=12 the drain current moves 0.8% between nf=1
+        and nf=3 (1.47339 to 1.46102 mA), where a per-finger reading would
+        predict three times. `m` is the one that multiplies, so this is
+        `w * m` and `nf` does not appear.
+
+        Worth stating because the drawing convention is the opposite one.
         """
-        return self.w * self.m * self.nf
+        return self.w * self.m
 
     @property
-    def drawn_nf(self) -> int:
+    def drawn_fingers(self) -> int:
         """Fingers to draw: the netlist's copies folded into its fingers.
 
-        Magic's gencell takes `w` per finger, so a cell of `w` by `nf` is
-        `w * nf` of channel -- measured, by generating w=4/nf=2 and w=2/nf=4
-        and finding both 8 um wide. The netlist's `m` copies are therefore
-        drawable as fingers of one device rather than as `m` placed cells,
-        and that is the better construction twice over: neighbouring fingers
-        share a diffusion, which is 7.38 um2 against 8.74 for the same 8 um
-        and is exactly the junction the "twice the junction a drawn device
-        would have" finding says every bench is missing.
+        Magic's gencell is the other convention -- there `w` is per finger
+        and a cell of `w` by `nf` is `w * nf` of channel, measured by
+        generating w=4/nf=2 and w=2/nf=4 and finding both 8 um wide. So the
+        netlist's `m` copies become fingers of one device rather than `m`
+        placed cells, which is the better construction twice over:
+        neighbouring fingers share a diffusion, 7.38 um2 against 8.74 for
+        the same 8 um, and that shared junction is exactly what the "twice
+        the junction a drawn device would have" finding says every bench is
+        missing.
 
-        So the drawn device is deliberately not a copy of the netlist's
-        geometry. It is the same channel with the junctions a real one has,
-        and netgen's parallel reduction is what holds the two together.
+        The drawn device is therefore deliberately not a copy of the
+        netlist's geometry. It is the same channel with the junctions a real
+        one has, and netgen's parallel reduction holds the two together.
         """
         return self.m * self.nf
+
+    @property
+    def finger_width(self) -> float:
+        """What Magic must be given as `w`, which is not what SPICE calls W.
+
+        The two conventions are opposite and spelled with the same letter,
+        so the conversion lives here rather than at each call site. Handing
+        Magic the netlist's `W` directly draws `nf` times too much channel,
+        and draws it DRC-clean.
+        """
+        return self.total_width / self.drawn_fingers
 
 
 def devices_from(netlist: str) -> tuple[Device, ...]:
@@ -292,7 +307,7 @@ def extents(devices, workdir: pathlib.Path) -> dict:
     So each distinct size is generated once, streamed out, and measured
     flattened -- the same question DRC will ask of it.
     """
-    sizes = sorted({(d.kind, d.w, d.length, d.drawn_nf) for d in devices})
+    sizes = sorted({(d.kind, d.finger_width, d.length, d.drawn_fingers) for d in devices})
     probe = workdir / "probe.gds"
     lines = ["drc off"]
     for index, (kind, w, length, nf) in enumerate(sizes):
@@ -325,7 +340,7 @@ def extents(devices, workdir: pathlib.Path) -> dict:
         flat = cell.copy(f"flat{index}", deep_copy=True).flatten()
         (lo, hi) = flat.get_bounding_box()
         by_size[key] = (hi[0] - lo[0], hi[1] - lo[1], named[index])
-    return {d.name: by_size[(d.kind, d.w, d.length, d.drawn_nf)] for d in devices}
+    return {d.name: by_size[(d.kind, d.finger_width, d.length, d.drawn_fingers)] for d in devices}
 
 
 def arrange(devices, sizes, column_budget: float = 0.0) -> dict:
@@ -387,10 +402,16 @@ def tcl(devices, placed, sizes, gap=None, top: str = TOP, out: pathlib.Path = OU
     # placement produced an empty layout and no error.
     lines = ["drc off"]
     cells = {}
-    for index, key in enumerate(sorted({(d.kind, d.w, d.length, d.drawn_nf) for d in devices})):
+    for index, key in enumerate(
+        sorted({(d.kind, d.finger_width, d.length, d.drawn_fingers) for d in devices})
+    ):
         kind, w, length, nf = key
         cells[key] = sizes[
-            next(d.name for d in devices if (d.kind, d.w, d.length, d.drawn_nf) == key)
+            next(
+                d.name
+                for d in devices
+                if (d.kind, d.finger_width, d.length, d.drawn_fingers) == key
+            )
         ][2]
         lines += [
             f"load seed{index} -silent",
