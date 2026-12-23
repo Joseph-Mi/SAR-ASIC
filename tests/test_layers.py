@@ -89,11 +89,22 @@ def imports(path: str) -> set[str]:
     return names
 
 
-#: Packages the digital CI job does not have. It builds its tools on a bare
-#: ubuntu runner, so a module that imports one of these at the top makes
-#: every test reaching it fail to *collect* -- which is not a skip, and
-#: takes the whole job with it.
-ABSENT_ON_A_BARE_RUNNER = ("gdspy", "gdsfactory", "matplotlib", "yaml")
+#: Packages a `layout/` module may call but must not import at the top.
+#:
+#: CI installs all of these now, so this is no longer what makes the digital
+#: job pass -- and saying so matters, because a guard whose stated reason
+#: has quietly become false is worse than no guard. What it still buys is
+#: the difference between a **skip and a collection error**: the tests in
+#: `layout/tests/` reach for the library with `pytest.importorskip`, and
+#: that only degrades gracefully if the module under test imports cleanly
+#: without it. A module-level import turns one missing package into a
+#: failure of every test in the file, including the ones that need no
+#: geometry at all. That is what happened, on a runner that had no `gdspy`,
+#: and it took `verify-layout` down rather than skipping 31 tests.
+#:
+#: `gdsfactory` is here although nothing imports it yet: the toolchain lists
+#: it for array generation, so it is the next one someone would reach for.
+CALLED_BUT_NOT_IMPORTED = ("gdspy", "gdsfactory", "matplotlib", "yaml")
 
 
 def top_level_imports(path: str) -> set[str]:
@@ -114,22 +125,22 @@ def top_level_imports(path: str) -> set[str]:
 def test_a_layout_module_imports_without_the_geometry_packages():
     """The GDS libraries are called, never imported at the top.
 
-    `layout/` writes geometry, so it needs `gdspy` -- but only when it runs,
-    and the digital job never runs it. `array_bottom` takes a cell instead
-    of importing the library, and `comparator_route.label_ports` imports it
-    in the body. `comparator_route` then grew a module-level one beside
-    that body import, and `layout/tests/test_comparator_routing.py` -- a
-    module of pure arithmetic that needs no geometry at all -- stopped
-    collecting on the bare runner and failed `verify-layout` outright.
+    `array_bottom` takes a cell instead of importing the library, and
+    `comparator_route.label_ports` imports it in the body. `comparator_route`
+    then grew a module-level one ten lines above that body import, and
+    `layout/tests/test_comparator_routing.py` -- a module of pure arithmetic
+    that needs no geometry at all -- stopped collecting and failed
+    `verify-layout` outright.
 
-    The tests in `layout/tests/` are exempt: they reach for the library
-    with `pytest.importorskip`, which is the supported way to need it.
+    The tests in `layout/tests/` are exempt: they reach for the library with
+    `pytest.importorskip`, which is the supported way to need it, and which
+    only works when the module they are testing imports without it.
     """
     offenders = {}
     for path in tracked_sources():
         if layer_of(path) != "layout" or "/tests/" in path:
             continue
-        banned = top_level_imports(path) & set(ABSENT_ON_A_BARE_RUNNER)
+        banned = top_level_imports(path) & set(CALLED_BUT_NOT_IMPORTED)
         if banned:
             offenders[path] = sorted(banned)
     assert not offenders, (
@@ -138,7 +149,7 @@ def test_a_layout_module_imports_without_the_geometry_packages():
     )
 
 
-def test_the_bare_runner_list_is_not_vacuous():
+def test_the_called_but_not_imported_list_is_not_vacuous():
     """The control: at least one module really does use one of these.
 
     A list of packages nobody imports would pass the test above for ever
@@ -147,7 +158,7 @@ def test_the_bare_runner_list_is_not_vacuous():
     users = [
         path
         for path in tracked_sources()
-        if layer_of(path) == "layout" and set(ABSENT_ON_A_BARE_RUNNER) & imports(path)
+        if layer_of(path) == "layout" and set(CALLED_BUT_NOT_IMPORTED) & imports(path)
     ]
     assert users, "no layout module uses any of these -- the guard is untested"
 

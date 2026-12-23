@@ -570,10 +570,23 @@ Two things that are easy to get wrong:
   with `SAR_REQUIRE_TOOLS=1` (root `conftest.py`: a skip fails). Each level
   writes a report under `build/verify/`, which becomes a table on the run's
   summary page and an artifact.
-  The `digital` job still builds its tools on ubuntu-latest -- so it has no
-  PyYAML and no container packages, and a test that imports one has to skip
-  rather than fail there (`pytest.importorskip`); check a new dependency
-  against that job, not against the container, which has everything.
+  The `digital` job builds its tools on ubuntu-latest and installs
+  `requirements.txt`, which now carries `gdspy`, `matplotlib` and `PyYAML`
+  because it did not and that was a coverage hole rather than a saving.
+  `make model` is the only target reaching `studies/` and `reference/`, and
+  only the digital job runs it, so with those packages absent **17 plot and
+  diagram tests and one `info.yaml` test had never executed anywhere in
+  CI**: a skip no other job covers is not a skip, it is a test that does not
+  exist. Cost, measured: about 55 s of plots and one source build of gdspy.
+  What the runner still does not have is the **PDK and the EDA tools**, and
+  nothing puts them there -- so a test needing those must still skip rather
+  than fail (`pytest.importorskip`, the `needs_pdk` mark), and the way to
+  check a new dependency is to run it with `PDK_ROOT=/nonexistent`, not
+  against the container, which has everything. Two failures on one branch
+  came of not doing that: a decorator split from its function left
+  `test_the_declared_area_is_the_klayout_decks` unguarded, and a
+  module-level `import gdspy` turned a skip into a collection error that
+  took the whole target with it.
 - **The expensive measurements are committed artifacts, and a schedule is
   what keeps them honest.** `threshold_baseline.txt` costs six corners of
   closed-loop bisection to produce and half a second to check, so PR CI reads
