@@ -621,7 +621,11 @@ def join_on_lanes(top, boxes, rectangle=_rectangle, ceiling=None):
                 (max(reached) + l_half, lane_y + l_half),
                 sky130.METAL4_GDS,
             )
-        drawn[net] = (lane_y, len(reached))
+        # The first column too, because a port has to be labelled
+        # *inside* its own metal: a pin hanging off the end of the
+        # shape it names is a defect only the pin deck sees, and this
+        # project has shipped one.
+        drawn[net] = (lane_y, len(reached), min(reached), max(reached))
     return drawn
 
 

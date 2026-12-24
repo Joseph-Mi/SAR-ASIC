@@ -33,6 +33,7 @@ sys.path[:0] = [str(ROOT / p) for p in ("tech", "reference", "model", "sim", "la
 import analog  # noqa: E402
 import comparator_layout  # noqa: E402
 import devices  # noqa: E402
+import input_switch_route  # noqa: E402
 import phase_gen_place  # noqa: E402
 import rings  # noqa: E402
 import sky130  # noqa: E402
@@ -341,7 +342,7 @@ def main() -> int:
     )
     print(
         f"  nets: {len(joined)} joined on metal4, "
-        f"{sum(count for _x, count in joined.values())} via3 landings"
+        f"{sum(row[1] for row in joined.values())} via3 landings"
     )
 
     # The supplies are named too, or the check cannot see the one
@@ -351,6 +352,43 @@ def main() -> int:
         (net, "METAL1_GDS", (x - pad1, x + pad1, edge - pad1, edge + pad1))
         for (net, x, edge) in tied.values()
     ]
+    # The ports, in the order the netlist declares them -- the order is
+    # the whole point and the set is not. Each signal is labelled on
+    # its own metal4 lane, at the first via column, which is inside the
+    # lane because the lane is drawn half a lane-width past it. The
+    # supplies are labelled on their guard rings, which is the only
+    # metal either of them has.
+    met4 = (sky130.METAL4_PIN_GDS, sky130.METAL4_LABEL_GDS)
+    met1 = (sky130.METAL1_PIN_GDS, sky130.METAL1_LABEL_GDS)
+    # The terminals only. The other 23 lanes carry internal nodes --
+    # `bbotn_s1` and its kind -- which are nets the block has and
+    # not pins it offers, and labelling one would publish an
+    # interface the netlist does not declare.
+    declared = set(analog.generator_terminals())
+    places = {
+        net: (first, lane_y, *met4)
+        for net, (lane_y, _n, first, _last) in joined.items()
+        if net in declared
+    }
+    # Which rail a row carries is read out of the ties that were
+    # actually drawn, not declared here. A second declaration could be
+    # written to agree with a mistake; the ties are what the extraction
+    # already checks, and a row whose devices tie to both rails is a
+    # defect this makes loud rather than silent.
+    rail_of_row: dict[str, set[str]] = {}
+    for (device, _which), (net, _x, _edge) in tied.items():
+        rail_of_row.setdefault(placed[device][0], set()).add(net)
+    for row, rails in sorted(rail_of_row.items()):
+        if len(rails) != 1:
+            raise SystemExit(
+                f"row {row} ties to {sorted(rails)}: a row carries one rail, "
+                "so either the placement or the netlist disagrees with itself"
+            )
+        (x0, edge), (x1, _top) = rung[row]["centre"]
+        places[next(iter(rails))] = ((x0 + x1) / 2, edge, *met1)
+    ports = input_switch_route.add_ports(written, analog.generator_terminals(), places)
+    print(f"  ports: {len(ports)} -- {' '.join(ports)}")
+
     merged = phase_gen_route.shorts(written, boxes, anchors)
     if merged:
         for group in merged:
