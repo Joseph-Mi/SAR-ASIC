@@ -288,12 +288,32 @@ def finger_widths(devices, limit: float = sky130.W_FINGER_MAX) -> dict:
     return widest
 
 
-#: How far apart two gates' cells sit. The diffusion spacing, because
-#: neighbouring gates are different nets and their active has to be
-#: apart as active -- the same distinction `mim_pitch` draws for the
-#: array, and the reason the input switches' rows step at 0.27 and not
-#: at the plate pitch.
-GATE_GAP = sky130.DIFFTAP_SPACING if hasattr(sky130, "DIFFTAP_SPACING") else 0.27
+#: How far apart two gates' cells sit.
+#:
+#: **Not the diffusion spacing, which is what this was and what it
+#: cannot be.** A gate has to be reachable, and measured on every cell
+#: this block draws, the strap rails overhang the gate strap by exactly
+#: 0.160 um on both sides -- `RAIL_WIDTH / 2`, since a rail runs from
+#: its outermost bar centre plus half its width and the strap ends at
+#: that centre. So there is no sliver of gate strap anywhere inside a
+#: cell that a via1 could land on without sitting under a rail, and the
+#: only place left is the gap.
+#:
+#: Which makes the gap a routing dimension rather than a spacing one.
+#: It has to hold a landing clear of both neighbours on both of the two
+#: layers it occupies: metal1 for the pad the strap extends into, and
+#: metal2 for the pad above it, which must also clear the two rails
+#: either side -- and metal2's landing is the larger, so it governs.
+#: 0.65 um against the diffusion rule's 0.27.
+#:
+#: It costs 26 gaps times 0.38 um, which is 9.88 um of width on a block
+#: that has 271 um of strip spare. Spacing rules are a floor here and
+#: not the answer.
+GATE_GAP = max(
+    sky130.VIA1_SIDE + 2 * sky130.VIA1_METAL1_ENCLOSURE_ADJACENT + 2 * sky130.METAL1_SPACING,
+    sky130.VIA2_SIDE + 2 * sky130.VIA2_METAL2_ENCLOSURE_ADJACENT + 2 * sky130.METAL2_SPACING,
+    sky130.DIFFTAP_SPACING,
+)
 
 
 def pack_columns(devices, order, sizes, gap: float = GATE_GAP) -> tuple[dict, dict]:

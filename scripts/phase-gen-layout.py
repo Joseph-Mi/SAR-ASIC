@@ -83,8 +83,8 @@ def drc(path: pathlib.Path, top: str) -> tuple[int, list]:
                 "drc style drc(full)",
                 "drc check",
                 "drc catchup",
-                'puts "DRCCOUNT: [drc list count]"',
-                'foreach w [drc listall why] { puts "WHY: $w" }',
+                "drc count total",
+                'foreach w [drc listall why] { puts "WHY: [lindex $w 0]" }',
                 "quit -noprompt",
                 "",
             ]
@@ -104,16 +104,20 @@ def drc(path: pathlib.Path, top: str) -> tuple[int, list]:
         text=True,
         cwd=pathlib.Path.cwd(),
     )
-    # `drc list count` prints **nothing** on a clean cell rather than
-    # `0`, so the count is an empty string and not a missing line. The
-    # two are distinguished here: empty means clean, absent means Magic
-    # never got as far as counting, and reading the second as the first
-    # is how a crashed run reports a clean block.
-    match = re.search(r"^DRCCOUNT:\s*(\d*)\s*$", done.stdout, re.M)
+    # `drc count total`, not `drc list count`. The latter returns a
+    # *list* -- rule names and their error coordinates -- so on a dirty
+    # cell it prints thousands of brace-wrapped numbers and a count
+    # parsed out of it finds nothing, which this reported as "Magic
+    # never got as far as counting". It had; the instrument could not
+    # read the answer. `count total` prints one line with one number,
+    # and says "no errors" rather than printing a zero.
+    if re.search(r"^No errors found\.?$", done.stdout, re.M):
+        return 0, []
+    match = re.search(r"Total DRC errors found:\s*(\d+)", done.stdout)
     if match is None:
-        raise SystemExit(f"Magic never reported a DRC count:\n{done.stdout[-800:]}")
+        raise SystemExit(f"Magic reported neither a count nor a clean cell:\n{done.stdout[-600:]}")
     found = re.findall(r"^WHY: (.*)$", done.stdout, re.M)
-    return int(match.group(1) or 0), found
+    return int(match.group(1)), found
 
 
 def main() -> int:
@@ -245,6 +249,24 @@ def main() -> int:
     tied = input_switch_guard.add_rings(written, arranged, arrived, sizes, channel=0.0)
     taps = sum(v["taps"] for v in tied.values())
     print(f"  rings: {len(tied)} rows, {taps} tap contacts")
+
+    # Every gate out to its own metal3 landing, in the gap beside its
+    # cell -- the rails overhang the gate strap at both ends, so there
+    # is nowhere inside a cell to land on it. `GATE_GAP` is sized for
+    # exactly this and for nothing else.
+    import phase_gen_route
+
+    gated = phase_gen_route.reach_gates(
+        written,
+        placed,
+        arrived,
+        sizes,
+        library,
+        strapped,
+        phase_gen_place.GATE_GAP,
+        array_bottom.rectangle,
+    )
+    print(f"  gates: {len(gated)} brought out to metal3")
 
     library.write_gds(str(OUT))
     print(f"  wrote {OUT}")

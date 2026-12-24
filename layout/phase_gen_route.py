@@ -31,6 +31,8 @@ was taken.
 
 from __future__ import annotations
 
+import math
+
 import phase_gen_place
 
 #: How far a net may reach and still be joined in place, in gate
@@ -104,3 +106,148 @@ def riser_demand(devices) -> dict:
         "per_net_and_gate": sum(len(owners) for owners in touching.values()),
         "per_net": len(touching),
     }
+
+
+def _rectangle(top, lower, upper, spec):
+    import gdspy
+
+    top.add(gdspy.Rectangle(lower, upper, *spec))
+
+
+def gate_windows(placed, strapped, edge_room: float) -> dict:
+    """The clear x window beside each device, measured, not assumed.
+
+    **Why this is measured.** The first version put the landing at the
+    nominal middle of the gap, `x + width + gap / 2`, and seven of the
+    54 landed 0.125 um from a neighbour against a 0.140 rule. The rails
+    are *inside* every cell's bounding box -- by 0.110 or 0.165 um,
+    measured on all twelve -- so the nominal arithmetic should have
+    cleared, and that it did not means the widths it was built from are
+    not the widths the strapping actually drew. Rather than find out
+    which of the two is lying, the window is read off the rails that
+    exist: `strap_outside` reports each rail's span, so the obstruction
+    either side of a gap is known rather than inferred.
+
+    The rails are given as bar *centres*, so each is widened by half a
+    rail to get metal.
+    """
+    import device_strap
+
+    half = device_strap.RAIL_WIDTH / 2
+    edges = {}
+    for name, rails in strapped.items():
+        if not rails:
+            continue
+        los = [rail["x"][0] for rail in rails.values()]
+        his = [rail["x"][1] for rail in rails.values()]
+        edges[name] = (min(los) - half, max(his) + half)
+
+    windows = {}
+    for row in {placed[name][0] for name in placed}:
+        here = sorted(
+            (name for name in placed if placed[name][0] == row and name in edges),
+            key=lambda name: edges[name][0],
+        )
+        for index, name in enumerate(here):
+            right = (
+                edges[here[index + 1]][0] if index + 1 < len(here) else edges[name][1] + edge_room
+            )
+            windows[name] = (edges[name][1], right)
+    return windows
+
+
+def gate_landing_x(name, windows, half, spacing) -> float:
+    """The middle of a device's window, refused if a landing will not fit.
+
+    Refused rather than clamped: a landing pushed into its neighbour is
+    a spacing error at best and a short at worst, and a short is not a
+    DRC error -- the decks merge the two shapes and call it clean. So
+    the failure has to arrive here, where it can still be read, and not
+    at an extraction three steps later.
+    """
+    low, high = windows[name]
+    room = high - low
+    needed = 2 * (spacing + half)
+    if room < needed - 1e-9:
+        raise SystemExit(
+            f"{name} has {room:.3f} um beside it and a gate landing needs "
+            f"{needed:.3f}: the gate gap is too narrow for the metal that is "
+            "actually drawn, not for the metal it was sized against"
+        )
+    return (low + high) / 2
+
+
+def reach_gates(top, placed, centres, sizes, library, strapped, gap, rectangle=_rectangle):
+    """Bring every device's gate out to its own landing on metal3.
+
+    Metal1 from the strap's end into the gap, then the stack: via1 to
+    metal2, via2 to metal3. Metal3 because that is the layer the nets
+    are carried on and metal2 is already the strap rails' -- a gate
+    brought only to metal2 would have to cross a rail to go anywhere.
+
+    Every landing is symmetric rather than centred on the rule's
+    figure: Magic codes via2's enclosure `directional` and means
+    something stricter than the wording, and only `side + 2 * adjacent`
+    passed on the input switches.
+    """
+    import device_strap
+    import sky130
+
+    v1, v2 = sky130.VIA1_SIDE / 2, sky130.VIA2_SIDE / 2
+    half2_for_window = (sky130.VIA2_SIDE + 2 * sky130.VIA2_METAL2_ENCLOSURE_ADJACENT) / 2
+    windows = gate_windows(placed, strapped, gap)
+    reached = {}
+    for name, (_row, _x, _width, _height, cell_name) in sorted(placed.items()):
+        cell = library.cells[cell_name]
+        offset = device_strap.gate_strap_offset(cell)
+        origin_x, origin_y = centres[name]
+        y = origin_y + offset
+        strap = max(
+            (
+                poly
+                for poly in cell.get_polygons(by_spec=True)[sky130.METAL1_GDS]
+                if poly[:, 1].min() > max(bar[2] for bar in device_strap.diffusion_bars(cell))
+            ),
+            key=lambda poly: poly[:, 0].max() - poly[:, 0].min(),
+        )
+        end = origin_x + strap[:, 0].max()
+        landing_x = gate_landing_x(name, windows, half2_for_window, sky130.METAL2_SPACING)
+        half1 = (sky130.VIA1_SIDE + 2 * sky130.VIA1_METAL1_ENCLOSURE_ADJACENT) / 2
+        half2 = (sky130.VIA2_SIDE + 2 * sky130.VIA2_METAL2_ENCLOSURE_ADJACENT) / 2
+        half3 = (sky130.VIA2_SIDE + 2 * sky130.VIA2_METAL3_ENCLOSURE_ADJACENT) / 2
+        thin = sky130.METAL1_WIDTH_MIN / 2
+        rectangle(top, (end, y - thin), (landing_x + half1, y + thin), sky130.METAL1_GDS)
+        rectangle(
+            top,
+            (landing_x - half1, y - half1),
+            (landing_x + half1, y + half1),
+            sky130.METAL1_GDS,
+        )
+        rectangle(top, (landing_x - v1, y - v1), (landing_x + v1, y + v1), sky130.VIA1_GDS)
+        rectangle(
+            top,
+            (landing_x - half2, y - half2),
+            (landing_x + half2, y + half2),
+            sky130.METAL2_GDS,
+        )
+        rectangle(top, (landing_x - v2, y - v2), (landing_x + v2, y + v2), sky130.VIA2_GDS)
+        # `m3.6` is a minimum **area**, not a width: the 0.37 square pad
+        # is 0.137 um2 against 0.240, so all 54 landings failed it and
+        # nothing else in the block did. Grown in y rather than squared
+        # off, because y is where the routing goes and the gap's width
+        # is spoken for -- and snapped **up** to the grid, since an area
+        # divided by a width lands between grid points.
+        tall = max(
+            half3,
+            math.ceil(sky130.METAL3_MIN_AREA / (2 * half3) / sky130.LAYOUT_GRID)
+            * sky130.LAYOUT_GRID
+            / 2,
+        )
+        rectangle(
+            top,
+            (landing_x - half3, y - tall),
+            (landing_x + half3, y + tall),
+            sky130.METAL3_GDS,
+        )
+        reached[name] = (landing_x, y)
+    return reached
