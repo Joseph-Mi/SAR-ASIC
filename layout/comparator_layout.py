@@ -221,15 +221,32 @@ class Device:
         and a cell of `w` by `nf` is `w * nf` of channel, measured by
         generating w=4/nf=2 and w=2/nf=4 and finding both 8 um wide. So the
         netlist's `m` copies become fingers of one device rather than `m`
-        placed cells, which is the better construction twice over:
-        neighbouring fingers share a diffusion, 7.38 um2 against 8.74 for
-        the same 8 um, and that shared junction is exactly what the "twice
-        the junction a drawn device would have" finding says every bench is
-        missing.
+        placed cells, which is what stopped a real halving: before the fold,
+        the top switch came out 0.980 x 4.920 um, one 4 um finger and half
+        the channel (`tests/test_device_parsing.py`).
+
+        **Two separate savings, and this docstring used to run them
+        together.** Folding saves *footprint* -- 7.38 um2 against 8.74 for
+        the same 8 um -- and it separately shares a *diffusion*, 3.80 um2 of
+        junction against 4.64. The first pair are bounding boxes out of
+        `extents()`, which is what the commit that introduced them computed
+        (0.980 x 8.920 and 1.500 x 4.920); they were quoted here as though
+        they were junction areas, and the "8.74" device is one *unfolded*
+        8 um finger, which has no neighbouring finger to share anything
+        with. So the number was attached to a mechanism the device it
+        compares against does not have. The numbers are right, the fold is
+        right, and the sentence joining them was not.
 
         The drawn device is therefore deliberately not a copy of the
         netlist's geometry. It is the same channel with the junctions a real
         one has, and netgen's parallel reduction holds the two together.
+
+        **This is a default, and the one device in the tree with `m > 1`
+        overrides it.** The top switch is drawn `nf=1` -- see the `fingers`
+        field above and `docs/switch-layout.md` -- because on-resistance,
+        the model's own width bins and the strapping a fingered cell needs
+        all say so. A reader taking this property as the policy would draw
+        that block the way three measurements say not to.
         """
         return self.m * self.nf if self.fingers is None else self.fingers
 
@@ -311,7 +328,19 @@ def interleave(names) -> list:
 _FLAT = itertools.count()
 
 
-def extents(devices, workdir: pathlib.Path) -> dict:
+#: Extra gencell parameters a block may ask for, appended to both call
+#: sites so the measured cell and the placed cell cannot differ.
+#:
+#: `conn_gates 1` is the one in use. The PDK's generator defaults it to 0
+#: and then draws `nf` fingers whose gates are **not** joined -- extraction
+#: reports one gate node per finger, 2048 of them over this block -- and
+#: with it on it paints `li` and `m1` from each gate contact out to its
+#: neighbours (`sky130A.tcl`, the `conn_gates == 1` branches). The
+#: comparator does not pass it, so its geometry is untouched.
+GENCELL_OPTIONS = ""
+
+
+def extents(devices, workdir: pathlib.Path, options: str = GENCELL_OPTIONS) -> dict:
     """How big each device actually is, measured off its own geometry.
 
     Needed twice over. A device's width on the page is not `w` -- in the
@@ -332,7 +361,7 @@ def extents(devices, workdir: pathlib.Path) -> dict:
             f"load seed{index} -silent",
             "box 0 0 0 0",
             f"magic::gencell sky130::sky130_fd_pr__{kind}fet_01v8 seed{index}"
-            f" w {w} l {length} nf {nf} guard 0 doports 1",
+            f" w {w} l {length} nf {nf} guard 0 doports 1 {options}".rstrip(),
             f'puts "CELLNAME: {index} [cellname list children seed{index}]"',
         ]
     lines += [f"load {probe.stem} -silent"]
@@ -407,7 +436,16 @@ def arrange(devices, sizes, column_budget: float = 0.0) -> dict:
     return placed
 
 
-def tcl(devices, placed, sizes, gap=None, top: str = TOP, out: pathlib.Path = OUT) -> str:
+def tcl(
+    devices,
+    placed,
+    sizes,
+    gap=None,
+    top: str = TOP,
+    out: pathlib.Path = OUT,
+    baseline: dict | None = None,
+    options: str = GENCELL_OPTIONS,
+) -> str:
     """Emit the Magic script: one gencell per device, no guard ring on any.
 
     `guard 0` because the ring is the row's, not the device's. That is not a
@@ -438,7 +476,7 @@ def tcl(devices, placed, sizes, gap=None, top: str = TOP, out: pathlib.Path = OU
             f"load seed{index} -silent",
             "box 0 0 0 0",
             f"magic::gencell sky130::sky130_fd_pr__{kind}fet_01v8 seed{index}"
-            f" w {w} l {length} nf {nf} guard 0 doports 1",
+            f" w {w} l {length} nf {nf} guard 0 doports 1 {options}".rstrip(),
         ]
     lines += [
         f"load {top} -silent",
@@ -446,7 +484,11 @@ def tcl(devices, placed, sizes, gap=None, top: str = TOP, out: pathlib.Path = OU
         f"load {top} -silent",
         f"snap {SNAP_MODE}",
     ]
-    baseline = rows_y(devices, sizes, gap)
+    # `rows_y` knows exactly two rows, "n" and "p", which is what the
+    # comparator has. A block whose devices do not fit one row per flavour
+    # folds into several and hands its own map in; `placed` then carries
+    # that row's key in place of the flavour. Default is unchanged.
+    baseline = rows_y(devices, sizes, gap) if baseline is None else baseline
     unit = BOX_UNIT_UM
     for name, (kind, x) in placed.items():
         cell = sizes[name][2]

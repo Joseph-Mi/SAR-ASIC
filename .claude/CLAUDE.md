@@ -1878,7 +1878,8 @@ Delete each one when it is fixed.
   separate devices and as one multi-finger device, which is what a drawn
   switch is, leaks the same to four decimals at 27 C and within 5% at ff/125,
   while carrying 1.9x the junction area (`test_finger_split` has the
-  geometry, which is 1.33x at the top switch and 1.91x over the whole block).
+  geometry; see the finding below for what those ratios are and are not --
+  1.33x is **not** the top switch's, which is drawn `nf=1` and is 1.0000x).
   Subthreshold channel current scales with width and does not care what the
   junctions look like.
 
@@ -1969,10 +1970,45 @@ Delete each one when it is fixed.
   single-finger devices. A drawn multi-finger device shares a diffusion
   between neighbours and the PDK models exactly that -- `nf` is forwarded to
   the transistor and the junction terms carry `int((nf+1)/2)` regions instead
-  of `nf` -- and the netlister never passes it. The gap is 1.33x at the top
-  switch, 1.91x over the whole block, 848 um2 of junction
-  (`sim/tests/test_finger_split.py` holds the arithmetic against the PDK's own
-  expressions).
+  of `nf` -- and the netlister never passes it.
+
+  **Both figures this finding was argued from are wrong, and in opposite
+  ways.** It said "1.33x at the top switch, 1.91x over the whole block,
+  848 um2 of junction (`sim/tests/test_finger_split.py` holds the
+  arithmetic)". That parenthetical is true of the first and false of the
+  other two, and the first is true of a device this project does not build.
+
+  *1.33x is not the top switch's.* `test_finger_split.as_drawn` takes
+  `ceil(W / W_FINGER_MAX)` fingers, so it answers for `nf=2`. The block is
+  drawn `nf=1` -- `scripts/top-switch-layout.py` sets `FINGERS = {"top": 1}`
+  on three on-resistance measurements (`docs/switch-layout.md`) -- and at
+  `nf=1` the PDK's own expression gives `ad = as = 2.32`, so the drawn
+  junction is 4.6400 um2 against the benches' 4.6400: **1.0000x, exactly.**
+  The benches carry precisely the junction the top switch has. So this block
+  is not an instance of the finding at all, and the thinnest-looking case in
+  the table was the one case already closed.
+
+  *1.91x and 848 um2 are held by no test.* Neither appears in
+  `test_finger_split`, which asserts only `4 / 3`. Recomputed over the
+  designed block as it stands (282 PDK device lines at tt): **1.7687x and
+  1188 um2** of excess. The input-switch group alone is 1.9061x, which is
+  the likely origin -- the figure predates DD-18's 205 driver and switch
+  lines, so stale rather than wrong when written, and untested either way.
+  The direction is unchanged and nothing that was pessimistic becomes
+  optimistic.
+
+  *And the model is not the drawing even at `nf >= 2`.* The gencell's end
+  regions grow from `DIFF_EXT` to 0.310 um and each shared region is
+  0.330 um, where the model uses 0.29 throughout, so it draws 9-11% more
+  diffusion than the model assumes. The real penalty of the split at `nf=2`
+  is 1.22x, not 1.33x.
+
+  **Why it went stale is the reusable part.** No test stated which
+  construction any block is *drawn* as, so a figure computed for `nf=2`
+  could sit beside a block built at `nf=1` and nothing could disagree.
+  `layout/tests/test_drawn_construction.py` is that test now: it reads
+  `FINGERS` and holds the junction ratio to it, so changing the drawing or
+  letting this paragraph drift fails a gate.
 
   **Leakage is now measured to be indifferent to it** (above), which was the
   one quantity the record had blamed on it. What has not been re-checked is

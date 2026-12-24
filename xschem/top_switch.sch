@@ -6,9 +6,10 @@ S {}
 F {}
 E {}
 T {top_switch -- the switch that returns the array's top plate to vcm.} -220 -300 0 0 0.4 0.4 {}
-T {Drawn as the netlist states it: wider than the models' bin, so it is parallel
-single-finger devices (m=2) and not one multi-finger device. What a shared
-diffusion would be worth is an open finding -- see sim/top_switch.py.} -220 -260 0 0 0.25 0.25 {}
+T {This SHEET draws the netlist's own construction: wider than the models' bin,
+so parallel single-finger devices (m=2) and not one multi-finger device.
+The LAYOUT is one 8 um finger and is not a copy of this -- see docs/switch-layout.md.
+Both answer to the netlist, not to each other; netgen's parallel reduction is the tie.} -220 -260 0 0 0.25 0.25 {}
 C {sky130_fd_pr/nfet_01v8.sym} 0 0 0 0 {name=top W=4 L=0.15 nf=1 mult=2 m=2}
 N 20 -30 20 -180 {}
 C {iopin.sym} 20 -180 0 0 {name=ptop lab=top}

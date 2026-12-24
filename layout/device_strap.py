@@ -40,6 +40,22 @@ import sky130
 #: A metal2 rail wide enough to enclose one via1 on every side.
 RAIL_WIDTH = sky130.VIA1_SIDE + 2 * sky130.VIA1_METAL2_ENCLOSURE
 
+#: How tall the horizontal rail is drawn, which is **not** the stub's
+#: width. A via2 climbing off the rail wants 0.085 of metal2 round it and
+#: the via1-sized rail gives 0.060, so the riser's landing pad protruded
+#: 0.025 below the rail -- and beside a stub hanging off the same rail
+#: that left a 0.005 um slot, which `met2.2` reports as a notch rather
+#: than as a spacing. Making the rail the taller of the two means the pad
+#: sits inside it and the slot cannot form.
+#:
+#: The *stubs* stay at `RAIL_WIDTH`. They run on the bar pitch, and
+#: widening them to 0.370 would put a drain stub 0.110 from the source
+#: stub beside it against the same 0.140.
+RAIL_HEIGHT = max(
+    sky130.VIA1_SIDE + 2 * sky130.VIA1_METAL2_ENCLOSURE,
+    sky130.VIA2_SIDE + 2 * sky130.VIA2_METAL2_ENCLOSURE_ADJACENT,
+)
+
 #: Clear space kept between the two rails. The process minimum, and no more:
 #: the rails sit within the device's own height and a finger half a
 #: micrometre wide has very little of it to spend.
@@ -151,3 +167,164 @@ def strap(top, cell, origin, rectangle) -> dict:
             rectangle(top, (x - side, y - side), (x + side, y + side), sky130.VIA1_GDS)
         rails[name] = {"y": y, "x": (min(xs), max(xs)), "bars": len(mine)}
     return rails
+
+
+#: Clear space between a device's own metal1 and an outside rail's metal2.
+#: They are different layers, so this is not a spacing rule -- it is room
+#: for the stub's own via landing to sit clear of the device edge.
+OUTSIDE_GAP = sky130.METAL2_SPACING
+
+
+def outside_rail_offsets(bars) -> tuple[float, float]:
+    """Where the two rails sit when they cannot sit on the device.
+
+    `rail_heights` puts both rails inside the finger and refuses when the
+    finger is too short -- which it is for anything at or below about
+    0.78 um, and the input switches' nfet unit is 0.5. So the rails go
+    above and below instead, and the finger's height stops being a
+    constraint on strapping at all.
+
+    Returned as offsets from the device's own origin, drain first, matching
+    `rail_heights` so a caller can swap one for the other.
+    """
+    low = max(bar[1] for bar in bars)
+    high = min(bar[2] for bar in bars)
+    reach = RAIL_WIDTH / 2 + OUTSIDE_GAP
+    return high + reach, low - reach
+
+
+def outside_reach() -> float:
+    """How far past the device the rails and their stubs extend, one side."""
+    return RAIL_WIDTH + OUTSIDE_GAP
+
+
+def strap_outside(top, cell, origin, rectangle) -> dict:
+    """Parallel a device's fingers with the rails above and below it.
+
+    One via per bar as `strap` does, but the metal2 runs *out* of the
+    device to its rail instead of along it: even bars stub up, odd bars
+    stub down. Two neighbouring stubs of opposite parity sit a bar pitch
+    apart -- 0.48 um, 0.16 of it clear between 0.32 um stubs, against
+    metal2's 0.14 -- so the two rails never meet, which is the one way this
+    can go wrong and the way the comparator's capacitor straps went wrong:
+    metal2 is one layer and a crossing is a short that no DRC deck reports.
+    """
+    bars = diffusion_bars(cell)
+    if len(bars) < 2:
+        raise ValueError(f"{len(bars)} diffusion bars: this is not a fingered device")
+    if len(bars) == 2:
+        return _single_finger(top, bars, origin, rectangle)
+    drain_y, source_y = outside_rail_offsets(bars)
+    half = RAIL_WIDTH / 2
+    side = sky130.VIA1_SIDE / 2
+    pad = sky130.via1_landing() / 2
+    rails = {}
+    for name, offset, parity in (("drain", drain_y, 0), ("source", source_y, 1)):
+        mine = [bar for i, bar in enumerate(bars) if i % 2 == parity]
+        if not mine:
+            raise ValueError(f"no bars of parity {parity}: nothing to tie to {name}")
+        xs = [origin[0] + bar[0] for bar in mine]
+        y = origin[1] + offset
+        tall = RAIL_HEIGHT / 2
+        rectangle(top, (min(xs) - half, y - tall), (max(xs) + half, y + tall), sky130.METAL2_GDS)
+        for x, bar in zip(xs, mine, strict=True):
+            # The via lands at the bar's own middle, which is the only place
+            # the metal1 it needs exists; the stub then carries metal2 from
+            # there out to the rail.
+            via_y = origin[1] + (bar[1] + bar[2]) / 2
+            rectangle(
+                top,
+                (x - pad, origin[1] + bar[1]),
+                (x + pad, origin[1] + bar[2]),
+                sky130.METAL1_GDS,
+            )
+            rectangle(top, (x - side, via_y - side), (x + side, via_y + side), sky130.VIA1_GDS)
+            lo, hi = sorted((via_y, y))
+            rectangle(top, (x - half, lo - half), (x + half, hi + half), sky130.METAL2_GDS)
+        rails[name] = {"y": y, "x": (min(xs), max(xs)), "bars": len(mine)}
+    if abs(rails["drain"]["y"] - rails["source"]["y"]) < RAIL_WIDTH + RAIL_GAP:
+        raise ValueError("the two outside rails are closer than they may be drawn")
+    return rails
+
+
+#: The narrowest metal2 a via1 may sit in, across the via.
+#:
+#: Not `RAIL_WIDTH`. `via.5a` and `m2.5` want 0.085 on one horizontal *and*
+#: one vertical edge, with 0.055 elsewhere, so the smallest landing is
+#: `0.15 + 0.085 + 0.055` across and not `0.15 + 2 * 0.085` -- which
+#: `tech/sky130.py` records having cost a layout once by being read as
+#: all-round.
+NARROW_WIDTH = sky130.VIA1_SIDE + sky130.VIA1_METAL2_ENCLOSURE + sky130.VIA1_METAL2_ENCLOSURE_MIN
+
+
+def _single_finger(top, bars, origin, rectangle) -> dict:
+    """Bring a one-finger device's two diffusions out to the rail heights.
+
+    There is nothing to parallel here -- one drain, one source -- but both
+    still have to leave the device, and this is the tightest geometry in
+    the block: a single-finger cell draws its two diffusions **0.44 um**
+    apart where a multi-finger one uses 0.48. Two 0.32 um stubs on that
+    pitch sit 0.12 apart against met2.2's 0.14, which is exactly the four
+    error pairs the four single-finger devices produced.
+
+    What makes it fit is the asymmetry of the enclosure rule. A stub
+    `NARROW_WIDTH` across is legal if the 0.085 edge is one side and the
+    0.055 edge the other, so pointing each stub's narrow side at its
+    neighbour leaves `0.44 - 0.26 = 0.18` between them -- clear of 0.14 by
+    a margin rather than by a hundredth, which is what simply narrowing
+    both to 0.29 symmetrically would have left.
+    """
+    drain_y, source_y = outside_rail_offsets(bars)
+    wide = sky130.VIA1_SIDE / 2 + sky130.VIA1_METAL2_ENCLOSURE
+    narrow = sky130.VIA1_SIDE / 2 + sky130.VIA1_METAL2_ENCLOSURE_MIN
+    side = sky130.VIA1_SIDE / 2
+    pad = sky130.via1_landing() / 2
+    rails = {}
+    # bars are sorted left to right, so the drain's neighbour is on its
+    # right and the source's on its left.
+    for name, bar, offset, facing in (
+        ("drain", bars[0], drain_y, +1),
+        ("source", bars[1], source_y, -1),
+    ):
+        x = origin[0] + bar[0]
+        y = origin[1] + offset
+        via_y = origin[1] + (bar[1] + bar[2]) / 2
+        lo_x, hi_x = (x - wide, x + narrow) if facing > 0 else (x - narrow, x + wide)
+        rectangle(
+            top,
+            (x - pad, origin[1] + bar[1]),
+            (x + pad, origin[1] + bar[2]),
+            sky130.METAL1_GDS,
+        )
+        rectangle(top, (x - side, via_y - side), (x + side, via_y + side), sky130.VIA1_GDS)
+        lo, hi = sorted((via_y, y))
+        rectangle(top, (lo_x, lo - RAIL_WIDTH / 2), (hi_x, hi + RAIL_WIDTH / 2), sky130.METAL2_GDS)
+        rails[name] = {"y": y, "x": (x, x), "bars": 1}
+    return rails
+
+
+def gate_strap_offset(cell) -> float:
+    """Where the cell presents its gates, as an offset from its origin.
+
+    The PDK's `conn_gates` paints `li` and `m1` from each gate contact out
+    to its neighbours, which puts a strap above the diffusion and another
+    below it -- the gate contacts alternate sides, so both exist and both
+    carry the same net. This returns the upper one.
+
+    Measured off the cell rather than derived from `w`, because the two
+    flavours put it in different places: the nfet's sits at +0.525 of its
+    origin and the pfet's at +0.820, following each one's own finger
+    width, and a router that computed it would be rederiving the
+    generator's arithmetic from the outside.
+    """
+    bars = diffusion_bars(cell)
+    above = max(bar[2] for bar in bars)
+    straps = [
+        poly
+        for poly in cell.get_polygons(by_spec=True).get(sky130.METAL1_GDS, [])
+        if poly[:, 1].min() > above
+    ]
+    if not straps:
+        raise ValueError("the cell draws no metal1 above its diffusion: no gate strap")
+    widest = max(straps, key=lambda p: p[:, 0].max() - p[:, 0].min())
+    return (widest[:, 1].min() + widest[:, 1].max()) / 2
