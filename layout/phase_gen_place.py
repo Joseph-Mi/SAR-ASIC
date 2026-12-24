@@ -58,6 +58,38 @@ def gate_of(name: str) -> str:
     return name[1:-1]
 
 
+def device_name(line: str) -> str:
+    """A device's name as the rest of the toolchain spells it.
+
+    SPICE marks what a line *is* with its first letter -- `M` for a
+    transistor element, `X` for a subcircuit call -- and the two netlists
+    use different ones, so the raw first field is `Mbtop0p` in the
+    benches and `Xbtop0p` in the layout. `comparator_layout.devices_from`
+    strips it and everything downstream is keyed on the stripped name, so
+    this strips it too rather than letting the two spellings meet in a
+    dictionary lookup. They met in one once and it was a `KeyError`,
+    which is the benign version of that mistake.
+    """
+    return line.split()[0][1:]
+
+
+def flavour_of(line: str) -> str:
+    """Which row a device belongs in, from either netlist dialect.
+
+    The benches build this block with generic models (`gen_p`, `gen_n`)
+    and the layout builds it with the PDK's (`sky130_fd_pr__pfet_01v8`),
+    and both have to read the same here -- the test measures the order on
+    one and the script draws it from the other, so a helper that
+    understood only one would order a different block from the one it
+    drew.
+    """
+    if "gen_p" in line or "pfet" in line:
+        return "p"
+    if "gen_n" in line or "nfet" in line:
+        return "n"
+    raise ValueError(f"neither flavour is named in: {line[:60]}")
+
+
 def gates(devices) -> dict:
     """The devices of each gate, in the order the netlist gives them."""
     found: dict[str, list] = collections.defaultdict(list)
@@ -168,7 +200,7 @@ def folded(devices, limit: float = sky130.W_FINGER_MAX) -> dict:
         width = next(
             float(part.split("=")[1].rstrip("u")) for part in field if part.lower().startswith("w=")
         )
-        counts[field[0]] = max(1, -(-int(width * 1000) // int(limit * 1000)))
+        counts[device_name(line)] = max(1, -(-int(width * 1000) // int(limit * 1000)))
     return counts
 
 
@@ -241,6 +273,83 @@ def finger_widths(devices, limit: float = sky130.W_FINGER_MAX) -> dict:
     for gate, lines in gates(devices).items():
         rows = {"n": 0, "p": 0}
         for line in lines:
-            rows["p" if "gen_p" in line else "n"] += counts[line.split()[0]]
+            rows[flavour_of(line)] += counts[device_name(line)]
         widest[gate] = float(max(rows.values()))
+    return widest
+
+
+#: How far apart two gates' cells sit. The diffusion spacing, because
+#: neighbouring gates are different nets and their active has to be
+#: apart as active -- the same distinction `mim_pitch` draws for the
+#: array, and the reason the input switches' rows step at 0.27 and not
+#: at the plate pitch.
+GATE_GAP = sky130.DIFFTAP_SPACING if hasattr(sky130, "DIFFTAP_SPACING") else 0.27
+
+
+def pack_columns(devices, order, sizes, gap: float = GATE_GAP) -> tuple[dict, dict]:
+    """Place each gate as a column: its nfets in one row, its pfets above.
+
+    Two rows and not one per device, because a gate's two halves share
+    their input -- the gate line is the same net -- so putting them in
+    one column makes that net a vertical stub rather than a journey. It
+    is the standard-cell arrangement and it is chosen here for the same
+    reason standard cells choose it.
+
+    Returns the placement, keyed by device name, and the two rows'
+    baselines.
+    """
+    found = gates(devices)
+    placed, x = {}, 0.0
+    for gate in order:
+        if gate not in found:
+            raise ValueError(f"{gate} is in the order and not in the netlist")
+        column = {"n": [], "p": []}
+        for line in found[gate]:
+            column[flavour_of(line)].append(device_name(line))
+        widest = 0.0
+        for row, names in column.items():
+            offset = 0.0
+            for name in sorted(names):
+                width, height, cell = sizes[name]
+                placed[name] = (row, x + offset, width, height, cell)
+                offset += width + gap
+            widest = max(widest, offset - gap if names else 0.0)
+        if widest <= 0:
+            raise ValueError(f"{gate} placed nothing")
+        x += widest + gap
+    # The rows are separated by what the *rings* need, not by what the
+    # devices need. Each row carries a ring of its own -- the body tie,
+    # mandatory -- and between two of them sit two ring allowances and
+    # the gap the two implants demand of each other. Spaced at the device
+    # gap instead, which is what the first version did, the two rings
+    # land on each other: 374 BEOL, 627 FEOL and 3345 Magic errors
+    # against zero. It is the same arithmetic `input_switch_place.pack`
+    # does between its twelve rows, reused rather than restated.
+    import input_switch_guard as guard
+
+    tallest = {"n": 0.0, "p": 0.0}
+    for row, _, _, height, _ in placed.values():
+        tallest[row] = max(tallest[row], height)
+    lift = (
+        tallest["n"]
+        + guard.ring_allowance("n")
+        + guard.ring_allowance("p")
+        + max(guard.row_gap("n"), guard.row_gap("p"))
+    )
+    return placed, {"n": 0.0, "p": lift}
+
+
+def measured_widths(devices, sizes, gap: float = GATE_GAP) -> dict:
+    """Each gate's real width, from what Magic reports for its cells.
+
+    This is what replaces `finger_widths` once the gencells exist, and
+    the swap is the point: the order is annealed against the width the
+    block will actually have, not against a proxy for it.
+    """
+    widest = {}
+    for gate, lines in gates(devices).items():
+        rows = {"n": 0.0, "p": 0.0}
+        for line in lines:
+            rows[flavour_of(line)] += sizes[device_name(line)][0] + gap
+        widest[gate] = max(rows.values()) - gap
     return widest

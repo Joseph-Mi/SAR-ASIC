@@ -92,3 +92,28 @@ def test_the_order_beats_the_three_it_was_measured_against() -> None:
         "signal order is recorded as the heuristic that loses; if it has "
         "started winning, the finding in the module docstring is stale"
     )
+
+
+def test_both_netlists_describe_the_same_block() -> None:
+    """Generic and PDK models, one block.
+
+    The benches build this generator with generic models and the layout
+    builds it with sky130's, and the gate grouping and the net map have
+    to come out the same from both -- because the order is measured on
+    one and drawn from the other. A helper that understood only one
+    dialect would order a block it was not drawing, and nothing else
+    here would notice.
+    """
+    import devices as device_models
+
+    generic = devices()
+    pdk = [
+        line
+        for line in analog.generator_devices(
+            scheme=analog.NonOverlap(devices=device_models.Sky130("tt"))
+        )
+        if line.strip()
+    ]
+    assert len(generic) == len(pdk)
+    assert set(phase_gen_place.gates(generic)) == set(phase_gen_place.gates(pdk))
+    assert phase_gen_place.nets(generic) == phase_gen_place.nets(pdk)

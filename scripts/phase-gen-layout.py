@@ -1,0 +1,233 @@
+"""Draw the phase generator: twenty-six gates of logic, ordered by measurement.
+
+This is the first block here that is *logic* rather than an array of one
+thing. The array is 1024 copies of a plate, the comparator is a latch
+drawn for symmetry, and the input switches are a binary ladder of one
+switch -- in each, where a device goes follows from what it is. Here
+fifty-four devices form twenty-six gates with twenty-eight nets between
+them, and nothing about a NOR says where it belongs.
+
+So the placement is chosen by minimising wire rather than by argument,
+and `layout/phase_gen_place.py` carries the measurement: an anneal over
+half-perimeter wire length, 1.88x better than the netlist's own order
+and 2.00x better than the signal order that was the obvious heuristic.
+
+Two rows, nfets below and pfets above, each gate a column, because a
+gate's two halves share their input net -- which makes it a vertical
+stub instead of a journey. That is the standard-cell arrangement and it
+is taken for the reason standard cells take it.
+
+`conn_gates 1` is not optional. Without it the PDK's generator leaves
+every finger's gate contact on its own net and the extraction reports
+one gate node per finger: ninety-eight here, against twenty-six.
+"""
+
+import pathlib
+import re
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT / p) for p in ("tech", "reference", "model", "sim", "layout")]
+
+import analog  # noqa: E402
+import comparator_layout  # noqa: E402
+import devices  # noqa: E402
+import phase_gen_place  # noqa: E402
+import template  # noqa: E402
+
+TOP = "phase_gen"
+OUT = pathlib.Path("build/layout") / f"{TOP}.gds"
+WORK = pathlib.Path("build/phasegen")
+
+#: Joins each cell's finger gates. See the module docstring.
+GENCELL_OPTIONS = "conn_gates 1"
+
+
+def netlist() -> str:
+    """The block as the benches build it, not a second statement of it."""
+    scheme = analog.NonOverlap(devices=devices.Sky130("tt"))
+    body = "\n".join(analog.generator_devices(scheme=scheme))
+    ports = " ".join(analog.generator_terminals())
+    return f".subckt {TOP} {ports}\n{body}\n.ends\n"
+
+
+def lines() -> list:
+    """The device lines alone, which is what the placer reads."""
+    scheme = analog.NonOverlap(devices=devices.Sky130("tt"))
+    return [line for line in analog.generator_devices(scheme=scheme) if line.strip()]
+
+
+def drc(path: pathlib.Path, top: str) -> tuple[int, list]:
+    """Magic's DRC over the *written* file, at the full style.
+
+    The full style and not the default, which omits the connectivity
+    rules: on the input switches the default reported zero where there
+    were 1108, every one of them `nwell.4`, `LU.2` or `LU.3`. A deck
+    that cannot see the rules a body tie exists to satisfy cannot say a
+    body tie is present.
+
+    Over the written file because the placement run reports a count too,
+    taken before the rings are drawn -- a number about a file that no
+    longer exists by the time anyone reads it.
+    """
+    import os
+
+    script = WORK / "drc.tcl"
+    script.write_text(
+        "\n".join(
+            [
+                f"gds read {path}",
+                f"load {top}",
+                "select top cell",
+                "drc style drc(full)",
+                "drc check",
+                "drc catchup",
+                'puts "DRCCOUNT: [drc list count]"',
+                'foreach w [drc listall why] { puts "WHY: $w" }',
+                "quit -noprompt",
+                "",
+            ]
+        )
+    )
+    pdk = pathlib.Path(os.environ["PDK_ROOT"]) / os.environ["PDK"]
+    done = subprocess.run(
+        [
+            "magic",
+            "-dnull",
+            "-noconsole",
+            "-rcfile",
+            str(pdk / "libs.tech/magic/sky130A.magicrc"),
+            str(script),
+        ],
+        capture_output=True,
+        text=True,
+        cwd=pathlib.Path.cwd(),
+    )
+    # `drc list count` prints **nothing** on a clean cell rather than
+    # `0`, so the count is an empty string and not a missing line. The
+    # two are distinguished here: empty means clean, absent means Magic
+    # never got as far as counting, and reading the second as the first
+    # is how a crashed run reports a clean block.
+    match = re.search(r"^DRCCOUNT:\s*(\d*)\s*$", done.stdout, re.M)
+    if match is None:
+        raise SystemExit(f"Magic never reported a DRC count:\n{done.stdout[-800:]}")
+    found = re.findall(r"^WHY: (.*)$", done.stdout, re.M)
+    return int(match.group(1) or 0), found
+
+
+def main() -> int:
+    import os
+
+    body = lines()
+    found = comparator_layout.devices_from(netlist())
+    print(f"  {len(body)} devices in {len(phase_gen_place.gates(body))} gates")
+
+    WORK.mkdir(parents=True, exist_ok=True)
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    sizes = comparator_layout.extents(found, WORK, options=GENCELL_OPTIONS)
+
+    # The order is annealed against the width Magic reports, not against
+    # the finger count that stood in for it while no cells existed. That
+    # swap is the point of taking the width as a parameter.
+    proxy = phase_gen_place.finger_widths(body)
+    real = phase_gen_place.measured_widths(body, sizes)
+    order, cost = phase_gen_place.annealed_order(body, real)
+    touching = phase_gen_place.nets(body)
+    print(
+        f"  gate order annealed: {cost:.2f} um of wire, against "
+        f"{phase_gen_place.span_of(sorted(phase_gen_place.gates(body)), real, touching):.2f} "
+        "alphabetical"
+    )
+    on_proxy, _ = phase_gen_place.annealed_order(body, proxy)
+    print(
+        f"  measured widths move {sum(a != b for a, b in zip(order, on_proxy, strict=True))}"
+        f" of {len(order)} gates against the finger-count proxy"
+    )
+
+    placed, baselines = phase_gen_place.pack_columns(body, order, sizes)
+    width = max(x + w for _, x, w, _, _ in placed.values())
+    height = baselines["p"] + max(h for r, _, _, h, _ in placed.values() if r == "p")
+    strip_w, strip_h = template.analog_strip()
+    print(f"  two rows, block {width:.2f} x {height:.2f} um")
+    if width > strip_w or height > strip_h:
+        raise SystemExit(
+            f"the packed block is {width:.2f} x {height:.2f} um and the analog strip "
+            f"is {strip_w:.2f} x {strip_h:.2f}: refusing to draw it"
+        )
+
+    arranged = {name: (row, x) for name, (row, x, _, _, _) in placed.items()}
+    script = WORK / f"{TOP}.tcl"
+    script.write_text(
+        comparator_layout.tcl(
+            found,
+            arranged,
+            sizes,
+            top=TOP,
+            out=OUT,
+            baseline=baselines,
+            options=GENCELL_OPTIONS,
+        )
+    )
+    for stale in WORK.glob("*.mag"):
+        stale.unlink()
+    pdk = pathlib.Path(os.environ["PDK_ROOT"]) / os.environ["PDK"]
+    result = subprocess.run(
+        [
+            "magic",
+            "-dnull",
+            "-noconsole",
+            "-rcfile",
+            str(pdk / "libs.tech/magic/sky130A.magicrc"),
+            str(script),
+        ],
+        capture_output=True,
+        text=True,
+        cwd=pathlib.Path.cwd(),
+    )
+    arrived = comparator_layout.placements(result.stdout)
+    missing = set(arranged) - set(arrived)
+    if missing:
+        raise SystemExit(f"{len(missing)} devices did not reach the layout: {sorted(missing)[:6]}")
+    match = re.search(r"^BBOX: (.*)$", result.stdout, re.M)
+    print(f"  placed {len(arrived)} devices, bbox {match.group(1).strip() if match else '?'}")
+
+    import gdspy
+
+    import input_switch_guard
+
+    library = gdspy.GdsLibrary(infile=str(OUT))
+    written = library.cells[TOP]
+    if len(written.references) != len(arranged):
+        raise SystemExit(f"{len(arranged)} devices asked for, {len(written.references)} instances")
+
+    # One ring per row, which is the body tie and not a shield: at
+    # Magic's full style an unringed block reports `nwell.4`, `LU.2` and
+    # `LU.3` in the hundreds. It is also what makes the pfet row legal at
+    # all -- each gencell carries its own n-well 0.27 um from its
+    # neighbour's against `nwell.2a`'s 1.27, and the ring's own well
+    # covers the row and merges them. Measured: 23 FEOL errors before,
+    # zero after.
+    #
+    # `input_switch_guard` is reused rather than copied. Its rule -- one
+    # ring per row and never per flavour group, because a group ring
+    # satisfies `nwell.4` and leaves a mid-row device 50 um from the
+    # nearest tap against `LU.2` -- is a property of rows and not of
+    # switches. No channel is reserved: that exists so a row's shared
+    # gate line can leave, and this block's gate nets are internal.
+    tied = input_switch_guard.add_rings(written, arranged, arrived, sizes, channel=0.0)
+    taps = sum(v["taps"] for v in tied.values())
+    print(f"  rings: {len(tied)} rows, {taps} tap contacts")
+
+    library.write_gds(str(OUT))
+    print(f"  wrote {OUT}")
+
+    count, rules = drc(OUT, TOP)
+    print(f"  drc on the written file: {count}")
+    for rule in rules[:4]:
+        print(f"    {rule}")
+    return 1 if count else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
