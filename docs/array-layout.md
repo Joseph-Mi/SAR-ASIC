@@ -290,5 +290,5 @@ What makes 4.3% fatal is the resolution, not the size. **One LSB is 1/1024 of
 full scale, 0.098%.** So the routing term is worth about 44 LSB of
 capacitance, and it needs to be only ~2.3% out of proportion to spend a whole
 LSB. Measured, it is **2.3x out of proportion** between the MSB and LSB
-branches -- and that is where the two LSB comes from. A 10-bit converter has
-no room for a 4% term it does not control, however small 4% sounds.
+branches -- and that is where the two LSB comes from. A converter at `N_BITS`
+has no room for a 4% term it does not control, however small 4% sounds.
