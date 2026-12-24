@@ -2321,14 +2321,56 @@ Delete each one when it is fixed.
   which was made a third time while scoping this block -- 4,898 um2 was quoted
   as a rectangle and is the sum of the two.
 
-  **Against the only density factor this project has measured, it is short by
-  about eight times.** The comparator is 865.6 um2 of block for 128.7 um2 of
-  device, a factor of 6.726 -- ties, ring, channel and routing. At that
-  factor the DAC block is roughly 30,000 um2, against 3,728.6. Reducing the
-  digital half from 130 um to 110 um would take the free region to 12,152
-  um2, which does not close it either. So this is not a floorplan split to
-  retune; the digital height stays at 130 um and the reserve stays in
-  reserve.
+  ~~**Against the only density factor this project has measured, it is short
+  by about eight times.**~~ The conclusion stands and every number in it was
+  wrong, which is worth separating. It said the block is 4,498 um2 of bare
+  device, that the comparator's 6.726x is "the only density factor this
+  project has measured", that the block therefore comes to roughly 30,000
+  um2, and that a 110 um digital half "does not close it either".
+
+  **The size was never the netlist's.** 4,095 fingers and 4,498 um2 appeared
+  in this file and nowhere else in the tree -- no test, no script, no
+  artifact -- which is the shape the junction finding below records twice.
+  Measured from the netlist the benches build: **2,437 fingers** and
+  **428.4 um2** of channel over **2,856 um** of channel width. The device
+  count beside them, 205 lines, is exactly right, so the figures were
+  computed over the right block and are still not its size. The control that
+  this is DD-18's block and not some other reading is that the widest device
+  present is 512.000 um, which is the MSB PMOS gate DD-18 names.
+
+  **And the comparator was the wrong block to scale from, which the project
+  can now say rather than suspect.** A binary switch row has been drawn since
+  #98: the input switches, 111.94 x 80.32 um for 1,536 um of channel. On the
+  comparator's own basis -- drawn area over bare channel area -- that row is
+  **39.0x** against the comparator's 6.7x, **5.8 times less dense**. A switch
+  row is mostly finger pitch and strapping; a matched block is mostly ring
+  and routing channel. So the factor the estimate used was the one that
+  flatters a switch block most, and "the only density factor this project has
+  measured" stopped being true two merges before it was read.
+
+  **Carried across properly, the lumped block still misses.** Two independent
+  metrics, and only two -- every device in both blocks is drawn at one gate
+  length, so per square micrometre of channel is per micrometre of width with
+  a constant folded in:
+
+      per finger                  4.390 um2/finger  ->  10,699 um2   2.9x short
+      per um of channel width      5.854 um2/um     ->  16,718 um2   4.5x short
+
+  against 3,728.6 um2 free. **So the finding holds: a lumped block does not
+  fit, and the distributed form DD-13 asks for is still undrawn.**
+
+  **What does not hold is that the split is settled.** The shortfall is 2.9x
+  to 4.5x and not 8x, and at a 110 um digital half -- 20 um of the ~50 um the
+  one successful harden left in reserve -- the free region is 12,152 um2,
+  which the per-finger metric fits and the per-width metric does not. The two
+  disagree, so whether that split would be enough is a judgement and not an
+  arithmetic result, and it is Joseph's. It is recorded here as live rather
+  than closed because the sentence that closed it was computed from a size the
+  block does not have, using a density from a block it is not like.
+
+  `tests/test_dac_switch_area.py` holds all of it -- the size from the
+  netlist, the two densities, the 512 um control, and the disagreement about
+  110 um, which fails if the metrics ever agree.
 
   **What is wrong is the lumped reading, and the layout this block wants is
   not the comparator's.** A compact block is what matching demands, and these
