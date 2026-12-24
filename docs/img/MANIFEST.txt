@@ -20,7 +20,7 @@ linearity.png  model  1fcbad5e3c5e6e64
 linearity.png  tech/sky130.py  949b8b42ac2cc1a3
 linearity.png  reference/interface.py  96647c273d0760d8
 
-placement.png  studies/plots.py  1c29059187ba0cf8
+placement.png  studies/plots.py  ce6f0bb630ecb755
 placement.png  figures/house.py  7f24afb8341e2160
 placement.png  studies/placement_baseline.txt  4cf49fd69ba4fcfd
 

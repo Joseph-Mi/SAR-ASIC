@@ -552,6 +552,11 @@ pex-comparator: comparator-layout
 pex-array: array-layout
 	@sh scripts/array-pex.sh
 
+## pex-top-switch: extract the top switch's parasitics -- CTHRESH=<fF> to sweep
+pex-top-switch: top-switch-layout
+	@BLOCK=top_switch GDS=$(BUILD_DIR)/layout/top_switch.gds \
+	 OUT=$(BUILD_DIR)/topsw/pex sh scripts/comparator-pex.sh
+
 ## blocks: sweep block-interleave granularity, extracting every placement
 ## 	Writes studies/block_baseline.txt. Each point draws an array and runs
 ## 	Magic over it, so this needs the PDK; a few minutes for the ten rows.
@@ -580,7 +585,7 @@ lvs-top-switch: top-switch-layout
 	@OUT=$(BUILD_DIR)/topsw/lvs GDS=$(BUILD_DIR)/layout/top_switch.gds PYTHON=$(PYTHON) sh scripts/top-switch-lvs.sh
 
 .PHONY: array-layout verify-layout drc-array lvs-array comparator-layout
-.PHONY: drc-comparator lvs-comparator pex-comparator pex-array
+.PHONY: drc-comparator lvs-comparator pex-comparator pex-array pex-top-switch
 .PHONY: top-switch-layout drc-top-switch lvs-top-switch
 
 

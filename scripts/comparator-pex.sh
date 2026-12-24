@@ -1,7 +1,12 @@
 #!/bin/sh
-# Parasitic extraction on the comparator: Magic extracts the layout with its
-# capacitances kept, and the result is a netlist the offset bench can be run
-# on in place of `strongarm.subckt`.
+# Parasitic extraction on a transistor block: Magic extracts the layout with
+# its capacitances kept, and the result is a netlist a bench can be run on in
+# place of the block's own subcircuit.
+#
+# Defaults to the comparator; BLOCK, GDS and OUT select another. Everything
+# below the settings is written in terms of BLOCK alone, so a second block
+# needs a Makefile target and nothing here -- which is why the top switch
+# reuses this rather than getting a copy with one word changed.
 #
 # Structured after `comparator-lvs.sh`, and three of its checks are repeated
 # here unchanged because they are properties of the extraction and not of the
@@ -37,7 +42,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 OUT=${OUT:-build/cmp/pex}
 GDS=${GDS:-build/layout/strongarm.gds}
-BLOCK=strongarm
+BLOCK=${BLOCK:-strongarm}
 
 #: The smallest capacitance written out, in femtofarads. Magic's own default
 #: in `ext2spice lvs` is infinity -- every capacitance dropped -- so this is
@@ -79,7 +84,7 @@ EOF
     test -f "$1" || { echo "   extraction produced nothing -- see $OUT/$(basename "$1").log"; exit 1; }
 }
 
-echo "comparator PEX: $GDS"
+echo "$BLOCK PEX: $GDS"
 
 # 1. The device-only netlist, which is the control. Without it "there are
 #    parasitics" has nothing to be a statement about, and the specific way
