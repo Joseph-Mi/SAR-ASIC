@@ -1,0 +1,35 @@
+phase generator -- extracted capacitance, by net and by pair
+
+capacitors                     160
+total                   379.097 fF
+worst_net                30.419 fF   bbot0p/G
+worst_pair                9.365 fF   bbot0p/G <-> sample
+
+control -- the rails, excluded from both figures above. A table
+that leaves something out has to show what it left out, or an
+exclusion cannot be told from an instrument blind to large numbers.
+vdd <-> vss             163.600 fF
+
+the ten largest signal nets (fF)
+  bbot0p/G                  30.419
+  sample                    26.110
+  phi_bot                   14.919
+  bcnv0p/G                  13.853
+  nor_botp0/G               13.190
+  sbotnr1p/D                13.076
+  sbotrp/D                  13.025
+  bbotn2p/G                 12.683
+  phi_bot_n                 12.045
+  bbot3p/G                  12.030
+
+the ten largest signal pairs (fF)
+  bbot0p/G        sample               9.365
+  bbot0p/G        sbotrp/D             3.728
+  bcnv0p/G        sbotrp/D             3.246
+  nor_botp1/S     scnvrp/D             2.779
+  nor_cnvp1/S     nor_cnvp2/S          2.737
+  sbotnr1p/G      sbotnsp/D            2.703
+  bbot3p/G        phi_bot              2.579
+  bbotn2p/G       phi_bot_n            2.574
+  nor_botp0/G     stoprp/D             2.497
+  phi_bot         scnvsp/D             2.332

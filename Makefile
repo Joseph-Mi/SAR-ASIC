@@ -580,6 +580,25 @@ pex-top-switch: top-switch-layout
 	@BLOCK=top_switch GDS=$(BUILD_DIR)/layout/top_switch.gds \
 	 OUT=$(BUILD_DIR)/topsw/pex sh scripts/comparator-pex.sh
 
+## pex-phase-gen: extract the phase generator's parasitics -- PEX_R=1 adds R
+## 	The baseline the repack milestone is measured against. DD-11's ordering
+## 	is a race of 92-310 ps between two gate lines and every figure for it so
+## 	far is schematic-level, with no wire in it at all; this is what puts the
+## 	wire in. Area is not the quantity -- per-net C and the skew between
+## 	those two lines is -- so repacking has to be judged on this and not on
+## 	how much smaller the block got.
+pex-phase-gen: phase-gen-layout
+	@BLOCK=phase_gen GDS=$(BUILD_DIR)/layout/phase_gen.gds \
+	 OUT=$(BUILD_DIR)/phasegen/pex sh scripts/comparator-pex.sh
+
+## phase-gen-pex-table: the committed per-net and per-pair capacitance
+## 	Writes studies/phase_gen_pex_baseline.txt. This is what a repack of the
+## 	router is judged against -- worst_net is what shorter wires buy and
+## 	worst_pair is what closer tracks cost, and a repack trades one for the
+## 	other rather than simply winning.
+phase-gen-pex-table: pex-phase-gen
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):studies $(PYTHON) studies/phase_gen_pex.py
+
 ## blocks: sweep block-interleave granularity, extracting every placement
 ## 	Writes studies/block_baseline.txt. Each point draws an array and runs
 ## 	Magic over it, so this needs the PDK; a few minutes for the ten rows.
@@ -636,7 +655,7 @@ lvs-top-switch: top-switch-layout
 	@OUT=$(BUILD_DIR)/topsw/lvs GDS=$(BUILD_DIR)/layout/top_switch.gds PYTHON=$(PYTHON) sh scripts/top-switch-lvs.sh
 
 .PHONY: array-layout verify-layout drc-array lvs-array comparator-layout phase-gen-layout drc-phase-gen lvs-phase-gen lvs-input-switch
-.PHONY: drc-comparator lvs-comparator pex-comparator pex-array pex-top-switch
+.PHONY: drc-comparator lvs-comparator pex-comparator pex-array pex-top-switch pex-phase-gen phase-gen-pex-table
 .PHONY: top-switch-layout drc-top-switch lvs-top-switch
 
 
