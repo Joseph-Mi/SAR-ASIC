@@ -11,15 +11,21 @@ split costs in junction capacitance, whether a wide switch is drawn as
 fingers at all (worth twelvefold in off-state leakage), the bend-against-
 leakage cross-check, and DD-16's reopen trigger.
 
-**It is drawn as the netlist states it today, which is two parallel
-single-finger devices and not one two-finger device.** `devices.Sky130`
+**This sheet draws it as the netlist states it -- two parallel
+single-finger devices and not one two-finger device -- and the layout does
+not.** The distinction is the whole of it: "drawn" here means this page,
+and the block's GDS is one 8 um finger (`scripts/top-switch-layout.py`,
+`docs/switch-layout.md`). The two are allowed to differ and netgen's
+parallel reduction is what holds them together; it is the *netlist* both
+answer to, not each other. Saying "it is drawn" without naming the artifact
+read as an instruction about the layout, and cost a reader a day. `devices.Sky130`
 splits anything wider than the models' bin at `W_FINGER_MAX`, so 8 um of top
 switch netlists as `W=4 nf=1 mult=2 m=2`. A drawn multi-finger device shares
 a diffusion between neighbours and carries `int((nf+1)/2)` junction regions
 instead of `nf`, which is 1.33x less junction at this switch. That gap is a
 real open finding and it is deliberately not pre-empted here: `analog.
 top_switch_devices` is the one definition, this sheet reads it, and when the
-netlister starts passing `nf` the drawing follows on the next regeneration
+netlister starts passing `nf` this sheet follows on the next regeneration
 rather than disagreeing with every measurement in the repository in the
 meantime.
 
@@ -133,9 +139,11 @@ def sheet(scheme: analog.NonOverlap | None = None) -> str:
         f"plate to vcm.}} {GATE_X} {PLATE_Y - 120} 0 0 0.4 0.4 {{}}"
     )
     records.append(
-        "T {Drawn as the netlist states it: wider than the models' bin, so it is "
-        "parallel\nsingle-finger devices (m=2) and not one multi-finger device. What a "
-        "shared\ndiffusion would be worth is an open finding -- see sim/top_switch.py.} "
+        "T {This SHEET draws the netlist's own construction: wider than the models' "
+        "bin,\nso parallel single-finger devices (m=2) and not one multi-finger "
+        "device.\nThe LAYOUT is one 8 um finger and is not a copy of this -- see "
+        "docs/switch-layout.md.\nBoth answer to the netlist, not to each other; "
+        "netgen's parallel reduction is the tie.} "
         f"{GATE_X} {PLATE_Y - 80} 0 0 0.25 0.25 {{}}"
     )
 

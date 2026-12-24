@@ -365,6 +365,16 @@ corners:
 leakage:
 	@PYTHONPATH=$(TECH_DIR):$(FIG_DIR):$(REF_DIR):$(MODEL_DIR):$(SIM_DIR) $(PYTHON) $(SIM_DIR)/leak_study.py $(ARGS)
 
+## switch-study: regenerate the input switches' drawing study -- commit the diff
+## 	What finger width the input switches are drawn at. Six ngspice decks,
+## 	about five minutes: one per flavour per corner, every width sharing a
+## 	deck because the PDK library costs fifty seconds to load and the
+## 	devices cost nothing. Reports which axes can discriminate and which
+## 	cannot, and carries the strong-inversion control that makes the
+## 	governing rows a measurement rather than the instrument's own slope.
+switch-study:
+	@PYTHONPATH=$(TECH_DIR):$(FIG_DIR):$(REF_DIR):$(MODEL_DIR):$(SIM_DIR) $(PYTHON) $(SIM_DIR)/switch_study.py $(ARGS)
+
 ## thresholds: regenerate the located-threshold table -- commit the diff
 ## 	Where each code transition actually sits, bisected with the real
 ## 	controller. Says what the corner acceptance cannot: how large the error
@@ -567,6 +577,22 @@ trunk-physics:
 lvs-comparator: comparator-layout
 	@OUT=$(BUILD_DIR)/cmp/lvs GDS=$(BUILD_DIR)/layout/strongarm.gds PYTHON=$(PYTHON) sh scripts/comparator-lvs.sh
 
+## input-switch-layout: draw the input switches, folded into segments and
+## 	packed into rows. The first block too wide for one row a flavour: the
+## 	MSB branch draws as 512 fingers in a cell 246 um wide, so each branch
+## 	is split into parallel segments and the rows wrap. Refuses to write a
+## 	block that does not fit the analog strip, and DRCs what it wrote.
+input-switch-layout:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/input-switch-layout.py
+
+## drc-input-switch: all five decks on the input switch block
+drc-input-switch: input-switch-layout
+	@sak-drc.sh -b -w $(BUILD_DIR)/insw/drc $(BUILD_DIR)/layout/input_switches.gds
+
+## lvs-input-switch: device LVS -- Magic extracts, xschem netlists, netgen compares
+lvs-input-switch: input-switch-layout
+	@OUT=$(BUILD_DIR)/insw/lvs GDS=$(BUILD_DIR)/layout/input_switches.gds PYTHON=$(PYTHON) sh scripts/input-switch-lvs.sh
+
 ## top-switch-layout: draw the sampling top switch as one 8 um finger
 top-switch-layout:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/top-switch-layout.py
@@ -579,7 +605,7 @@ drc-top-switch: top-switch-layout
 lvs-top-switch: top-switch-layout
 	@OUT=$(BUILD_DIR)/topsw/lvs GDS=$(BUILD_DIR)/layout/top_switch.gds PYTHON=$(PYTHON) sh scripts/top-switch-lvs.sh
 
-.PHONY: array-layout verify-layout drc-array lvs-array comparator-layout
+.PHONY: array-layout verify-layout drc-array lvs-array comparator-layout lvs-input-switch
 .PHONY: drc-comparator lvs-comparator pex-comparator pex-array
 .PHONY: top-switch-layout drc-top-switch lvs-top-switch
 
