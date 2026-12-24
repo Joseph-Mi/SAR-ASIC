@@ -27,7 +27,17 @@ import pytest
 #: pattern, and the warning pytest prints about an unknown mark was saying
 #: so in every run before this.
 needs_pdk = pytest.mark.skipif(
-    not (os.environ.get("PDK_ROOT") and shutil.which("magic")),
+    # `PDK_ROOT` has to *exist*, not merely be set. The repository's own
+    # way of checking a guard is to run with `PDK_ROOT=/nonexistent`,
+    # which is a truthy string -- so a guard that only asks whether the
+    # variable is present cannot be checked by the one probe that is
+    # meant to check it, and these tests failed that probe rather than
+    # skipping.
+    not (
+        os.environ.get("PDK_ROOT")
+        and pathlib.Path(os.environ["PDK_ROOT"]).exists()
+        and shutil.which("magic")
+    ),
     reason="Magic and the sky130 tech file are needed to measure a drawn device",
 )
 
