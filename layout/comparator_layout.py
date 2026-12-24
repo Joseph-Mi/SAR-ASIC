@@ -424,7 +424,15 @@ def arrange(devices, sizes, column_budget: float = 0.0) -> dict:
     return placed
 
 
-def tcl(devices, placed, sizes, gap=None, top: str = TOP, out: pathlib.Path = OUT) -> str:
+def tcl(
+    devices,
+    placed,
+    sizes,
+    gap=None,
+    top: str = TOP,
+    out: pathlib.Path = OUT,
+    baseline: dict | None = None,
+) -> str:
     """Emit the Magic script: one gencell per device, no guard ring on any.
 
     `guard 0` because the ring is the row's, not the device's. That is not a
@@ -463,7 +471,11 @@ def tcl(devices, placed, sizes, gap=None, top: str = TOP, out: pathlib.Path = OU
         f"load {top} -silent",
         f"snap {SNAP_MODE}",
     ]
-    baseline = rows_y(devices, sizes, gap)
+    # `rows_y` knows exactly two rows, "n" and "p", which is what the
+    # comparator has. A block whose devices do not fit one row per flavour
+    # folds into several and hands its own map in; `placed` then carries
+    # that row's key in place of the flavour. Default is unchanged.
+    baseline = rows_y(devices, sizes, gap) if baseline is None else baseline
     unit = BOX_UNIT_UM
     for name, (kind, x) in placed.items():
         cell = sizes[name][2]

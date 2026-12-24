@@ -1,0 +1,195 @@
+"""Draw the input switches: twenty-two devices, folded and packed in rows.
+
+This is the first block in the project too wide for one row per flavour.
+`drawn_fingers` folds each branch's `m` copies into fingers of one device,
+which is what `switch_study` measured and chose, and at branch 9 that is
+512 fingers in a cell 246.41 um wide and 2.01 um tall. Eleven of those in
+a row is 498.59 um against a strip 334.88 um wide.
+
+So each branch is split into parallel segments and the segments are packed
+into rows -- `layout/input_switch_place.py` has the reasoning, the measured
+cost, and why the finger width itself does not move. What this script does
+is drive it: build the netlist the benches build, fold, measure every
+distinct cell with Magic, pack, and emit the placement.
+
+It deliberately sets no finger override. `comparator_layout.drawn_fingers`
+already folds `m` into fingers, which is the unit width, and the unit width
+is what the benches netlist -- so the drawn on-resistance is the one every
+measurement in this repository was taken at. `switch_study` is the argument
+and `sim/tests/test_switch_study.py` fails if an override ever appears here.
+"""
+
+import pathlib
+import re
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT / p) for p in ("tech", "reference", "model", "sim", "layout")]
+
+import analog  # noqa: E402
+import comparator_layout  # noqa: E402
+import devices  # noqa: E402
+import input_switch_place  # noqa: E402
+import template  # noqa: E402
+
+TOP = analog.INPUT_SWITCHES_NAME
+OUT = pathlib.Path("build/layout") / f"{TOP}.gds"
+WORK = pathlib.Path("build/insw")
+
+
+def netlist() -> str:
+    """The block as the benches build it, not a second statement of it."""
+    scheme = analog.NonOverlap(devices=devices.Sky130("tt"))
+    body = "\n".join(analog.input_switch_devices(scheme=scheme))
+    ports = " ".join(analog.input_switch_terminals())
+    return f".subckt {TOP} {ports}\n{body}\n.ends\n"
+
+
+def drc(path: pathlib.Path, top: str) -> tuple[int, list[str]]:
+    """Run Magic's DRC over a written GDS and return the count and the rules.
+
+    Over the *written* file, deliberately. The placement run reports a count
+    too, and it is taken before the metal1 pads are grown -- a number that
+    describes a file which no longer exists by the time anyone reads it.
+    Reporting it was this script's first version and it said "6141" about an
+    artifact that is clean.
+    """
+    import os
+
+    script = WORK / "drc.tcl"
+    script.write_text(
+        "\n".join(
+            [
+                f"gds read {path}",
+                f"load {top}",
+                "select top cell",
+                "drc on",
+                "drc euclidean on",
+                "drc check",
+                "drc catchup",
+                'puts "DRCTOTAL: [drc list count total]"',
+                "set all [drc listall why]",
+                'foreach {why boxes} $all { puts "DRCRULE: $why" }',
+                "quit -noprompt",
+            ]
+        )
+        + "\n"
+    )
+    pdk = pathlib.Path(os.environ["PDK_ROOT"]) / os.environ["PDK"]
+    out = subprocess.run(
+        [
+            "magic",
+            "-dnull",
+            "-noconsole",
+            "-rcfile",
+            str(pdk / "libs.tech/magic/sky130A.magicrc"),
+            str(script),
+        ],
+        capture_output=True,
+        text=True,
+        cwd=pathlib.Path.cwd(),
+    ).stdout
+    total = re.search(r"^DRCTOTAL: (\d+)$", out, re.M)
+    rules = re.findall(r"^DRCRULE: (.*)$", out, re.M)
+    if total is None:
+        raise SystemExit("magic reported no DRC total; the check did not run")
+    return int(total.group(1)), rules
+
+
+def main() -> int:
+    import os
+
+    found = comparator_layout.devices_from(netlist())
+    folded = input_switch_place.fold(found)
+    before, after = input_switch_place.segment_junction(found, folded)
+    print(f"  {len(found)} devices folded into {len(folded)} segments")
+    print(f"  junction on vs: {before:.1f} -> {after:.1f} um2 ({after / before:.3f}x)")
+
+    widths = {d.finger_width for d in found}
+    if widths != {d.finger_width for d in folded}:
+        raise SystemExit(
+            "the fold moved a finger width, which is the axis switch_study decided "
+            "the drawing on -- the segments are no longer the measured device"
+        )
+
+    WORK.mkdir(parents=True, exist_ok=True)
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    sizes = comparator_layout.extents(folded, WORK)
+    placed, baseline = input_switch_place.pack(folded, sizes)
+    width, height = input_switch_place.extent(placed, baseline, sizes)
+    strip_w, strip_h = template.analog_strip()
+    print(f"  {len(baseline)} rows, block {width:.2f} x {height:.2f} um")
+    if width > strip_w or height > strip_h:
+        raise SystemExit(
+            f"the packed block is {width:.2f} x {height:.2f} um and the analog strip "
+            f"is {strip_w:.2f} x {strip_h:.2f}: refusing to draw it"
+        )
+
+    script = WORK / "input_switches.tcl"
+    script.write_text(
+        comparator_layout.tcl(folded, placed, sizes, top=TOP, out=OUT, baseline=baseline)
+    )
+    for stale in WORK.glob("*.mag"):
+        stale.unlink()
+    pdk = pathlib.Path(os.environ["PDK_ROOT"]) / os.environ["PDK"]
+    result = subprocess.run(
+        [
+            "magic",
+            "-dnull",
+            "-noconsole",
+            "-rcfile",
+            str(pdk / "libs.tech/magic/sky130A.magicrc"),
+            str(script),
+        ],
+        capture_output=True,
+        text=True,
+        cwd=pathlib.Path.cwd(),
+    )
+    report = {}
+    for key in ("BBOX", "DRCCOUNT"):
+        match = re.search(rf"^{key}: (.*)$", result.stdout, re.M)
+        report[key] = match.group(1).strip() if match else None
+    arrived = comparator_layout.placements(result.stdout)
+    missing = set(placed) - set(arrived)
+    if missing:
+        raise SystemExit(f"{len(missing)} segments did not reach the layout: {sorted(missing)[:6]}")
+    import gdspy
+
+    import comparator_route
+
+    library = gdspy.GdsLibrary(infile=str(OUT))
+    written = library.cells[TOP]
+    if len(written.references) != len(placed):
+        raise SystemExit(f"{len(placed)} segments asked for, {len(written.references)} instances")
+
+    # The gencell pads every licon with 0.29 x 0.23 um of metal1, which is
+    # 0.0667 um2 against `met1.6`'s 0.083 -- so every placed device breaks
+    # the rule twice however it is wired, and the far pad has to grow even
+    # though no net reaches it, because the rule is about the shape. The
+    # comparator already solves this; nothing here is new but the caller.
+    cells = {name: sizes[name][2] for name in placed}
+    grown = comparator_route.pad_undersized(written, placed, arrived, library, cells, set())
+    print(f"  metal1 pads grown for met1.6: {grown}")
+    library.write_gds(str(OUT))
+
+    (lo, hi) = written.get_bounding_box()
+    print(
+        f"  drawn: {hi[0] - lo[0]:.2f} x {hi[1] - lo[1]:.2f} um, "
+        f"{len(written.references)} instances"
+    )
+    print(f"  wrote {OUT}")
+
+    count, rules = drc(OUT, TOP)
+    print(f"  drc on the written file: {count}")
+    if count:
+        for rule in dict.fromkeys(rules):
+            print(f"    {rule}")
+        raise SystemExit(f"{count} DRC errors in {OUT}")
+    if report["DRCCOUNT"] not in (None, "0") and count == 0:
+        print(f"  (the placement run said {report['DRCCOUNT']}, before the pads grew)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -560,6 +560,18 @@ pex-comparator: comparator-layout
 lvs-comparator: comparator-layout
 	@OUT=$(BUILD_DIR)/cmp/lvs GDS=$(BUILD_DIR)/layout/strongarm.gds PYTHON=$(PYTHON) sh scripts/comparator-lvs.sh
 
+## input-switch-layout: draw the input switches, folded into segments and
+## 	packed into rows. The first block too wide for one row a flavour: the
+## 	MSB branch draws as 512 fingers in a cell 246 um wide, so each branch
+## 	is split into parallel segments and the rows wrap. Refuses to write a
+## 	block that does not fit the analog strip, and DRCs what it wrote.
+input-switch-layout:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/input-switch-layout.py
+
+## drc-input-switch: all five decks on the input switch block
+drc-input-switch: input-switch-layout
+	@sak-drc.sh -b -w $(BUILD_DIR)/insw/drc $(BUILD_DIR)/layout/input_switches.gds
+
 ## top-switch-layout: draw the sampling top switch as one 8 um finger
 top-switch-layout:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/top-switch-layout.py
