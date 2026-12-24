@@ -2331,15 +2331,41 @@ Delete each one when it is fixed.
   one density figure available says a lumped block does not fit, and that
   nobody has drawn the distributed one.
 
-  **And a construction question sits upstream of the area one.**
-  `layout/device_strap.py` needs `RAIL_WIDTH + RAIL_GAP` = 0.320 + 0.140 =
-  **0.780 um** of diffusion height and refuses anything narrower. `w_unit`
-  and `w_dac_n` are **0.5 um**, so 2,048 of the 4,095 switch fingers have no
-  drawable construction today. Widening the unit past 0.780 would fix that
-  *and* reduce the finger count for the same total width -- but it moves
-  every measured transistor figure in the repository, which is a DD-16-class
-  change and not a layout detail. Decide it with the fingering question the
-  leakage finding leaves open, at M7, from an extracted switch.
+  ~~**And a construction question sits upstream of the area one.**~~
+  Withdrawn, and it was stale rather than wrong when written. It said
+  `device_strap` needs **0.780 um** of diffusion height and refuses anything
+  narrower, so that at `w_unit` and `w_dac_n` of **0.5 um** "2,048 of the
+  4,095 switch fingers have no drawable construction today", and that
+  widening the unit -- a DD-16-class change moving every transistor figure in
+  the repository -- was the way out.
+
+  **A block in the tree already refutes it.** The input switches draw
+  **1,024 fingers at exactly 0.500 um** (22 of their 44 folded segments),
+  five decks clean, netgen matching uniquely, and now extracted. The floor
+  belongs to `strap` alone, which puts both rails *inside* the finger;
+  `strap_outside` arrived with that block and puts them above and below, so
+  -- in its own words -- "the finger's height stops being a constraint on
+  strapping at all". The DAC switches are netlisted at the same width as the
+  input switches and are drawable by the same route. Nothing here needs the
+  unit widened, and the width question is not upstream of the area one.
+
+  **Two details the withdrawn text also had wrong**, neither load-bearing and
+  both worth not repeating: the requirement is `2 * RAIL_WIDTH + RAIL_GAP`,
+  and `0.320 + 0.140` is 0.460 rather than the 0.780 it was equated to; and
+  the count was of netlisted fingers, where the block is drawn as folded
+  segments.
+
+  **Why it went stale is the reusable part, and it is this file's own
+  recurring shape.** The claim was prose about a constructor's precondition,
+  and no test stated that the width the switches are netlisted at has a
+  construction -- so `strap_outside` could be written, used on a thousand
+  fingers, and documented in its own docstring while this paragraph went on
+  saying the opposite, with nothing in the repository able to disagree.
+  `test_the_switch_unit_width_has_a_drawable_construction` is that test now,
+  with `test_the_outside_rails_leave_the_device_rather_than_shrinking_to_fit`
+  as the control that the *reach* is what gives way rather than the spacing;
+  mutation-checked both ways -- rails returned inside the device fails the
+  pair, and a parity split that drops the unported bar fails the first.
 
   Nothing on the sheet depends on any of this: the schematic is device for
   device and placement free, and the netlist it is held to has not moved.
