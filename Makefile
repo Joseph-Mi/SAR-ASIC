@@ -589,6 +589,10 @@ input-switch-layout:
 drc-input-switch: input-switch-layout
 	@sak-drc.sh -b -w $(BUILD_DIR)/insw/drc $(BUILD_DIR)/layout/input_switches.gds
 
+## lvs-input-switch: device LVS -- Magic extracts, xschem netlists, netgen compares
+lvs-input-switch: input-switch-layout
+	@OUT=$(BUILD_DIR)/insw/lvs GDS=$(BUILD_DIR)/layout/input_switches.gds PYTHON=$(PYTHON) sh scripts/input-switch-lvs.sh
+
 ## top-switch-layout: draw the sampling top switch as one 8 um finger
 top-switch-layout:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/top-switch-layout.py
@@ -601,7 +605,7 @@ drc-top-switch: top-switch-layout
 lvs-top-switch: top-switch-layout
 	@OUT=$(BUILD_DIR)/topsw/lvs GDS=$(BUILD_DIR)/layout/top_switch.gds PYTHON=$(PYTHON) sh scripts/top-switch-lvs.sh
 
-.PHONY: array-layout verify-layout drc-array lvs-array comparator-layout
+.PHONY: array-layout verify-layout drc-array lvs-array comparator-layout lvs-input-switch
 .PHONY: drc-comparator lvs-comparator pex-comparator pex-array
 .PHONY: top-switch-layout drc-top-switch lvs-top-switch
 

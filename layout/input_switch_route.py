@@ -24,6 +24,8 @@ pieces of one net is not a short.
 
 from __future__ import annotations
 
+import math
+
 import sky130
 from array_bottom import rectangle as _rectangle
 
@@ -129,10 +131,16 @@ def branch_of(name: str) -> str:
     bottom plate -- that is what makes it a transmission gate -- so the
     nfet and pfet halves land on one net and the router must not give
     them two. `ind` and `inpd` are the terminating unit, net `bd`.
+
+    Returns the name the **netlist** uses -- `b9`, `bd` -- and not the
+    bare index, so the ports can be labelled from the netlist's own order
+    without this module and the sheet keeping two spellings of one net
+    between them. The sheet is what the benches are measured against, so
+    it is the one that names things.
     """
     base = name.partition("_")[0]
     digits = "".join(c for c in base if c.isdigit())
-    return digits if digits else "d"
+    return f"b{digits}" if digits else "bd"
 
 
 #: A metal3 riser, and a metal4 bus: both sized by the via that lands on
@@ -196,6 +204,29 @@ def assign_columns(spans, pitch: float = RISER_PITCH) -> dict:
                 f"{len(taken)} are taken and they need {pitch:.2f} um apart"
             )
     return columns
+
+
+#: How far apart two via3 of one net must sit to stay two shapes.
+#: `via3.1` is an **exact size** rule -- 0.2 um square and nothing else
+#: -- so two landings that touch merge into one 0.38 um shape and the
+#: BEOL deck calls it a wrong-sized via. Magic did not.
+VIA3_APART = sky130.VIA3_SIDE + sky130.VIA3_SPACING
+
+
+def one_via_each(columns) -> list:
+    """Thin a net's columns to those that can carry a via of their own.
+
+    Same-net risers are allowed to crowd, because branch 0's two
+    single-finger devices have point rails 0.185 um apart and no choice.
+    Crowded risers *merge*, which is what makes that legal on metal3 --
+    and their vias would merge too, which is not legal on via3 at all.
+    One merged shape needs one via, so the extra columns give theirs up.
+    """
+    kept = []
+    for x in sorted(columns):
+        if not kept or x - kept[-1] >= VIA3_APART - 1e-9:
+            kept.append(x)
+    return kept
 
 
 def bridges(columns, spans, pitch: float = RISER_PITCH) -> list:
@@ -341,23 +372,34 @@ def route_drains(top, placed, strapped, nets, columns, lanes, rectangle=_rectang
         rectangle(
             top, (x - half_r, rail_y - half_r), (x + half_r, lane_y + half_r), sky130.METAL3_GDS
         )
-        landing(
-            top,
-            x,
-            lane_y,
-            sky130.VIA3_SIDE,
-            sky130.VIA3_METAL3_ENCLOSURE_CORNER,
-            sky130.VIA3_METAL3_ENCLOSURE,
-            sky130.METAL3_GDS,
-            rectangle,
-        )
-        rectangle(top, (x - v3, lane_y - v3), (x + v3, lane_y + v3), sky130.VIA3_GDS)
         drawn[net].append(x)
+    # The climb to the lane is per *column* and not per segment, because
+    # two crowded same-net risers are one metal3 shape and one shape
+    # takes one via.
+    for net, xs in drawn.items():
+        lane_y = lanes[net]
+        for x in one_via_each(xs):
+            landing(
+                top,
+                x,
+                lane_y,
+                sky130.VIA3_SIDE,
+                sky130.VIA3_METAL3_ENCLOSURE_CORNER,
+                sky130.VIA3_METAL3_ENCLOSURE,
+                sky130.METAL3_GDS,
+                rectangle,
+            )
+            rectangle(top, (x - v3, lane_y - v3), (x + v3, lane_y + v3), sky130.VIA3_GDS)
     # A lane with one riser is a 0.33 um square, which is 0.109 um2 against
     # `met4.4a`'s 0.240 -- a minimum *area*, so a short lane fails a rule
     # that a long one never meets. Grown about its own middle so it stays
     # over the riser that needs it.
-    least = sky130.METAL4_MIN_AREA / BUS_WIDTH
+    # Snapped **up** to the grid, because this is a ratio and lands
+    # between grid points: 0.240 / 0.330 is 0.72727..., and twelve short
+    # lanes drawn to it were twelve `m4_OFFGRID` shapes that only the
+    # FEOL deck saw. Up and not to-nearest, since rounding down would
+    # leave the lane under the area it is being grown to meet.
+    least = math.ceil(sky130.METAL4_MIN_AREA / BUS_WIDTH / sky130.LAYOUT_GRID) * sky130.LAYOUT_GRID
     for net, xs in drawn.items():
         lane_y = lanes[net]
         lo, hi = min(xs) - half_b, max(xs) + half_b
@@ -545,3 +587,47 @@ def tie_bulk(top, placed, ringed, columns, lanes, rectangle=_rectangle):
             sky130.METAL4_GDS,
         )
     return drawn
+
+
+#: How big a port pin is drawn. Magic takes the label's *point* as the
+#: port, but a pin shape with nothing under it is what the pincheck deck
+#: catches -- the comparator shipped one hanging off the end of its own
+#: metal and only that deck saw it -- so the pin is drawn inside the
+#: conductor it names and never at its edge.
+PIN_SIDE = sky130.METAL4_WIDTH_MIN
+
+
+def add_ports(top, order, places, rectangle=_rectangle) -> list:
+    """Label the block's terminals, in the order the netlist declares.
+
+    The order is the whole point and the set is not. netgen matches a top
+    cell's pins by name and is blind to their order; a SPICE instance
+    wires by **position**. Magic emits ports in the order it meets the
+    labels, so the order is a property of this generator, and this
+    project has been bitten three times by a port order whose set was
+    right -- the analog symbol that tied the strobe to the sampling
+    phase, the comparator symbol that tied `vdd` to `vref`, and the
+    generated sheet before its records were put in the subcircuit's
+    order.
+
+    So `order` comes from the netlist rather than from a list kept here.
+    A list here could be written to agree with a mistake; the netlist is
+    what the benches are measured against.
+    """
+    import gdspy
+
+    half = PIN_SIDE / 2
+    placed = []
+    for net in order:
+        if net not in places:
+            raise ValueError(f"{net} is declared by the netlist and not drawn")
+        x, y, pin_spec, label_spec = places[net]
+        rectangle(top, (x - half, y - half), (x + half, y + half), pin_spec)
+        top.add(
+            gdspy.Label(net, (x, y), layer=label_spec[0], texttype=label_spec[1], magnification=0.3)
+        )
+        placed.append(net)
+    extra = set(places) - set(order)
+    if extra:
+        raise ValueError(f"drawn but not declared by the netlist: {sorted(extra)}")
+    return placed

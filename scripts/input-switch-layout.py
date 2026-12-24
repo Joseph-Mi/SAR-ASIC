@@ -257,6 +257,26 @@ def main() -> int:
     bulk = input_switch_route.tie_bulk(written, placed, tied, columns, lanes)
     print(f"  bulk: {', '.join(f'{k} x{len(v)}' for k, v in sorted(bulk.items()))}")
 
+    # The ports, in the order the netlist declares them. Every net but
+    # `vs` ends on a metal4 lane, so that is where it is labelled; `vs`
+    # is the metal2 spine and is labelled on it.
+    import analog
+
+    met4 = (sky130.METAL4_PIN_GDS, sky130.METAL4_LABEL_GDS)
+    places = {
+        net: (min(xs), lanes[net], *met4)
+        for group in (runs, phases, bulk)
+        for net, xs in group.items()
+    }
+    places["vs"] = (
+        vs["spine_x"],
+        vs["rows"][min(vs["rows"])][2],
+        sky130.METAL2_PIN_GDS,
+        sky130.METAL2_LABEL_GDS,
+    )
+    ports = input_switch_route.add_ports(written, analog.input_switch_terminals(), places)
+    print(f"  ports: {len(ports)} -- {' '.join(ports)}")
+
     grown = comparator_route.pad_undersized(written, placed, arrived, library, cells, set())
     print(f"  metal1 pads grown for met1.6: {grown}")
     library.write_gds(str(OUT))
