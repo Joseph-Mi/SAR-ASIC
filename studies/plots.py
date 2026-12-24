@@ -21,6 +21,7 @@ import sky130
 from mismatch import (
     PERCENT,
     area_for_sigma,
+    block_interleaved,
     centroids,
     gradient_dnl_msb,
     interleaved,
@@ -477,10 +478,14 @@ def plot_placement(path: pathlib.Path = PLACEMENT_BASELINE, out_dir: pathlib.Pat
     fig.suptitle(
         f"Placement against a gradient at {n_bits} bits (DD-17): grouped "
         f"amplifies it by {gradient_dnl_msb(n_bits, row_major(n_bits)):.0f} LSB per unit "
-        f"of slope, interleaved by "
-        f"{abs(gradient_dnl_msb(n_bits, interleaved(n_bits))):.2f}.\n"
+        f"of slope, fully interleaved by "
+        f"{abs(gradient_dnl_msb(n_bits, interleaved(n_bits))):.2f}, and the "
+        f"placement actually drawn by "
+        f"{abs(gradient_dnl_msb(n_bits, block_interleaved(n_bits))):.2f}.\n"
         "a bigger unit buys no immunity -- the gradient term carries no "
-        "capacitance -- so placement is the only thing that decides this.",
+        "capacitance -- so placement is the only thing that decides this. "
+        "the drawn one stops short of the full interleave because that costs "
+        "two codes in ROUTING, which this figure cannot see.",
     )
     fig.tight_layout()
     return house.save(fig, out_dir / "placement.png")

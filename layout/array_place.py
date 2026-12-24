@@ -13,7 +13,7 @@ import sky130
 import template
 from array_geometry import contact_reach, output_margin, pitch_x, pitch_y
 from interface import N_BITS
-from mismatch import interleaved
+from mismatch import block_interleaved
 from sar import branch_slices
 
 DUMMY_RING = 1
@@ -84,7 +84,7 @@ def placement(
     owners = [n_bits] * count
     for branch, slots in enumerate(branch_slices(n_bits)):
         owners[slots] = [branch] * (slots.stop - slots.start)
-    order = interleaved(n_bits)
+    order = block_interleaved(n_bits)
     physical_slots = [0] * count
     for slot, physical in enumerate(order):
         physical_slots[int(physical)] = slot

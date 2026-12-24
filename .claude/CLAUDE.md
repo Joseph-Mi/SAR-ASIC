@@ -306,8 +306,16 @@ interleaved_by_rows` is the guard against the specific error; this paragraph
 is the guard against the general one.
 
 
-**DD-17 - The array is interleaved, not grouped, and that is forced rather
-than chosen.**
+**DD-17 - The array is scattered in chunks of `PLACEMENT_BLOCK` = 16 slots:
+neither grouped nor fully interleaved, and the middle is forced rather than
+chosen.**
+*Superseded in part by extraction.* What follows below is the gradient
+argument, which stands and is why the array is scattered at all. What it
+could not see is the routing, because routing has no capacitance until a
+layout exists -- and when the array was finally drawn and extracted, the
+full interleave this decision originally mandated turned out to **lose two
+codes**. The amendment is at the end of this decision.
+
 Grouped placement amplifies a linear gradient by about a quarter of the
 array. For an end-to-end fractional gradient `s`, DNL at the MSB transition
 is `mismatch.gradient_dnl_msb` times `s` -- exactly
@@ -363,8 +371,55 @@ array, so a smaller unit does see a smaller `s`. The effect is real, is far
 too small to outweigh DD-16, and does not change this decision, because
 nothing makes grouped safe.) Interleaving costs rows, which is the trade
 `mim_pitch` describes -- and since those rows are available at every size,
-there is no trade left to make. M6's grouped-or-interleaved question is
-closed; what remains is drawing it.
+there is no trade left to make.
+
+**The amendment: the question was never grouped-or-interleaved, and the
+first extraction said so.** Everything above weighs one term, the gradient,
+and it weighs it correctly. It is silent on a second term that does not
+exist until there is a layout: the wire that collects each branch. A
+branch's weight is `C_k = 2^k u + p_k`, and `p_k` is not proportional to
+`2^k`, because a one-unit branch needs a whole trunk exactly as a 512-unit
+branch does. Fully interleaved, every branch must cross the array however
+few units it owns, and the disproportion reaches 2.3x -- which at ten bits
+is worth two codes. Measured, and then confirmed in the closed loop: the
+converter emitted 508, 509, 512, skipping **510 and 511**.
+
+**So the two failures pull opposite ways and the scheme is a continuum, not
+a pair.** Scatter in chunks of `B` slots -- bit-reverse the chunk indices,
+keep each chunk contiguous -- and `B = 1` is the full interleave above while
+`B = 2^N` is grouped. `mismatch.block_interleaved` is that permutation and
+`PLACEMENT_BLOCK` picks the value. The figure of merit has to charge both
+failures to one budget, which is the widest end-to-end gradient the array
+survives:
+
+    s* = (budget - |DNL_routing|) / gradient_coefficient
+
+its numerator measured from an extraction of that exact placement, its
+denominator the exact arithmetic above. `studies/block_study.py` extracts
+all ten powers of two and **16 is the maximum on both budgets** -- 8.64%
+where a code is lost, 2.74% inside the half-LSB budget, against 0.31% and
+0.12% for grouped and *nothing at all* for the full interleave, which is
+already broken before any gradient is applied.
+
+What it costs is gradient suppression, 256x down to 30x, and what it costs
+in area is **nothing**: the footprint is 274.17 x 93.64 um at every `B`,
+because the metal that changes runs in channels that already exist. The
+load the DAC drivers charge halves, 3298 fF to 1722 fF, so settling
+improves rather than paying. Drawn and extracted, the array reads DNL
+-0.268 / +0.227 LSB and INL -0.315 / +0.328, with no code missing.
+
+**The lesson is about the order the two terms became knowable, not about
+either answer.** The gradient is closed-form, so it could be settled at M1
+from arithmetic alone, and it was. Routing is geometry, so it could not be
+settled until M6 drew it -- and sky130 ships **no spatial model whatever**
+(zero files in `libs.tech/` mention a gradient, a systematic or an
+across-chip term; the MiM's only mismatch parameter is an `AGAUSS` draw
+independent per instance, taking no position argument). So a decision was
+taken early, correctly, on the only term that could be computed, against a
+risk that cannot be simulated at all -- and the term that actually bound was
+the one nobody could see yet. That is an argument for `s*` as the figure of
+merit: when one of two terms is unknowable, maximise how much of it the
+design could survive.
 
 
 **DD-18 - Each branch's DAC switches get a driver of their own, as deep as
@@ -865,14 +920,18 @@ Make the divider a clock-enable tick, not a divided clock — one clock domain.
   to obey are read out of the PDK rather than recalled (`tech/sky130.py`,
   `make verify-rules`). The two numbers every pitch comes in are the grouped
   and interleaved placements, and which one the array is placed as is no
-  longer this milestone's to decide: DD-17 settled it on the gradient, which
-  grouped placement amplifies by a quarter of the array and interleaving
-  suppresses. The shape is still the rules': square is what makes a gradient
-  shortest in both directions, a square array plus its ring misses the strip
-  at the declared split, and what fits is the same array drawn long -- the
-  height sets the rows and the width has room to spare. So this milestone
-  draws an interleaved array of a known shape rather than choosing a
-  placement.
+  longer this milestone's to decide: DD-17 settled it, and then its first
+  extraction amended it -- the gradient wants scattering and the trunk
+  routing wants grouping, so the array is scattered in chunks of
+  `PLACEMENT_BLOCK` = 16, which is the maximum of the only figure of merit
+  that charges both to one budget. The shape is still the rules': square is
+  what makes a gradient shortest in both directions, a square array plus its
+  ring misses the strip at the declared split, and what fits is the same
+  array drawn long -- the height sets the rows and the width has room to
+  spare. So this milestone draws a block-interleaved array of a known shape
+  rather than choosing a placement. Drawn, it is DRC clean on all five
+  decks, LVS clean at 12 devices / 13 nets, and extracts to DNL -0.268 /
+  +0.227 LSB with no code missing.
   Its schematic is drawn and held to the netlist the same way the
   comparator's is (`xschem/cap_array.sch`, `sim/cap_array.py`,
   `sim/tests/test_cap_array.py`): eleven elements, one per branch, each

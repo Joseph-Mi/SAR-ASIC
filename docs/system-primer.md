@@ -305,15 +305,32 @@ same input*, which is the whole mechanism that makes the inter-conversion
 kick zero. It survived only because a `reshape` happened not to divide. The
 counts are asserted now.
 
-### 2.6 What needs redesigning, and what does not
+### 2.6 What was redesigned, and what was not
 
 **Does not:** the unit capacitor and its size (DD-16), the number of units,
 the use of a distributed array at all, the shielding scheme (DD-13), the
 comparator, the switches, the controller, and every result measured through
 the schematic -- none of which this touches.
 
-**Does:** the trunk routing, and the placement that forces it. Section 2.5
-measured the three candidates and the answer is the third:
+**Did:** the placement, and only the placement. `array_place` now draws
+`mismatch.block_interleaved(N_BITS)` with `PLACEMENT_BLOCK = 16` instead of
+the full interleave. It is a one-line change to the generator, because the
+array was always scripted rather than hand-drawn -- which is the single
+reason this defect cost hours rather than weeks.
+
+**Re-verified after the change**, all from the regenerated GDS: five DRC
+decks clean (Magic plus KLayout's feol, beol, pincheck and zeroarea, 0
+items each), LVS matching uniquely at 12 devices / 13 nets with no property
+errors, and the extraction reading
+
+```
+  DNL   min -0.268  max +0.227 LSB      INL  min -0.315  max +0.328 LSB
+  folded codes: 0                       C_total 9853.57 fF
+```
+
+against the half-LSB budget, with the footprint unchanged at 71 columns by
+17 rows. Section 2.5 measured three candidates and the answer was the
+third:
 
 1. **Equalise the trunks** with dummy metal. Would work, and costs total
    capacitance -- every branch pays the worst branch's wire -- so it is a

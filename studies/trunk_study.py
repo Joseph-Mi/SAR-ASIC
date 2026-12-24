@@ -1,4 +1,4 @@
-"""Measure each branch's trunk parasitic, for both placements.
+"""Measure each branch's trunk parasitic, for the design and the two extremes.
 
 The array's weights are set by area, and a trunk is a wire running past the
 top plate for its whole length -- so each branch's weight is its units plus
@@ -25,6 +25,7 @@ import re
 import subprocess
 import sys
 
+import mismatch
 import plates
 import sky130
 
@@ -38,7 +39,15 @@ CTHRESH = 0.01
 #: extraction as having no parasitics in it.
 SUFFIX = {"f": 1e-15, "p": 1e-12, "n": 1e-9, "u": 1e-6, "m": 1e-3, "": 1.0}
 
-PLACEMENTS = ("interleaved", "grouped")
+#: How each row's permutation is built, as source for the drawing script.
+#: Spelled out per row so no row inherits the generator's current default --
+#: `design` tracks it on purpose and says so, the other two never do.
+PERMUTATIONS = {
+    "interleaved": "mismatch.interleaved(n)",
+    "design": f"mismatch.block_interleaved(n, {mismatch.PLACEMENT_BLOCK})",
+    "grouped": "np.arange(2 ** n)",
+}
+PLACEMENTS = tuple(PERMUTATIONS)
 OUT = pathlib.Path("studies/trunk_baseline.txt")
 
 
@@ -73,13 +82,18 @@ def extract(placement: str, work: pathlib.Path) -> pathlib.Path:
     """Draw the array with this placement and extract it."""
     gds = work / f"cap_array_{placement}.gds"
     script = work / f"draw_{placement}.py"
+    # Every placement is set EXPLICITLY, including the one that used to be
+    # the generator's default. Relying on the default is what made this
+    # study unable to fail: when `array_place` moved from `interleaved` to
+    # `block_interleaved`, an unpatched row stopped meaning "fully
+    # interleaved" and started meaning "whatever the design now draws",
+    # while still being labelled the old way.
     patch = (
-        ""
-        if placement == "interleaved"
-        else (
-            "import numpy as np, array_place\n"
-            "array_place.interleaved = lambda n: np.arange(2 ** n)\n"
-        )
+        "import numpy as np, array_place, mismatch\n"
+        "if not hasattr(array_place, 'block_interleaved'):\n"
+        "    raise SystemExit('array_place has no block_interleaved to patch: "
+        "the placement hook was renamed and this row would be mislabelled')\n"
+        f"array_place.block_interleaved = lambda n, b=None: {PERMUTATIONS[placement]}\n"
     )
     script.write_text(
         "import sys\n"
@@ -117,7 +131,7 @@ def main() -> None:
 
     digest = hashlib.sha256(pathlib.Path("layout/array_place.py").read_bytes()).hexdigest()[:16]
     with OUT.open("w") as fh:
-        print(f"# trunk parasitic per branch, both placements, cthresh={CTHRESH} fF", file=fh)
+        print(f"# trunk parasitic per branch, every placement, cthresh={CTHRESH} fF", file=fh)
         print(f"# mim_unit={unit * 1e15:.4f} fF  array_place.py sha256[:16]={digest}", file=fh)
         print("# a branch's weight is C_k = units*mim_unit + par_fF", file=fh)
         head = f"{'placement':>12} {'branch':>7} {'units':>6} {'par_fF':>10}"

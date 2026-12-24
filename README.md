@@ -61,7 +61,7 @@ which is the result. The worst step sits thirteen standard deviations from
 where a code would go missing. A figure that had to exaggerate the mismatch to
 show something would be drawing a different converter.
 
-### Why the array is interleaved
+### Why the array is scattered, and why not all the way
 
 ![Placement against a gradient](docs/img/placement.png)
 
@@ -73,6 +73,16 @@ scraps 62 % of parts at a gradient of -0.4 % across the array and **every**
 part past -0.5 %. Interleaved holds flat across the whole sweep. The sign
 matters and a one-sided sweep measures the gentle half: only the slope that
 narrows the top branch closes a code.
+
+This is one of two terms, and it is the one that could be computed before
+anything was drawn. The other is the wire that collects each branch, which
+has no capacitance until a layout exists -- and when the array was extracted,
+the *full* interleave this figure argues for turned out to lose two codes,
+because the smallest branch needs a whole trunk just as the largest one does.
+The array is scattered in chunks of sixteen slots: far enough to divide the
+gradient by thirty, not so far that every branch has to cross the die. The
+measurement and the sweep behind the number are in
+[`docs/system-primer.md`](docs/system-primer.md).
 
 ### What stops it going finer
 

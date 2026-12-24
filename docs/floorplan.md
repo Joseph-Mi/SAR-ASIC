@@ -55,6 +55,14 @@ decides how many rows the array gets and the width then has room to spare at
 every split in the table. Grouped and interleaved are the two placements, and
 they differ because the pitch does -- see the array's shape below.
 
+These two are the bounds, not the drawn array: DD-17's amendment scatters in
+chunks of sixteen slots, which sits between them. It needs no separate column
+because `array_place` sizes the field from `pitch_x`/`pitch_y`, which take the
+unit's side and not the permutation -- so every placement is laid out on the
+conservative pitch, the one that assumes a branch boundary at every step.
+Drawn, the array comes to 71 columns by 17 rows **at every block size**, which
+is why changing the placement cost no area.
+
 The headroom belongs on the digital side because that is the side whose
 requirement is a guess. The analog requirement is arithmetic once the unit's
 size is settled: the count is fixed by resolution and the pitch by the
