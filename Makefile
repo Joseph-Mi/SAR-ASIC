@@ -509,12 +509,25 @@ verify-system:
 ## verify: model, then every verification level, in order
 verify: model verify-layout verify-rules verify-schematic verify-analog verify-unit verify-formal verify-integration verify-system
 
+## verify-array: the gates a cap-array LAYOUT change can move -- minutes, not hours
+#
+# `verify` is the gate before a merge and this is the one to iterate on. What
+# it leaves out is the circuit benches, and the reason is that they do not
+# build the array from drawn geometry: they use `analog.MIM_SIZED`, an ideal
+# capacitor valued from the PDK's own expression, so where a plate sits cannot
+# reach them. That is worth about two and a half hours a run -- the integration
+# stage alone is eighty minutes blind to this.
+#
+# The reason is asserted, not assumed: `tests/test_verify_scope.py` fails if a
+# bench ever starts reading the placement. Run the full `verify` before merging.
+verify-array: format-check lint verify-layout model drc-array lvs-array pex-array
+
 ## clean: remove generated output
 clean:
 	rm -rf $(BUILD_DIR) .pytest_cache .ruff_cache
 	find . -name '__pycache__' -type d -prune -exec rm -rf {} +
 
-.PHONY: show-loop offset corners thresholds measured phases noise unit placement blocks trunk-physics schematic help doctor designinit osic-tools image image-name container shell tool-versions tool-manifest check-tools format format-check lint lint-rtl lint-py model regmap study plots verify-rules verify-schematic verify-analog verify-unit verify-formal verify-integration verify-system verify coverage coverage-rtl coverage-py figures diagrams clean
+.PHONY: show-loop offset corners thresholds measured phases noise unit placement blocks trunk-physics schematic help doctor designinit osic-tools image image-name container shell tool-versions tool-manifest check-tools format format-check lint lint-rtl lint-py model regmap study plots verify-rules verify-schematic verify-analog verify-unit verify-formal verify-integration verify-system verify verify-array coverage coverage-rtl coverage-py figures diagrams clean
 
 ## array-layout: stream the interleaved MiM placement and dummy ring
 array-layout:
