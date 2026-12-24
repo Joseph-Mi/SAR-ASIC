@@ -105,6 +105,12 @@ def drc(path: pathlib.Path, top: str) -> tuple[int, list[str]]:
     return int(total.group(1)), rules
 
 
+#: The gates of a segment's fingers are one net, so the generator is asked
+#: to join them. Without it the extraction reports one gate node per
+#: finger and the block would need 2048 hand-drawn gate connections.
+GENCELL_OPTIONS = "conn_gates 1"
+
+
 def main() -> int:
     import os
 
@@ -123,7 +129,7 @@ def main() -> int:
 
     WORK.mkdir(parents=True, exist_ok=True)
     OUT.parent.mkdir(parents=True, exist_ok=True)
-    sizes = comparator_layout.extents(folded, WORK)
+    sizes = comparator_layout.extents(folded, WORK, options=GENCELL_OPTIONS)
     placed, baseline = input_switch_place.pack(folded, sizes)
     width, height = input_switch_place.extent(placed, baseline, sizes)
     strip_w, strip_h = template.analog_strip()
@@ -136,7 +142,15 @@ def main() -> int:
 
     script = WORK / "input_switches.tcl"
     script.write_text(
-        comparator_layout.tcl(folded, placed, sizes, top=TOP, out=OUT, baseline=baseline)
+        comparator_layout.tcl(
+            folded,
+            placed,
+            sizes,
+            top=TOP,
+            out=OUT,
+            baseline=baseline,
+            options=GENCELL_OPTIONS,
+        )
     )
     for stale in WORK.glob("*.mag"):
         stale.unlink()

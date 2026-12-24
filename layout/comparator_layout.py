@@ -328,7 +328,19 @@ def interleave(names) -> list:
 _FLAT = itertools.count()
 
 
-def extents(devices, workdir: pathlib.Path) -> dict:
+#: Extra gencell parameters a block may ask for, appended to both call
+#: sites so the measured cell and the placed cell cannot differ.
+#:
+#: `conn_gates 1` is the one in use. The PDK's generator defaults it to 0
+#: and then draws `nf` fingers whose gates are **not** joined -- extraction
+#: reports one gate node per finger, 2048 of them over this block -- and
+#: with it on it paints `li` and `m1` from each gate contact out to its
+#: neighbours (`sky130A.tcl`, the `conn_gates == 1` branches). The
+#: comparator does not pass it, so its geometry is untouched.
+GENCELL_OPTIONS = ""
+
+
+def extents(devices, workdir: pathlib.Path, options: str = GENCELL_OPTIONS) -> dict:
     """How big each device actually is, measured off its own geometry.
 
     Needed twice over. A device's width on the page is not `w` -- in the
@@ -349,7 +361,7 @@ def extents(devices, workdir: pathlib.Path) -> dict:
             f"load seed{index} -silent",
             "box 0 0 0 0",
             f"magic::gencell sky130::sky130_fd_pr__{kind}fet_01v8 seed{index}"
-            f" w {w} l {length} nf {nf} guard 0 doports 1",
+            f" w {w} l {length} nf {nf} guard 0 doports 1 {options}".rstrip(),
             f'puts "CELLNAME: {index} [cellname list children seed{index}]"',
         ]
     lines += [f"load {probe.stem} -silent"]
@@ -432,6 +444,7 @@ def tcl(
     top: str = TOP,
     out: pathlib.Path = OUT,
     baseline: dict | None = None,
+    options: str = GENCELL_OPTIONS,
 ) -> str:
     """Emit the Magic script: one gencell per device, no guard ring on any.
 
@@ -463,7 +476,7 @@ def tcl(
             f"load seed{index} -silent",
             "box 0 0 0 0",
             f"magic::gencell sky130::sky130_fd_pr__{kind}fet_01v8 seed{index}"
-            f" w {w} l {length} nf {nf} guard 0 doports 1",
+            f" w {w} l {length} nf {nf} guard 0 doports 1 {options}".rstrip(),
         ]
     lines += [
         f"load {top} -silent",

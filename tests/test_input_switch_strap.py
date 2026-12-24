@@ -12,6 +12,7 @@ than inside it.
 from __future__ import annotations
 
 import collections
+import functools
 import os
 import pathlib
 import subprocess
@@ -28,7 +29,8 @@ needs_pdk = pytest.mark.skipif(
 )
 
 
-def extracted() -> list[str]:
+@functools.cache
+def extracted() -> tuple[str, ...]:
     """Flatten the block and extract it, returning its device lines.
 
     Flattened on purpose. A hierarchical extraction reads each gencell
@@ -41,6 +43,10 @@ def extracted() -> list[str]:
     """
     import gdspy
 
+    # Cached, and returning a tuple, for two reasons: the extraction is ten
+    # seconds, and gdspy keeps one global cell registry, so a second
+    # `copy("insw_flat")` in the same process raises rather than
+    # overwriting.
     WORK.mkdir(parents=True, exist_ok=True)
     lib = gdspy.GdsLibrary(infile=str(GDS))
     flat = lib.cells["input_switches"].copy("insw_flat", deep_copy=True).flatten()
@@ -68,11 +74,11 @@ def extracted() -> list[str]:
     )
     for stray in ROOT.glob("*.ext"):
         stray.unlink()
-    return [
+    return tuple(
         line
         for line in (WORK / "flat.spice").read_text().splitlines()
         if line.startswith("X") and "sky130_fd_pr__" in line
-    ]
+    )
 
 
 @needs_pdk
@@ -101,4 +107,30 @@ def test_every_segment_has_its_fingers_in_parallel() -> None:
         f"{len(nodes)} source/drain nodes over {len(devices)} fingers in "
         f"{segments} segments; parallel is {2 * segments}, series would be "
         f"{segments + len(devices)}"
+    )
+
+
+@needs_pdk
+def test_every_segment_has_its_gates_joined() -> None:
+    """One gate node per segment, which the PDK's generator does for us.
+
+    `sky130A.tcl` defaults `conn_gates` to 0, and then the fingers' gates
+    are separate nets -- extraction reported 2048 of them, one per finger,
+    and the gate pads alternate above and below the device, so joining
+    them by hand is two straps and a tie per segment, 2048 connections
+    over this block. With `conn_gates 1` the generator paints `li` and
+    `m1` from each gate contact out to its neighbours and the count is
+    44. Read out of the PDK rather than hand-drawn, and asserted here
+    because it is a parameter that can be dropped silently.
+    """
+    import comparator_layout
+    import input_switch_place
+    import switch_study
+
+    found = comparator_layout.devices_from("\n".join(switch_study.block_devices()))
+    segments = len(input_switch_place.fold(found))
+    gates = {line.split()[2] for line in extracted()}
+    assert len(gates) == segments, (
+        f"{len(gates)} gate nodes over {segments} segments: the generator is "
+        "not joining each segment's fingers' gates"
     )
