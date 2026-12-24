@@ -30,6 +30,21 @@ needs_pdk = pytest.mark.skipif(
     reason="the PDK is not installed here",
 )
 
+#: The written block this file reads back, from `make phase-gen-layout`.
+#: In the guard and not assumed: `build/` is regenerated, so a fresh
+#: checkout has the process but not the GDS, and an unguarded read ERRORS
+#: where it should skip -- an absent prerequisite wearing the look of a
+#: defect. This was found on a clean branch off main and could not have
+#: shown up in a worktree that has always built the block, which is the
+#: whole reason it survived: a test that reads an artifact it does not
+#: require is green exactly where the artifact is never missing.
+BUILT = pathlib.Path("build/layout/phase_gen.gds")
+
+needs_block = pytest.mark.skipif(
+    not BUILT.exists(),
+    reason="the block is not built here: run `make phase-gen-layout`",
+)
+
 ROW = "n"
 #: Two devices, the second of which has the guard ring beyond it.
 PLACED = {"left": (ROW, 0.0), "right": (ROW, 10.0)}
@@ -131,6 +146,7 @@ def test_shorts_calls_a_block_with_nothing_bridged_clean():
     assert phase_gen_route.shorts(cell, boxes=[], anchors=anchors) == []
 
 
+@needs_block
 @needs_pdk
 def test_the_built_block_joins_every_net_and_bridges_none():
     """What the generator wrote, read back.
