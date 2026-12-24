@@ -30,6 +30,24 @@ needs_pdk = pytest.mark.skipif(
     reason="the PDK is not installed here",
 )
 
+#: The guard for the one test here that reads a *generated* block, taken from
+#: the module that owns the extraction rather than restated.
+#:
+#: `needs_pdk` above is this file's own and checks the process alone, which is
+#: right for the tests that fabricate their geometry inline. The last test
+#: does not: it calls `test_phase_gen_strap.extracted()`, which reads
+#: `build/layout/phase_gen.gds`. That module's guard requires the file as well
+#: as the process, and this one was a copy that had lost the clause -- so with
+#: the PDK present and the layout not yet generated the test raised
+#: `FileNotFoundError` from inside gdspy instead of skipping. Which is the
+#: shape `.claude/CLAUDE.md` records as a fix applied to one of two callers:
+#: the guard is imported now, so there is one definition to fix.
+sys.path.insert(0, "tests")
+
+import test_phase_gen_strap  # noqa: E402
+
+needs_built_block = test_phase_gen_strap.needs_pdk
+
 ROW = "n"
 #: Two devices, the second of which has the guard ring beyond it.
 PLACED = {"left": (ROW, 0.0), "right": (ROW, 10.0)}
@@ -131,16 +149,13 @@ def test_shorts_calls_a_block_with_nothing_bridged_clean():
     assert phase_gen_route.shorts(cell, boxes=[], anchors=anchors) == []
 
 
-@needs_pdk
+@needs_built_block
 def test_the_built_block_joins_every_net_and_bridges_none():
     """What the generator wrote, read back.
 
     30 nets is the netlist's: 28 signals, `vdd` and `vss`. Two guard
     rings means the supplies are still two things.
     """
-    sys.path.insert(0, "tests")
-    import test_phase_gen_strap
-
     devices = test_phase_gen_strap.extracted()
     assert len(devices) == 98
     bulk = {line.split()[4] for line in devices}
