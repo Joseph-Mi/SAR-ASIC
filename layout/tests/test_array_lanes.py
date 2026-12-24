@@ -64,20 +64,27 @@ def test_the_committed_lane_count_covers_what_the_busiest_row_demands():
     lane_ranks(drawn)  # raises if any single row disagrees
 
 
-def test_the_committed_lane_count_keeps_exactly_one_lane_in_hand():
-    """One spare, measured. Seven reserved would leave none.
+def test_the_committed_lane_count_keeps_a_lane_in_hand():
+    """At least one spare, measured.
 
-    This is the whole reason the committed value is 8 and not the 7 that also
-    draws clean: at 7 the busiest row needs all of them, so any change to the
-    placement -- a different `PLACEMENT_BLOCK`, a resolution, a wider unit --
-    has nowhere to put the extra track and fails rather than degrades.
+    This is the whole reason the committed value is 8 and not the smallest
+    that draws clean: with no spare, any change to the placement -- a
+    different `PLACEMENT_BLOCK`, a resolution, a wider unit, or a different
+    digital/analog split -- has nowhere to put the extra track and fails
+    rather than degrades.
+
+    A *bound* and not an equality, because the demand depends on the strip the
+    array is placed in, and the strip depends on `template.DIGITAL_HEIGHT`.
+    This asserted `== 1` for one commit and broke the moment the digital half
+    came down from 130 um to 70: a taller strip gives more rows, fewer columns
+    a row, and so fewer branches sharing a row. The quantity that has to hold
+    is the margin, not its size.
     """
-    assert ROW_LANES - lane_demand(placed_at(ROW_LANES)) == 1
-    assert lane_demand(placed_at(7)) == 7
+    assert ROW_LANES - lane_demand(placed_at(ROW_LANES)) >= 1
 
 
 def test_fewer_lanes_than_the_busiest_row_needs_is_refused_and_not_drawn():
-    """The mutation. Six lanes is one short, and must raise.
+    """The mutation. One lane short of the measured demand, and it must raise.
 
     A lane index equal to the reserved count lands on the next row's lane
     zero -- same layer, same y, no gap -- which shorts dummies to branches and
@@ -85,8 +92,9 @@ def test_fewer_lanes_than_the_busiest_row_needs_is_refused_and_not_drawn():
     rather than violate a spacing. So the refusal is the only thing standing
     between a too-small lane count and a silently wrong array.
     """
-    with pytest.raises(ValueError, match="reserves 6"):
-        lane_ranks(placed_at(6))
+    short = lane_demand(placed_at(ROW_LANES)) - 1
+    with pytest.raises(ValueError, match=f"reserves {short}"):
+        lane_ranks(placed_at(short))
 
 
 def test_the_demand_is_a_function_of_the_lane_count_and_not_a_constant():
@@ -119,18 +127,23 @@ def test_the_row_pitch_is_routing_and_not_the_plate():
         assert pitch_y(lanes, side) > sky130.mim_pitch(side)
 
 
-def test_cutting_three_lanes_is_what_shortens_the_array():
-    """The saving, read from the placement rather than from a changelog."""
+def test_cutting_lanes_shortens_the_row_pitch_and_buys_rows():
+    """The saving, read from the placement rather than from a changelog.
+
+    Stated as pitch and rows rather than as a footprint, because what the
+    footprint does with the saving depends on the strip: in a short strip the
+    rows the lanes give back are spent on width, and in a tall one the array
+    simply fills the height it is given. The invariant under both is that a
+    lane costs a track pitch of every row.
+    """
     wide, narrow = placed_at(11), placed_at(ROW_LANES)
-    assert wide.pitch_y > narrow.pitch_y
-    extents = []
-    for drawn in (wide, narrow):
-        xs = [u.x for u in drawn.units]
-        extents.append(max(xs) - min(xs) + drawn.side)
-    # Fewer rows of taller pitch is a *longer* array: the units have to go
-    # somewhere, so the height the lanes give back is spent on width.
-    assert extents[0] > extents[1]
-    assert narrow.rows * narrow.pitch_y < wide.rows * wide.pitch_y
+    assert narrow.pitch_y < wide.pitch_y
+    assert narrow.rows > wide.rows
+    # Exactly the lanes removed, times the track pitch, up to the grid the
+    # pitch is rounded onto. This is the whole mechanism in one line.
+    assert wide.pitch_y - narrow.pitch_y == pytest.approx(
+        (11 - ROW_LANES) * track_pitch(), abs=sky130.LAYOUT_GRID
+    )
 
 
 @pytest.mark.parametrize("n_bits", (1, 4, N_BITS))

@@ -43,18 +43,52 @@ what make a run compliant.
 
 ## The split
 
-    digital   334.88 x 130  at the top
-    analog    334.88 x  95.76  at the bottom
+    digital   334.88 x 70.00   at the top
+    analog    334.88 x 155.76  at the bottom
 
-`DIE_AREA` for the digital macro is therefore `0 0 334.88 130.00`.
+`DIE_AREA` for the digital macro is therefore `0 0 334.88 70.00`.
 
-### Why 130
+### Why 70
 
-| Digital height | Digital used | Analog left | Array rows it holds | Width they need |
+**This was 130 um, and 130 was never measured.** It came from the table below,
+whose "digital used" column is a *synthesis estimate* inflated by a guessed
+placement factor -- and the inflation was guessed at 1.4x where the hardened
+design measures 1.57x, so the one column the split turned on was both
+estimated and wrong. The table is kept because its analog half is sound and is
+still the reason the array's shape is what it is; its digital column is not a
+measurement and should not be read as one.
+
+| Digital height | Digital used (ESTIMATE) | Analog left | Array rows it holds | Width they need |
 |---|---|---|---|---|
 | 110 um | 91% | 115.8 um | 39 grouped / 32 interleaved | 88 / 130 um |
-| **130 um** | **77%** | **95.8 um** | **32 grouped / 27 interleaved** | **108 / 151 um** |
+| 130 um | 77% | 95.8 um | 32 grouped / 27 interleaved | 108 / 151 um |
 | 140 um | 72% | 85.8 um | 29 grouped / 24 interleaved | 117 / 172 um |
+
+What replaced it is ten compliant hardens of `sar_top`, from 80 um down to
+60, measured rather than estimated, in `hdl/openlane/height_baseline.txt`.
+Every height from 80 down to **60.96** closes on all six signoff gates; 60
+fails global routing, twice, because the floor is a standard-cell row quantum
+-- `floor((H - 12) / 2.72)` rows of sky130_fd_sc_hd's site, so 60.96 is the
+smallest die holding 18 rows.
+
+**70 and not the 60.96 floor**, because M2's rule is to over-budget this half
+deliberately: 70 holds 21 rows and leaves three for the RTL to grow into,
+which is the only margin the digital half has. Going lower buys the analog
+half area it has no use for -- at 70 the analog strip is 61.9% full with every
+drawn block in it -- and spends that margin to do it.
+
+**The array does not grow into the taller strip**, and that is a decision
+rather than an oversight: `array_place.placement` maximises rows to minimise
+columns, so an unbounded array fills whatever the split leaves it, and at
+155.76 um it came out 124.17 x 154.84 -- 99.4% of the strip height, 0.92 um of
+vertical margin, where DD-13 requires a double guard ring. The taller array is
+arguably better *placed*, since 124 x 155 is nearly square and DD-17 says a
+square array makes a gradient shortest in both directions; it is not taken,
+because changing the array's shape re-opens the DRC, the conductor extraction
+and the PEX that DD-17's amendment was settled on, to buy gradient margin
+nothing has asked for -- and that amendment's own finding is that routing
+bound and the gradient did not. `template.ARRAY_HEIGHT_BUDGET` holds the array
+at the height it was verified at.
 
 The analog column is rows rather than a percentage of area, because area was
 never what bound: the strip is three times as wide as it is tall, so the height

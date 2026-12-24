@@ -35,14 +35,21 @@ import template  # noqa: E402
 #: which is drawn, is 39.1 um2, and had no row. Both are now read as the
 #: written GDS's bounding box, which is the only figure a floorplan question
 #: can use.
-UTILISATION = 1.006
+UTILISATION = 0.619
 
 
-def test_the_analog_half_does_not_hold_the_blocks_already_drawn():
+def test_the_analog_half_holds_the_blocks_already_drawn():
     """The statement the per-block checks could not make.
 
-    Not a prediction and not a budget: the sum of four measured bounding boxes
-    against one measured strip. It is above one, which is the finding.
+    Not a prediction and not a budget: the sum of five measured bounding boxes
+    against one measured strip.
+
+    This assertion used to run the other way, and its own message said to
+    invert it rather than leave a gate reading as a problem once the half
+    fit. It fits. Two measured changes did it and neither was a redraw of a
+    block: the array's rows stopped reserving a metal1 lane per branch in the
+    whole array (-7,023 um2) and the digital half came down from an unmeasured
+    130 um to a measured 70 (+20,093 um2 of strip). 122.5% -> 61.9%.
     """
     assert floorplan.utilisation() == pytest.approx(UTILISATION, abs=0.001), (
         f"the analog half is at {floorplan.utilisation():.3f} of its strip against a "
@@ -50,22 +57,35 @@ def test_the_analog_half_does_not_hold_the_blocks_already_drawn():
         "if one grew, it grew without anything noticing, which is the whole reason "
         "this file exists"
     )
-    assert floorplan.utilisation() > 1.0, (
-        "the drawn blocks now fit the strip -- delete this assertion and the finding "
-        "it belongs to rather than leaving a gate that reads as a problem"
-    )
+    assert floorplan.utilisation() < 1.0
 
 
-def test_the_overrun_is_not_allowed_to_grow():
-    """A bound in the direction that matters, since the floor is the finding.
+def test_the_drawn_total_is_not_allowed_to_grow():
+    """A bound in the direction that matters, now that the half fits.
 
-    The DAC switch block is not in this total and is estimated at 10,699 to
-    16,718 um2, so the half is already committed to going further over before
-    any decision is taken. What this guards is the *drawn* total creeping while
-    attention is on the decision.
+    What this guards is the drawn total creeping while attention is on the
+    block that is not in it.
     """
     assert floorplan.utilisation() < UTILISATION + 0.05, (
         f"the drawn blocks have grown to {floorplan.utilisation():.3f} of the strip"
+    )
+
+
+def test_the_undrawn_dac_block_still_fits_what_the_strip_has_left():
+    """The one block with no bounding box, against the room there is for it.
+
+    Both estimates are *borrowed densities* -- per switch finger and per
+    micrometre of channel width, carried from the drawn input-switch row --
+    and `tests/test_dac_switch_area.py` records that no block's density
+    transfers to another's. So this is the weakest claim in the file and it is
+    the one the floorplan now turns on: it fails if the free area drops below
+    the larger estimate, which is the point at which the half stops closing
+    on arithmetic and needs the block drawn to say anything at all.
+    """
+    free = floorplan.strip_area() - floorplan.drawn_area()
+    assert free > 16_718, (
+        f"the strip has {free:.0f} um2 left and the DAC switches are estimated at "
+        "10,699 to 16,718; the half no longer closes on the pessimistic estimate"
     )
 
 
@@ -174,3 +194,35 @@ def test_each_ledger_footprint_is_the_bounding_box_of_the_gds_it_names():
         checked += 1
     if not checked:
         pytest.skip("no block GDS is built in this tree")
+
+
+def test_the_committed_config_uses_the_declared_digital_height():
+    """The split is declared in one place and the flow is given a DIE_AREA.
+
+    Those are two statements of one number, so they drift -- and this one
+    drifted for a day: the config was committed at 70 um while
+    `template.DIGITAL_HEIGHT` still said 130, which meant the analog budget
+    was graded against a strip 60 um taller than the one the design has.
+    Nothing could notice, because each file was internally consistent.
+
+    Also checks the core box, because that is where the row quantum lives: a
+    die height is free to be anything, but the core has to be a whole number
+    of 2.72 um standard-cell rows or the floorplanner silently rounds and the
+    height stops meaning what the baseline says it means.
+    """
+    import json
+
+    root = pathlib.Path(__file__).resolve().parents[1]
+    config = json.loads((root / "hdl/openlane/config.json").read_text())
+    _, _, _, die_height = config["DIE_AREA"]
+    assert die_height == pytest.approx(template.DIGITAL_HEIGHT), (
+        f"hdl/openlane/config.json hardens a {die_height} um die but "
+        f"template.DIGITAL_HEIGHT declares {template.DIGITAL_HEIGHT}"
+    )
+    _, y0, _, y1 = config["CORE_AREA"]
+    rows = (y1 - y0) / 2.72
+    assert rows == pytest.approx(round(rows), abs=1e-6), (
+        f"the core is {y1 - y0:.3f} um tall, which is {rows:.3f} standard-cell "
+        "rows; it has to be a whole number of them"
+    )
+    assert y1 <= die_height, "the core box reaches past the die"

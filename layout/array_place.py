@@ -68,7 +68,10 @@ def placement(
         raise ValueError("resolution must be a positive integer")
     strip_width, strip_height = template.analog_strip()
     width = strip_width if width is None else width
-    height = strip_height if height is None else height
+    # The array's own budget, not the whole strip: the loop below maximises
+    # rows, so an unbounded array grows to fill whatever the digital split
+    # leaves it. See `template.ARRAY_HEIGHT_BUDGET`.
+    height = min(strip_height, template.ARRAY_HEIGHT_BUDGET) if height is None else height
     side = sky130.mim_side() if side is None else side
     if not all(math.isfinite(v) and v > 0.0 for v in (width, height, side)):
         raise ValueError("strip dimensions and unit side must be finite and positive")

@@ -115,14 +115,54 @@ def test_every_candidate_fits_interleaved_by_rows(rows):
         assert placed is not None, f"{side} um holds no interior row in {height} um"
         _, _, reach = placed
         assert reach < width, f"{side} um interleaved reaches {reach:.2f} um of a {width} um die"
-        # The point of the test: the bound and the fit disagree, in the
-        # direction that reads as "it does not fit" when it does.
+        # The bound and the fit used to disagree, in the direction that reads
+        # as "it does not fit" when it does. At the 70 um split they agree,
+        # because the strip is tall enough for both -- so the misreading this
+        # test guards against is no longer even available at today's split.
         if row["block_inter"] > height:
             square_misses += 1
             assert reach < width, f"{side} um: square misses, rows fit"
-    assert square_misses, (
-        "no candidate's square bound misses the strip, so this test is "
-        "asserting nothing -- the split or the sweep has moved"
+    # Deliberately NOT asserted to be nonzero any more. It was, and the
+    # assertion was right while the strip was 95.76 um: with no candidate
+    # missing, the loop above compares two figures that agree and the test
+    # cannot catch the error it exists for. The guard is now the control
+    # below, which re-runs the comparison at the old strip where the
+    # disagreement is real -- so the test keeps its teeth without depending
+    # on the split staying wrong.
+    assert square_misses == 0, (
+        "a candidate's square bound misses the 155.76 um strip, which should "
+        "not be possible at this split -- the sweep or the pitch rule has moved"
+    )
+
+
+@pytest.mark.parametrize("old_strip", [95.76])
+def test_the_square_bound_and_the_row_fit_disagree_at_the_old_split(rows, old_strip):
+    """The control that keeps the lesson alive now that the split hides it.
+
+    DD-16 records two wrong unit sizes reached by reading `block_inter` as a
+    fit, and this file's job is to make that misreading impossible for the
+    next reader. At the committed 155.76 um strip the two figures agree, so a
+    test written only against today's split would pass while asserting
+    nothing -- which is this repository's single most common defect.
+
+    So the comparison is run at the strip the 130 um split used to leave. The
+    square bound misses it for most candidates and the interleaved rows fit
+    anyway, which is the whole claim: the square figure is a bound, not the
+    tile's answer.
+    """
+    width, _ = template.analog_strip()
+    missed = 0
+    for row in rows:
+        side = row["side_um"]
+        placed = sky130.mim_fit(2**N_BITS, side, old_strip, shared=False)
+        assert placed is not None, f"{side} um holds no interior row in {old_strip} um"
+        _, _, reach = placed
+        assert reach < width
+        if row["block_inter"] > old_strip:
+            missed += 1
+    assert missed, (
+        f"no candidate's square bound misses even a {old_strip} um strip, so "
+        "the control is asserting nothing and the sweep has moved"
     )
 
 
@@ -139,9 +179,19 @@ def test_the_square_bound_is_the_shape_to_want_and_not_the_shape_that_fits(rows)
     assert today["block_inter"] > today["block_group"], (
         "interleaving is the placement that costs room; if it does not, the pitch rule has changed"
     )
-    assert today["block_inter"] > height, (
-        "the square interleaved array fits the strip now, which is a better "
-        "world and makes this test's premise stale"
+    # It fits now, and that is the better world the old message predicted:
+    # the array did not shrink, the strip grew from 95.76 to 155.76 um when
+    # the digital half came down from an unmeasured 130 to a measured 70. So
+    # the claim left to make is the one that does not depend on the split --
+    # that interleaving is what costs the room, above -- plus the fact that
+    # the shape is now available rather than ruled out.
+    assert today["block_inter"] < height, (
+        "the square interleaved array no longer fits the strip; the shape "
+        "argument in DD-16 and docs/floorplan.md comes back"
+    )
+    assert today["block_inter"] > 95.76, (
+        "it would have fitted the old 95.76 um strip too, so the split is not "
+        "what changed and this test's explanation is wrong"
     )
     assert sky130.mim_fit(2**N_BITS, sky130.mim_side(), height, shared=False)
 

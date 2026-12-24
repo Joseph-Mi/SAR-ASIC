@@ -28,6 +28,7 @@ sys.path[:0] = ["tech", "reference", "model", "sim", "layout"]
 import analog  # noqa: E402
 import comparator_layout  # noqa: E402
 import devices  # noqa: E402
+import floorplan  # noqa: E402
 import template  # noqa: E402
 
 #: The input switch block as its generator drew it, micrometres
@@ -213,24 +214,59 @@ def test_the_lumped_block_misses_the_free_rectangle_on_every_switch_row_metric(d
 FREE_AT_110_UM2 = 12152.0
 
 
-def test_twenty_micrometres_of_the_digital_reserve_is_now_the_marginal_quantity(dac, insw):
-    """Why the split is a live question again rather than a settled one.
+def test_the_committed_split_fits_the_dac_block_on_both_metrics(dac, insw):
+    """The question the 110 um version of this test could not answer.
 
-    Not a recommendation: the two metrics disagree about whether 110 um would
-    be enough, which is precisely why this is Joseph's decision and not an
-    arithmetic result. What the test holds is that they disagree -- if they
-    ever agree, the question has an answer and this test says so by failing.
+    It used to assert that the two density metrics *disagree* about whether a
+    110 um digital half is enough -- which made the split Joseph's call rather
+    than an arithmetic result, and was the right thing to assert while the
+    declared split was 130 um and 110 was the marginal candidate.
+
+    The split is 70 um now, measured rather than estimated (ten compliant
+    hardens, `hdl/openlane/height_baseline.txt`), and at 70 the metrics agree:
+    both estimates fit what the strip has left. So the question has an answer,
+    and the honest thing is to assert the answer rather than keep asserting a
+    disagreement at a split nobody is proposing.
+
+    What this does NOT become is a claim that the block fits. Both figures are
+    borrowed densities, and `test_no_blocks_density_transfers_to_another_
+    blocks_density` in this same file measures that no block's density carries
+    to another -- the two blocks here differ by more than a factor of two on
+    exactly this quantity. An estimate built by borrowing one describes the
+    lender. The block is still undrawn and that is still the finding.
     """
-    assert template.DIGITAL_HEIGHT == 130.0, (
-        "the split moved; every figure in this file is against the 130 um one"
+    assert template.DIGITAL_HEIGHT == 70.0, (
+        "the split moved; the free area below is against the 70 um one"
     )
 
+    free = floorplan.strip_area() - floorplan.drawn_area()
     drawn = DRAWN_INPUT_SWITCHES[0] * DRAWN_INPUT_SWITCHES[1]
     per_finger = drawn / fingers(insw) * fingers(dac)
     per_width = drawn / channel_width(insw) * channel_width(dac)
 
+    assert max(per_finger, per_width) < free, (
+        f"the strip has {free:.0f} um2 left and the two metrics estimate "
+        f"{per_finger:.0f} and {per_width:.0f} um2; the pessimistic one no longer "
+        "fits, so the split is a live question again"
+    )
+
+
+def test_the_two_metrics_still_disagree_about_a_tighter_split(dac, insw):
+    """The control, so the agreement above is the split's doing and not the
+    metrics quietly converging.
+
+    If the two densities ever came to agree, the "no density transfers"
+    finding would be wrong and this file's central claim with it -- so a
+    comfortable margin at 70 um must not be allowed to hide that. Measured at
+    the 110 um half that used to be the marginal candidate, they still
+    straddle the free area: the block fits on one metric and not the other,
+    which is a factor this large being load-bearing.
+    """
+    drawn = DRAWN_INPUT_SWITCHES[0] * DRAWN_INPUT_SWITCHES[1]
+    per_finger = drawn / fingers(insw) * fingers(dac)
+    per_width = drawn / channel_width(insw) * channel_width(dac)
     assert per_finger < FREE_AT_110_UM2 < per_width, (
         f"the two metrics now agree about a 110 um digital half "
-        f"({per_finger:.0f} and {per_width:.0f} um2 against {FREE_AT_110_UM2} free), "
-        "so whether that split is enough has become a measurement rather than a call"
+        f"({per_finger:.0f} and {per_width:.0f} um2 against {FREE_AT_110_UM2} free); "
+        "if they genuinely agree, the density-transfer finding needs re-examining"
     )
