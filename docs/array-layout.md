@@ -129,3 +129,166 @@ Enable metal4 drawing and its label purpose to see the upper row buses and
 spine. Enable metal1, metal2 and the via layers to see branch collection and
 the labelled outputs on the right. Toggle metal3 and capm to inspect each
 bottom contact tab and its separation from the capacitor plate.
+
+## What the extraction reads, and the linearity term it found
+
+`make pex-array` (`scripts/array-pex.sh`). The extraction is flattened,
+because the question is what hangs on one net. Converged against its own
+threshold: cthresh 0.1, 0.01 and 0.001 fF all read **3701.855 fF over 70
+couplings**, and 0.5 reads 3699.770.
+
+Two checks that the netlist is the array and not something else: the 1024
+units with a plate on `top` are exactly the electrical array, and the 183
+dummies netlist as `vss vss` -- both plates tied -- so they are isolated,
+as this document's connectivity section claims and as nothing had yet
+confirmed from geometry.
+
+**The top plate's parasitic to a *fixed* node is 0.2495 fF.** That is the
+quantity M3 Step 1 cares about, since a parasitic to a fixed potential moves
+no threshold and only divides the comparator's input swing. Against 9.87 pF
+of array it divides the swing by 0.999975, so the 0.999 that figure has been
+quoted at is confirmed and was, if anything, pessimistic.
+
+**The other 403.50 fF is the finding.** It couples `top` to the *driven*
+bottom plates, so it sits in parallel with the MiM units themselves and adds
+to each branch's weight. It is roughly binary-weighted and not exactly, and
+the error is in the direction that costs a code:
+
+```
+  branch  units    MiM fF    par fF   par/unit fF     effective fF
+    b9      512   4733.44   192.3700      0.3757          4925.81
+    b8      256   2366.72   101.2200      0.3954          2467.94
+    b7      128   1183.36    49.4297      0.3862          1232.79
+    b6       64    591.68    26.2836      0.4107           617.96
+    b5       32    295.84    16.0666      0.5021           311.91
+    b4       16    147.92     8.3191      0.5199           156.24
+    b3        8     73.96     4.1838      0.5230            78.14
+    b2        4     36.98     3.3186      0.8297            40.30
+    b1        2     18.49     1.4480      0.7240            19.94
+    b0        1      9.25     0.8568      0.8568            10.10
+    bd        1      9.25     0.2495      0.2495             9.49
+```
+
+Per unit the parasitic runs **0.3757 fF on the MSB branch to 0.8568 on the
+LSB**, a spread of 2.3x, and the direction is the one a reader should expect
+once stated: a one-unit branch still needs its own met2 trunk, so its routing
+per unit is the highest in the array. The nine lower branches therefore carry
+**211.38 fF** of parasitic between them against the MSB's 192.37, while
+holding one unit *less* MiM.
+
+So at the mid-scale transition the lower branches outweigh the MSB:
+
+```
+  C_total                     9870.63 fF   (MiM alone 9466.88: routing adds 4.26%)
+  1 LSB                          9.6393 fF
+  code 511, all lower on      4935.32 fF
+  code 512, MSB alone         4925.81 fF
+  step                           -9.51 fF  =  -0.987 LSB
+  DNL(MSB)                                    -1.987 LSB
+```
+
+**The step is negative.** This is not a missing code, it is non-monotonicity:
+the array as drawn goes backwards at mid-scale. MiM alone gives exactly
++1.000 LSB, so every bit of this is routing.
+
+**What is not yet established, and it matters before anyone redraws
+anything.** Three things:
+
+* The extraction is of the array *alone*. The switches and their drivers are
+  not attached and their routing is not in it, so this is a lower bound on
+  the routing term rather than the figure the chip will have.
+* It assumes Magic's coupling capacitances are additional to the MiM device
+  rather than double-counting its plates. The evidence is that 192.37 fF is
+  4% of the 4733 fF device, which is the size of a fringe term and not of a
+  duplicate -- but that is an argument, and the way to settle it is a test
+  array of known geometry.
+* Nothing here has measured the alternative. **DD-17 chose interleaved
+  placement over grouped on the gradient alone**, and interleaving is what
+  spreads a one-unit branch's routing across the whole array. So the
+  hypothesis this extraction raises is that interleaving buys gradient
+  immunity and pays for it in routing parasitic -- and the price measured
+  here, 1.987 LSB, is larger than the gradient it was bought to cancel.
+  Grouped placement loses a code at an end-to-end gradient of 0.4%; this
+  loses one outright. The generator draws both, so this is one run and not
+  an argument.
+
+### That run is done, and the placements differ by two LSB
+
+The same generator with `interleaved` replaced by the identity permutation,
+extracted and measured by the same script:
+
+```
+                    par/unit, MSB   par/unit, LSB   mid-scale step   DNL(MSB)
+  interleaved          0.3757 fF       0.8568 fF        -9.51 fF     -1.987 LSB
+  grouped              0.3651 fF       0.8340 fF       +10.18 fF     +0.060 LSB
+```
+
+Grouped's per-unit parasitic is **flat across every branch that carries
+weight** -- 0.3495 to 0.3799 fF from b3 to b8 -- and only climbs on the
+one- and two-unit branches, where it cannot do much harm. Interleaved's
+climbs steadily from the MSB down. The mechanism is the obvious one once
+measured: a grouped branch is a compact block with a short trunk, and an
+interleaved branch is scattered across the die and needs a long one.
+
+**This does not by itself reverse DD-17, and the reason is worth stating.**
+What the measurement indicts is the *routing*, not the placement: the
+parasitic is non-uniform because the trunks are, and nothing here shows that
+an interleaved array must have non-uniform trunks. Three ways out, and the
+order to try them in is not obvious yet:
+
+* **Equalise the routing** and keep interleaving. Dummy trunk segments so
+  every branch sees the same route length per unit, which is what the
+  placement already does for the gradient. Costs area in the channels and
+  keeps both properties.
+* **Go grouped** and accept the gradient exposure. DD-17's own study says
+  that costs 0.05% of parts at an end-to-end gradient of 0.3% and 62% at
+  0.4%, so this is a bet on the process, and nothing in this repository has
+  measured sky130's actual gradient over 274 um.
+* **Hybrid**: interleave the branches that dominate the gradient term (the
+  top few) and group the rest, which is where the gradient study says the
+  amplification lives and where this measurement says the routing cost is
+  smallest.
+
+What is now certain is only that the array **as currently drawn** is
+non-monotonic at mid-scale, and that the placement is where the fix lives.
+
+### Which metal carries it, measured
+
+Drawn area by layer, the two placements side by side:
+
+```
+                        interleaved   grouped    ratio
+  met1 (row tracks)        7780.5      2310.5     3.37x
+  met2 (branch trunks)     1250.3      1053.1     1.19x
+  met3 / MiM bottom        6463.9      6463.9     1.00
+  capm (top plate)         4828.0      4828.0     1.00
+  met4 (top-plate bus)     2298.0      2298.0     1.00
+```
+
+Three of the five layers are **identical** -- same plates, same buses, same
+bottom plates -- so neither the capacitors nor the top-plate routing is where
+the two placements differ. The difference is almost entirely **met1**, the row
+tracks that gather each branch's units along a row, and interleaved needs
+**3.37x** as much of it, because a branch whose units are scattered along a
+row must traverse the whole row to collect them.
+
+**And this closes off shielding as the cheap fix.** A shield works by putting
+a grounded conductor between the victim and the aggressor, and between met1
+and the top plate sit met2 and met3 -- both carrying branch signals, neither
+spare. `docs/floorplan.md` forbids met5. **There is no free layer to shield
+with**, so the fix has to be less wire or equal wire, not a shield.
+
+### Why 4% of the array is enough to break it
+
+The parasitic is small, and the intuition that says so is correct: the plates
+hold 9466.88 fF and the routing adds 403.50 fF, which is **4.3%**, a ratio of
+23 to 1. Per unit area the routing is weaker still -- met1 sits four layers
+below the top plate against the MiM's own thin dielectric -- and it only
+reaches 4.3% because there is more drawn metal than there is plate.
+
+What makes 4.3% fatal is the resolution, not the size. **One LSB is 1/1024 of
+full scale, 0.098%.** So the routing term is worth about 44 LSB of
+capacitance, and it needs to be only ~2.3% out of proportion to spend a whole
+LSB. Measured, it is **2.3x out of proportion** between the MSB and LSB
+branches -- and that is where the two LSB comes from. A converter at `N_BITS`
+has no room for a 4% term it does not control, however small 4% sounds.

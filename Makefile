@@ -524,7 +524,7 @@ clean:
 	rm -rf $(BUILD_DIR) .pytest_cache .ruff_cache
 	find . -name '__pycache__' -type d -prune -exec rm -rf {} +
 
-.PHONY: show-loop offset corners thresholds measured phases noise unit placement schematic help doctor designinit osic-tools image image-name container shell tool-versions tool-manifest check-tools format format-check lint lint-rtl lint-py model regmap study plots verify-rules verify-schematic verify-analog verify-unit verify-formal verify-integration verify-system verify coverage coverage-rtl coverage-py figures diagrams clean
+.PHONY: show-loop offset corners thresholds measured phases noise unit placement blocks trunk-physics schematic help doctor designinit osic-tools image image-name container shell tool-versions tool-manifest check-tools format format-check lint lint-rtl lint-py model regmap study plots verify-rules verify-schematic verify-analog verify-unit verify-formal verify-integration verify-system verify coverage coverage-rtl coverage-py figures diagrams clean
 
 ## array-layout: stream the interleaved MiM placement and dummy ring
 array-layout:
@@ -554,7 +554,24 @@ drc-comparator: comparator-layout
 ## 	LVS asks whether the layout is the right circuit; this asks what it added,
 ## 	so run it after lvs-comparator and not instead of it.
 pex-comparator: comparator-layout
-	@./scripts/comparator-pex.sh
+	@sh scripts/comparator-pex.sh
+
+## pex-array: extract the capacitor array's parasitics -- CTHRESH=<fF> to sweep.
+## 	The top-plate parasitic and the coupling onto it are the two axes DD-16
+## 	parked for want of a layout; this is what measures them.
+pex-array: array-layout
+	@sh scripts/array-pex.sh
+
+## blocks: sweep block-interleave granularity, extracting every placement
+## 	Writes studies/block_baseline.txt. Each point draws an array and runs
+## 	Magic over it, so this needs the PDK; a few minutes for the ten rows.
+blocks:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):layout:$(STUDY_DIR) $(PYTHON) $(STUDY_DIR)/block_study.py
+
+## trunk-physics: fit the trunk parasitic to a track term and a per-unit term
+## 	Reads the extractions `make blocks` leaves under build/blocks.
+trunk-physics:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):$(STUDY_DIR) $(PYTHON) $(STUDY_DIR)/trunk_physics.py
 
 ## lvs-comparator: device LVS -- Magic extracts, xschem netlists, netgen compares
 lvs-comparator: comparator-layout
@@ -585,7 +602,7 @@ lvs-top-switch: top-switch-layout
 	@OUT=$(BUILD_DIR)/topsw/lvs GDS=$(BUILD_DIR)/layout/top_switch.gds PYTHON=$(PYTHON) sh scripts/top-switch-lvs.sh
 
 .PHONY: array-layout verify-layout drc-array lvs-array comparator-layout
-.PHONY: drc-comparator lvs-comparator pex-comparator
+.PHONY: drc-comparator lvs-comparator pex-comparator pex-array
 .PHONY: top-switch-layout drc-top-switch lvs-top-switch
 
 
