@@ -615,6 +615,10 @@ lvs-input-switch: input-switch-layout
 phase-gen-layout:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/phase-gen-layout.py
 
+## lvs-phase-gen: device LVS, the drawn block against its sheet
+lvs-phase-gen: phase-gen-layout
+	@sh scripts/phase-gen-lvs.sh
+
 ## drc-phase-gen: all five decks on the phase generator layout
 drc-phase-gen: phase-gen-layout
 	@sak-drc.sh -b -w $(BUILD_DIR)/phasegen/drc $(BUILD_DIR)/layout/phase_gen.gds
@@ -631,7 +635,7 @@ drc-top-switch: top-switch-layout
 lvs-top-switch: top-switch-layout
 	@OUT=$(BUILD_DIR)/topsw/lvs GDS=$(BUILD_DIR)/layout/top_switch.gds PYTHON=$(PYTHON) sh scripts/top-switch-lvs.sh
 
-.PHONY: array-layout verify-layout drc-array lvs-array comparator-layout phase-gen-layout drc-phase-gen lvs-input-switch
+.PHONY: array-layout verify-layout drc-array lvs-array comparator-layout phase-gen-layout drc-phase-gen lvs-phase-gen lvs-input-switch
 .PHONY: drc-comparator lvs-comparator pex-comparator pex-array pex-top-switch
 .PHONY: top-switch-layout drc-top-switch lvs-top-switch
 
