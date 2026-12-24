@@ -151,8 +151,14 @@ def _deck(kind: str, pass_v: float, corner: str, vdd: float, temp: float) -> str
     return "\n".join(lines)
 
 
-def resistance_width(kind: str, pass_v: float, corner: str, vdd: float, temp: float,
-                     workdir: pathlib.Path | None = None) -> dict[float, float]:
+def resistance_width(
+    kind: str,
+    pass_v: float,
+    corner: str,
+    vdd: float,
+    temp: float,
+    workdir: pathlib.Path | None = None,
+) -> dict[float, float]:
     """R*W of one finger at each width, ohm.um.
 
     One deck for every width, because the PDK library costs about fifty
@@ -165,9 +171,7 @@ def resistance_width(kind: str, pass_v: float, corner: str, vdd: float, temp: fl
     work.mkdir(parents=True, exist_ok=True)
     path = work / f"{kind}_{pass_v:g}_{corner}_{temp:g}.sp"
     path.write_text(_deck(kind, pass_v, corner, vdd, temp))
-    out = subprocess.run(
-        ["ngspice", "-b", str(path)], capture_output=True, text=True
-    ).stdout
+    out = subprocess.run(["ngspice", "-b", str(path)], capture_output=True, text=True).stdout
     found = {}
     for i, w in enumerate(WIDTHS):
         m = re.search(rf"i\(vb{i}\)\s*=\s*([-\d.eE+]+)", out, re.I)
@@ -197,9 +201,7 @@ def flavours(lines) -> list[tuple[str, str, float]]:
     """
     out = []
     for line in lines:
-        m = re.match(
-            r"^X(\S+)\s+.*sky130_fd_pr__([np])fet_01v8.*\bW=([\d.]+).*\bm=(\d+)", line
-        )
+        m = re.match(r"^X(\S+)\s+.*sky130_fd_pr__([np])fet_01v8.*\bW=([\d.]+).*\bm=(\d+)", line)
         if m:
             out.append((m.group(1), m.group(2), float(m.group(3)) * int(m.group(4))))
     return out
@@ -226,9 +228,7 @@ def rows(workdir: pathlib.Path | None = None) -> dict:
             out["ron"][(kind, corner, temp)] = resistance_width(
                 kind, GOVERNING[kind], corner, vdd, temp, workdir
             )
-        out["control"][kind] = resistance_width(
-            kind, CONTROL[kind], "tt", 1.8, 27, workdir
-        )
+        out["control"][kind] = resistance_width(kind, CONTROL[kind], "tt", 1.8, 27, workdir)
     return out
 
 
@@ -246,8 +246,7 @@ def render(data: dict) -> str:
         "#",
         f"# block        : {data['devices']} devices, "
         f"{w['n']:.0f} um nfet + {w['p']:.0f} um pfet, all sources on vs",
-        f"# length       : {LENGTH_UM} um      probe across the switch: "
-        f"{PROBE_V * 1e3:g} mV",
+        f"# length       : {LENGTH_UM} um      probe across the switch: {PROBE_V * 1e3:g} mV",
         f"# governing    : nfet passing {GOVERNING['n']:g} V, "
         f"pfet passing {GOVERNING['p']:g} V  (each where it carries the switch alone)",
         f"# control      : nfet passing {CONTROL['n']:g} V, "
@@ -271,7 +270,8 @@ def render(data: dict) -> str:
         "AXIS 2 -- R*W of one finger, ohm.um, at the governing bias. Decides.",
         "  Branch ohm is the worst corner's R*W divided by that flavour's total width.",
         "",
-        "  kind  finger um " + " ".join(f"{c}/{t:g}".rjust(13) for c, _, t in CORNERS)
+        "  kind  finger um "
+        + " ".join(f"{c}/{t:g}".rjust(13) for c, _, t in CORNERS)
         + "    worst   branch ohm",
     ]
     for kind in ("n", "p"):
@@ -279,7 +279,8 @@ def render(data: dict) -> str:
             vals = [data["ron"][(kind, c, t)][fw] for c, _, t in CORNERS]
             worst = max(vals)
             lines.append(
-                f"  {kind}fet {fw:9.1f} " + " ".join(f"{v:13.1f}" for v in vals)
+                f"  {kind}fet {fw:9.1f} "
+                + " ".join(f"{v:13.1f}" for v in vals)
                 + f" {worst:10.1f} {worst / data['totals'][kind]:11.2f}"
             )
         lines.append("")
@@ -294,7 +295,8 @@ def render(data: dict) -> str:
     for kind in ("n", "p"):
         vals = data["control"][kind]
         lines.append(
-            f"  {kind}fet " + " ".join(f"{vals[fw]:10.1f}" for fw in WIDTHS)
+            f"  {kind}fet "
+            + " ".join(f"{vals[fw]:10.1f}" for fw in WIDTHS)
             + f" {spans(vals):9.2f}x"
         )
     lines += [
@@ -305,9 +307,7 @@ def render(data: dict) -> str:
         f"{spans(data['junction']):.3f}x   decides whether to fold, not how much",
     ]
     for kind in ("n", "p"):
-        per = {
-            fw: max(data["ron"][(kind, c, t)][fw] for c, _, t in CORNERS) for fw in WIDTHS
-        }
+        per = {fw: max(data["ron"][(kind, c, t)][fw] for c, _, t in CORNERS) for fw in WIDTHS}
         lines.append(f"  axis 2, {kind}fet R*W         {spans(per):.3f}x   decides")
         lines.append(
             f"  control, {kind}fet R*W        {spans(data['control'][kind]):.3f}x"

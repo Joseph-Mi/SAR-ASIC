@@ -107,8 +107,7 @@ def test_on_resistance_is_the_axis_that_decides(table):
         "this and the study has no deciding axis left"
     )
     assert min(pfet, key=pfet.get) == min(switch_study.WIDTHS), (
-        "the narrowest finger is no longer the best on-resistance, which reverses "
-        "the decision"
+        "the narrowest finger is no longer the best on-resistance, which reverses the decision"
     )
 
 
