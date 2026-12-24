@@ -30,7 +30,14 @@ one half's signals across the other is how both halves get worse.
 Power is not in the template. It is ours to draw, as vertical met4 stripes at
 least 1.2 um wide running from 10 um above the bottom to 10 um below the top, so
 the stripes cross *both* regions and neither half may treat met4 as its own.
-Analog may not use met5 at all.
+Met5 is forbidden to the whole project, not only to the analog half: the
+platform's own wording is "you are not allowed to use the metal 5 layer in
+your design, as it's used by Tiny Tapeout's power grid". This document said
+"analog may not use met5 at all", which reads as a constraint on one half and
+let a LibreLane run put two horizontal met5 straps in the digital macro's
+PDN. Signals never reached met5 at that utilisation, so the cost was entirely
+in the power grid -- `PDN_MULTILAYER: false` and `RT_MAX_LAYER: met4` are
+what make a run compliant.
 
 ---
 

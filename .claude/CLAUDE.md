@@ -2436,20 +2436,68 @@ Delete each one when it is fixed.
   Nothing on the sheet depends on any of this: the schematic is device for
   device and placement free, and the netlist it is held to has not moved.
 
-- **The reset distribution does not meet max slew.** All 109 of the LibreLane
-  run's max-slew violations name `rst_n` or `RESET_B`, at 2.518 ns against a
-  0.75 ns limit at `ss_100C_1v60`. The flow did build a reset tree -- each
-  buffer feeds nine or ten flops -- so what violates is the port net reaching
-  the tree's roots across a 334 um die with no driving cell modelled. Setup
-  and hold both close with margin, so this is recovery/removal exposure
-  rather than a datapath failure. Buffer `rst_n` at the tile top, or model the
-  real driver in the SDC, and re-run.
+- ~~**The reset distribution does not meet max slew.**~~ Withdrawn: the
+  finding took its *count* from one measurement and its *net name, slew value
+  and corner* from a different one, so the quantity it named does not exist in
+  any single report. Kept because the way two reports got spliced is the
+  reusable part.
+
+  It said "all 109 of the LibreLane run's max-slew violations name `rst_n` or
+  `RESET_B`, at 2.518 ns against a 0.75 ns limit at `ss_100C_1v60`". Read back
+  out of the run's own reports:
+
+  * **The 109 is the post-PnR signoff count at `ss_100C_1v60`, and exactly one
+    of those pins is a `RESET_B`** (`_1423_/RESET_B`, -0.010 ns). Classified by
+    cell, the 109 are ordinary logic and fanout-repair buffers -- 15
+    `clkdlybuf4s50_1`, 12 `o221ai_1`, 11 `nand3_1`, 8 `a21oi_1`, 8 `o22ai_1`,
+    6 `nand2_1` and so on. The worst is -0.185 ns.
+  * **The 2.518 ns and the all-reset character come from another step and
+    another corner** -- `08-openroad-staprepnr/nom_ff_n40C_1v95`, *pre*-PnR,
+    where `rst_n` drives 208 un-buffered flop resets. That corner has 233
+    pre-PnR violators of which 179 are `rst_n`/`RESET_B`, and **post-PnR it has
+    zero**: the flow's own reset tree fixes it.
+  * **A driving cell is modelled.** The written SDC carries `set_driving_cell
+    -lib_cell sky130_fd_sc_hd__inv_2 -pin Y [get_ports {rst_n}]`, so "with no
+    driving cell modelled" was wrong too -- what the 2.518 ns measures is one
+    `inv_2` into 208 flop resets before clock-tree synthesis has run.
+
+  So the recommended fix -- buffer `rst_n` at the tile top -- addressed the
+  pre-PnR number, which the flow already fixes, and would not touch the 109.
+  **The general form is the rule this file already states about committed
+  artifacts, applied across two steps rather than within one**: a figure and a
+  count that come from different reports read as one measurement, and nothing
+  in a prose finding can disagree. Quote the step and the corner with the
+  number, or do not quote the number.
+
+  **What is actually open is the opposite of what was claimed.** The compliant
+  runs have *more* max-slew violations as the die tightens, not fewer -- 149 at
+  80 um rising to 243 at 61 um, 324 at 62 -- all at the three `ss_100C_1v60`
+  corners, all on logic nets, and **none of them a gate**. The count tracking
+  die height is a wire-length effect. Worst-case slack at 61 um has not been
+  chased.
 
 - **Half of the SDC's load on `dac_b_o` is measured now, and it is the
   smaller half.** The gate the bus reaches inside the analog block is the
   4.00 um of DD-18, which measures 3.07 to 4.15 fF across process, supply
   and temperature -- worst at ff and 125 C, through the same netlister the
-  benches use (`build/dacdrv/busload.py`). The SDC declares 33.4 fF.
+  benches use (`build/dacdrv/busload.py`).
+
+  **There is no project SDC, and "the SDC declares 33.4 fF" was wrong in its
+  premise.** `git ls-files '*.sdc'` returns nothing; `PNR_SDC_FILE` and
+  `SIGNOFF_SDC_FILE` are null in every run on record, and the flow logs "Using
+  generic fallback SDC". The 33.4 fF is `OUTPUT_CAP_LOAD`, which LibreLane's
+  own `base.sdc` applies as
+
+      set cap_load [expr $::env(OUTPUT_CAP_LOAD) / 1000.0]
+      set_load $cap_load [all_outputs]
+
+  -- one blanket value on every output port of every design, never chosen for
+  `dac_b_o` and never chosen by this project at all. So the comparison was
+  against a default, not a declaration, and the only `.sdc` in the tree is
+  `build/synth/min.sdc`, which labels itself "NOT the project constraint file:
+  no set_load on dac_b_o". **Writing the real SDC changes what every timing
+  number measured so far means**, which makes it a prerequisite rather than a
+  retrofit.
 
   **That is not an eight-fold error, in either direction.** What is measured
   is the gate; the route from the macro's output across the die to the array
