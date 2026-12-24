@@ -2010,6 +2010,18 @@ Delete each one when it is fixed.
   `FINGERS` and holds the junction ratio to it, so changing the drawing or
   letting this paragraph drift fails a gate.
 
+  **And for one group it is now measured against a real drawing rather than
+  against a construction.** The input switches are drawn -- folded into
+  segments of at most 64 fingers, which share a diffusion between
+  neighbours -- so the two sides of the ratio are both geometry that exists:
+  the benches netlist **890.88 um2** of junction and the layout carries
+  **455.01 um2**, a ratio of **1.9579x** and **435.87 um2** of excess. That
+  is the figure the group's old 1.9061x was reaching for, now taken against
+  the fold instead of against an assumed finger count, and
+  `test_the_benches_carry_about_twice_the_junction_the_block_is_drawn_with`
+  holds it -- the ratio had been sitting in a neighbouring docstring, quoted
+  and unasserted, which is how the last one went stale.
+
   **Leakage is now measured to be indifferent to it** (above), which was the
   one quantity the record had blamed on it. What has not been re-checked is
   everything the junction's *capacitance* feeds: the top plate's parasitic,
