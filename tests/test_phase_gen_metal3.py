@@ -22,7 +22,11 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 GDS = ROOT / "build" / "layout" / "phase_gen.gds"
 
 needs_pdk = pytest.mark.skipif(
-    not (os.environ.get("PDK_ROOT") and GDS.exists()),
+    not (
+        os.environ.get("PDK_ROOT")
+        and pathlib.Path(os.environ["PDK_ROOT"]).exists()
+        and GDS.exists()
+    ),
     reason="the geometry needs a generated layout",
 )
 
@@ -68,6 +72,12 @@ def crowding() -> tuple:
     return tuple(out)
 
 
+#: A landing's height, and the hop beside it shares it by construction.
+LANDING_HEIGHT = 0.65
+#: 54 gates and 58 signal rails.
+TERMINALS = 112
+
+
 @needs_pdk
 def test_every_terminal_of_the_block_is_on_metal3() -> None:
     """112 pads: 54 gates and 58 signal rails.
@@ -77,14 +87,32 @@ def test_every_terminal_of_the_block_is_on_metal3() -> None:
     pads at all.
     """
     boxes = pads()
-    assert len(boxes) == 112, f"{len(boxes)} metal3 shapes, expected 54 + 58"
+    landings = [box for box in boxes if abs((box[3] - box[2]) - LANDING_HEIGHT) < 1e-6]
+    # The router draws two more shapes on metal3 per terminal: a riser
+    # up to the net's lane, and a hop across to the riser's column at
+    # the landing's own height. So a terminal is three shapes, and
+    # counting them by role still says every terminal arrived.
+    assert len(landings) == 2 * TERMINALS, (
+        f"{len(landings)} shapes at the landing height, expected a pad and a "
+        f"hop for each of {TERMINALS} terminals"
+    )
+    assert len(boxes) == 3 * TERMINALS, (
+        f"{len(boxes)} metal3 shapes, expected a pad, a hop and a riser for "
+        f"each of {TERMINALS} terminals"
+    )
 
 
 @needs_pdk
 def test_no_two_landings_crowd_on_metal3() -> None:
     """The rule itself, on the pairs that can violate it."""
     gaps = crowding()
-    tight = [round(gap, 4) for gap in gaps if gap < sky130.METAL3_SPACING - 1e-9]
+    # Overlaps are excluded, and only overlaps. A riser is drawn to
+    # merge with its own pad and the hop between them, so those pairs
+    # come back negative by construction -- that is one polygon, not a
+    # spacing error. What an overlap between *different* nets would be
+    # is a short, which no spacing rule can see and which
+    # `phase_gen_route.shorts` is there to catch instead.
+    tight = [round(gap, 4) for gap in gaps if 0.0 < gap < sky130.METAL3_SPACING - 1e-9]
     assert not tight, (
         f"{len(tight)} metal3 pairs closer than {sky130.METAL3_SPACING}: {sorted(set(tight))}"
     )

@@ -33,7 +33,11 @@ GDS = ROOT / "build" / "layout" / "phase_gen.gds"
 #: skipped. The same defect this project has already shipped once, as a
 #: decorator separated from the function it guarded.
 needs_pdk = pytest.mark.skipif(
-    not (os.environ.get("PDK_ROOT") and GDS.exists()),
+    not (
+        os.environ.get("PDK_ROOT")
+        and pathlib.Path(os.environ["PDK_ROOT"]).exists()
+        and GDS.exists()
+    ),
     reason="the extraction needs the process and a generated layout",
 )
 
@@ -116,18 +120,25 @@ def test_the_signal_terminals_are_still_separate() -> None:
     "Every finger reaches a supply" is satisfied just as well by a
     block where *everything* reaches a supply, which is what a tie
     drawn across a signal rail would produce -- and that is a short, so
-    no deck would report it. What distinguishes the two is how much is
-    still isolated: the router has not run, so each signal terminal
-    should be its own net and the count should be large. It is 96.
+    no deck would report it.
+
+    **What distinguishes the two changed when the router ran, and the
+    first version of this did not.** It counted terminals that were
+    still isolated and wanted a large number, which was right while
+    nothing joined them: 96 of them. Joining them is the router's whole
+    job, so that count is 0 now and the check had to be re-aimed rather
+    than relaxed. The surviving form is the net count: the netlist has
+    28 signal nets plus `vdd` and `vss`, and a tie laid across a signal
+    rail merges one into a supply and takes the count below 30. The two
+    guard rings staying two nets is the same statement for the
+    supplies themselves.
     """
     lines = extracted()
-    touched = collections.Counter()
-    for line in lines:
-        field = line.split()
-        for net in (field[1], field[2], field[3]):
-            touched[net] += 1
-    alone = sum(1 for count in touched.values() if count == 1)
-    assert alone > 80, (
-        f"only {alone} terminals are still isolated -- the supply ties have "
-        "swallowed signal nets, which is a short and which no deck reports"
+    nets = {terminal for line in lines for terminal in line.split()[1:5]}
+    bulk = {line.split()[4] for line in lines}
+    assert len(nets) == 30, (
+        f"{len(nets)} nets where the netlist has 28 signals, vdd and vss -- "
+        "something has been swallowed, which is a short and which no deck "
+        "reports"
     )
+    assert len(bulk) == 2, f"the two guard rings are {len(bulk)} net(s), not two"

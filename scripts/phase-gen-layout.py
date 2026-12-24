@@ -34,6 +34,8 @@ import analog  # noqa: E402
 import comparator_layout  # noqa: E402
 import devices  # noqa: E402
 import phase_gen_place  # noqa: E402
+import rings  # noqa: E402
+import sky130  # noqa: E402
 import template  # noqa: E402
 
 TOP = "phase_gen"
@@ -59,6 +61,22 @@ def lines() -> list:
 
 
 def drc(path: pathlib.Path, top: str) -> tuple[int, list]:
+    """Count Magic's DRC errors, refusing to report on a file that is not there.
+
+    **The absent file reports clean, and that is not a joke.** This
+    script deletes its output before building, so that a crash cannot
+    leave a half-written GDS for a deck to call clean -- and the first
+    run after that change crashed in the router, leaving no file at
+    all, whereupon every deck reported zero errors on nothing. The
+    stale file and the missing file are the same failure wearing
+    different clothes: a verdict about a file nobody checked was
+    written.
+    """
+    if not path.exists():
+        raise SystemExit(
+            f"{path} does not exist, so there is nothing to check -- a deck "
+            "asked about a missing file answers zero"
+        )
     """Magic's DRC over the *written* file, at the full style.
 
     The full style and not the default, which omits the connectivity
@@ -120,10 +138,32 @@ def drc(path: pathlib.Path, top: str) -> tuple[int, list]:
     return int(match.group(1)), found
 
 
+def clear_output() -> None:
+    """Delete the GDS before building, so a crash cannot leave a stale one.
+
+    **Measured, twice, in one session.** Magic writes the placed
+    devices to this same path, and the Python half reads it back, adds
+    the straps, rings, landings and routing, and writes it again. A
+    crash in between leaves a *valid* GDS with the metal missing -- and
+    DRC reports it **clean**, because less geometry breaks fewer rules.
+    It read "beol:0" on a block whose router had raised an exception.
+    An earlier measurement of free routing columns died with a KeyError
+    on metal3 for the same reason, which is the only way anyone
+    noticed.
+
+    A deck's verdict is only about the file it was handed, and nothing
+    in a clean verdict says that file is the one the generator meant to
+    write.
+    """
+    if OUT.exists():
+        OUT.unlink()
+
+
 def main() -> int:
     import os
 
     body = lines()
+    clear_output()
     found = comparator_layout.devices_from(netlist())
     print(f"  {len(body)} devices in {len(phase_gen_place.gates(body))} gates")
 
@@ -265,6 +305,13 @@ def main() -> int:
         strapped,
         phase_gen_place.GATE_GAP,
         array_bottom.rectangle,
+        # Where each row's guard ring starts, so a landing at the end
+        # of a row is bounded by the ring instead of by empty space the
+        # ring is standing in.
+        limits={
+            row: ring["centre"][1][0] - rings.PSUB.strap_width / 2 - sky130.METAL1_SPACING
+            for row, ring in rung.items()
+        },
     )
     print(f"  gates: {len(gated)} brought out to metal3")
 
@@ -281,6 +328,39 @@ def main() -> int:
     signals = phase_gen_route.signal_rails(body, placed)
     risen = phase_gen_route.reach_rails(written, placed, strapped, signals, array_bottom.rectangle)
     print(f"  signals: {len(risen)} rails raised to metal3")
+
+    # Join the local nets on metal3. The global ones want lanes above
+    # the block and are the next step; these reach their neighbour
+    # without leaving the row band.
+    boxes = phase_gen_route.pad_boxes(gated, risen, body)
+    joined = phase_gen_route.join_on_lanes(
+        written,
+        boxes,
+        array_bottom.rectangle,
+        ceiling=written.get_bounding_box()[1][1],
+    )
+    print(
+        f"  nets: {len(joined)} joined on metal4, "
+        f"{sum(count for _x, count in joined.values())} via3 landings"
+    )
+
+    # The supplies are named too, or the check cannot see the one
+    # short it exists to catch: `boxes` is signal pads only.
+    pad1 = (sky130.VIA1_SIDE + 2 * sky130.VIA1_METAL1_ENCLOSURE_ADJACENT) / 2
+    anchors = [
+        (net, "METAL1_GDS", (x - pad1, x + pad1, edge - pad1, edge + pad1))
+        for (net, x, edge) in tied.values()
+    ]
+    merged = phase_gen_route.shorts(written, boxes, anchors)
+    if merged:
+        for group in merged:
+            print(f"  SHORT: {sorted(group)}")
+        raise SystemExit(
+            f"{len(merged)} group(s) of nets are electrically one. No DRC deck "
+            "reports a short, so this is checked here, before the file is "
+            "written and before a deck can call it clean."
+        )
+    print("  shorts: none")
 
     library.write_gds(str(OUT))
     print(f"  wrote {OUT}")

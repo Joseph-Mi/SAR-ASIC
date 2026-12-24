@@ -324,8 +324,47 @@ def finger_widths(devices, limit: float = sky130.W_FINGER_MAX) -> dict:
 #: future cell puts its bars somewhere new.
 METAL3_CROWDING = 0.800
 
+#: Metal3 riser columns reserved in every gap between gate columns.
+#:
+#: **Measured, and the reason the gap is not a spacing figure at all.**
+#: Routing this block needs 49 vertical metal3 columns -- 38 risers for
+#: the 13 global nets and 11 for the local nets that cross between the
+#: rows. At a gap sized only for a gate landing there are **15** free
+#: full-height columns in 138, because the 112 metal3 pads sit at
+#: device positions and a riser has to clear every one of them in both
+#: row bands. So the columns do not exist and no router can find them:
+#: a single-layer comb on metal4 failed on its 28th net, and a metal3
+#: trunk failed on its first, and both failures were the same fact.
+#:
+#: Two per gap over 26 gaps is 52 against the 49 wanted. The channel is
+#: part of the floorplan rather than something a router discovers,
+#: which is how a standard cell row has always worked.
+#:
+#: It costs 26 gaps times 1.20 um and takes the block to about 112 um
+#: in a 334.88 um strip. `test_the_block_has_the_riser_columns_it_needs`
+#: is what holds it.
+RISER_COLUMNS = 4
+
+#: A metal3 riser's width, set by **via3's corner enclosure** and not by
+#: metal3's own minimum width: 0.38 against 0.30.
+#:
+#: `via3.4` asks 0.06 um of metal3 around a via3 and `via3.5` asks 0.09
+#: "of 2 adjacent edges". A 0.32 um riser satisfies the first and fails
+#: the second, on **every one of the 112 vias** -- which is the same
+#: lesson via2 taught the input switches, where only a symmetric pad
+#: built from the corner figure passed. The side rule is never the one
+#: that governs.
+RISER_WIDTH = max(
+    sky130.METAL3_WIDTH_MIN,
+    sky130.VIA3_SIDE + 2 * sky130.VIA3_METAL3_ENCLOSURE_CORNER,
+)
+
+#: Centre-to-centre of the risers in a channel.
+RISER_PITCH = RISER_WIDTH + sky130.METAL3_SPACING
+
 GATE_GAP = max(
     METAL3_CROWDING,
+    METAL3_CROWDING + RISER_COLUMNS * (sky130.METAL3_WIDTH_MIN + sky130.METAL3_SPACING),
     sky130.VIA1_SIDE + 2 * sky130.VIA1_METAL1_ENCLOSURE_ADJACENT + 2 * sky130.METAL1_SPACING,
     sky130.VIA2_SIDE + 2 * sky130.VIA2_METAL2_ENCLOSURE_ADJACENT + 2 * sky130.METAL2_SPACING,
     sky130.DIFFTAP_SPACING,

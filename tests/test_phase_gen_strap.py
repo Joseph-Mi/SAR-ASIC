@@ -31,7 +31,11 @@ GDS = ROOT / "build" / "layout" / "phase_gen.gds"
 WORK = ROOT / "build" / "phasegen" / "ext"
 
 needs_pdk = pytest.mark.skipif(
-    not (os.environ.get("PDK_ROOT") and GDS.exists()),
+    not (
+        os.environ.get("PDK_ROOT")
+        and pathlib.Path(os.environ["PDK_ROOT"]).exists()
+        and GDS.exists()
+    ),
     reason="the extraction needs the process and a generated layout",
 )
 
@@ -100,6 +104,15 @@ def folded_fingers() -> int:
     return sum(phase_gen_place.folded(body).values())
 
 
+def _netlist_lines():
+    """The generator's device lines, which say what the block is."""
+    import analog
+    import devices as device_models
+
+    scheme = analog.NonOverlap(devices=device_models.Sky130("tt"))
+    return [line for line in analog.generator_devices(scheme=scheme) if line.strip()]
+
+
 @needs_pdk
 def test_the_block_extracts_as_many_fingers_as_it_folds_into() -> None:
     """The count first, because every claim below is about these lines.
@@ -118,11 +131,17 @@ def test_the_block_extracts_as_many_fingers_as_it_folds_into() -> None:
 def test_no_finger_is_in_series_with_another() -> None:
     """Every finger of a device shares that device's two terminals.
 
-    Grouped by the **gate** node, which is routing-independent here
-    because `conn_gates` joins each cell's finger gates and nothing yet
-    joins one cell's to another's. A series chain shows up immediately:
-    its fingers would carry `nf + 1` distinct drain/source nodes between
-    them instead of two.
+    Grouped by the gate node **and the bulk**. The gate alone was
+    enough until the router joined one cell's gate to another's: an
+    inverter's two halves share a gate net, so that key merged a pfet
+    and an nfet into one "device" and reported the pair as a chain.
+    The bulk separates them, because the two flavours sit in different
+    guard rings -- and that the key is adequate is asserted below
+    rather than assumed, by requiring it to find every device exactly
+    once.
+
+    A series chain shows up immediately: its fingers would carry
+    `nf + 1` distinct drain/source nodes between them instead of two.
 
     Mutation-checked: `strap_outside` returning nothing leaves the
     thirteen-finger buffers as chains and this reports them.
@@ -130,11 +149,41 @@ def test_no_finger_is_in_series_with_another() -> None:
     by_gate = collections.defaultdict(set)
     for line in extracted():
         field = line.split()
-        by_gate[field[2]].add(frozenset((field[1], field[3])))
-    chained = {gate: pairs for gate, pairs in by_gate.items() if len(pairs) != 1}
-    assert not chained, (
-        f"{len(chained)} devices whose fingers do not share one drain and "
-        f"one source: {sorted(chained)[:4]} -- these are series chains"
+        by_gate[(field[2], field[4])].add(frozenset((field[1], field[3])))
+    # How many groups the key *should* make, from the netlist rather
+    # than from the measurement: a gate net shared by two devices of
+    # one flavour is one group, and six pairs here are. Reading the
+    # number off the extraction instead would make this assert the
+    # answer it was given.
+    expected = len(
+        {
+            (phase_gen_place.terminals_of(line)[1], phase_gen_place.flavour_of(line))
+            for line in _netlist_lines()
+        }
+    )
+    assert len(by_gate) == expected, (
+        f"{len(by_gate)} groups where the netlist's gate-and-flavour pairs "
+        f"make {expected}: the key no longer identifies a device, so this "
+        "test would be grading the key"
+    )
+    # A group may legitimately hold more than one device, because six
+    # gate nets here drive two devices of the same flavour. So the test
+    # is not "one pair per group" but that each group holds exactly as
+    # many distinct drain/source pairs as the netlist puts devices in
+    # it -- compared as a distribution, since the extraction's net
+    # names are its own and cannot be matched to the netlist's.
+    netlist_sizes = sorted(
+        collections.Counter(
+            (phase_gen_place.terminals_of(line)[1], phase_gen_place.flavour_of(line))
+            for line in _netlist_lines()
+        ).values()
+    )
+    drawn_sizes = sorted(len(pairs) for pairs in by_gate.values())
+    assert drawn_sizes == netlist_sizes, (
+        "the fingers of some device do not share one drain and one source: "
+        f"groups hold {collections.Counter(drawn_sizes)} distinct pairs where "
+        f"the netlist puts {collections.Counter(netlist_sizes)} devices in "
+        "them -- the surplus is a series chain"
     )
 
 

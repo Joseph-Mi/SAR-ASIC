@@ -34,6 +34,7 @@ from __future__ import annotations
 import math
 
 import phase_gen_place
+import rings
 
 #: How far a net may reach and still be joined in place, in gate
 #: columns. See the module docstring: a trade, not a fact.
@@ -114,7 +115,7 @@ def _rectangle(top, lower, upper, spec):
     top.add(gdspy.Rectangle(lower, upper, *spec))
 
 
-def gate_windows(placed, strapped, edge_room: float) -> dict:
+def gate_windows(placed, strapped, edge_room: float, limits=None) -> dict:
     """The clear x window beside each device, measured, not assumed.
 
     **Why this is measured.** The first version put the landing at the
@@ -130,6 +131,16 @@ def gate_windows(placed, strapped, edge_room: float) -> dict:
 
     The rails are given as bar *centres*, so each is widened by half a
     rail to get metal.
+
+    **`limits` is the guard ring, and leaving it out was a short.** A
+    row of n devices has n gaps between them, so the last device's
+    landing has the ring beyond it rather than a neighbour -- and with
+    only `edge_room` to go on, that landing was placed in free space
+    the ring was already standing in. A gate landing is metal1 and so
+    is the ring, so the two merged into one polygon: **every gate net
+    and both guard rings became a single net**, 98 bodies on one node.
+    All five decks reported zero, because a short is not a DRC error.
+    Only the extraction's net count could see it.
     """
     import device_strap
 
@@ -149,9 +160,14 @@ def gate_windows(placed, strapped, edge_room: float) -> dict:
             key=lambda name: edges[name][0],
         )
         for index, name in enumerate(here):
-            right = (
-                edges[here[index + 1]][0] if index + 1 < len(here) else edges[name][1] + edge_room
-            )
+            if index + 1 < len(here):
+                right = edges[here[index + 1]][0]
+            elif limits and row in limits:
+                # The guard ring, not empty space. See the docstring:
+                # this is where the vdd/vss short came from.
+                right = limits[row]
+            else:
+                right = edges[name][1] + edge_room
             windows[name] = (edges[name][1], right)
     return windows
 
@@ -174,10 +190,33 @@ def gate_landing_x(name, windows, half, spacing) -> float:
             f"{needed:.3f}: the gate gap is too narrow for the metal that is "
             "actually drawn, not for the metal it was sized against"
         )
-    return (low + high) / 2
+    # **Snapped, and judged after snapping.** The midpoint of a window
+    # whose ends are not both grid multiples is not one either, and
+    # Magic snaps what it is given: the first landing bounded by the
+    # guard ring came out on a half-grid x and left a 5 nm notch
+    # against on-grid metal -- one error, in a block that had just
+    # stopped reporting a short. Half a grid step is not a rounding
+    # detail here, it is the whole of the error.
+    middle = rings.snap((low + high) / 2)
+    if middle - half - spacing < low - 1e-9 or middle + half + spacing > high + 1e-9:
+        raise SystemExit(
+            f"{name}'s landing snaps to {middle:.4f}, which does not clear "
+            f"its window {low:.4f}..{high:.4f}: the grid, not the gap"
+        )
+    return middle
 
 
-def reach_gates(top, placed, centres, sizes, library, strapped, gap, rectangle=_rectangle):
+def reach_gates(
+    top,
+    placed,
+    centres,
+    sizes,
+    library,
+    strapped,
+    gap,
+    rectangle=_rectangle,
+    limits=None,
+):
     """Bring every device's gate out to its own landing on metal3.
 
     Metal1 from the strap's end into the gap, then the stack: via1 to
@@ -195,7 +234,7 @@ def reach_gates(top, placed, centres, sizes, library, strapped, gap, rectangle=_
 
     v1, v2 = sky130.VIA1_SIDE / 2, sky130.VIA2_SIDE / 2
     half2_for_window = (sky130.VIA2_SIDE + 2 * sky130.VIA2_METAL2_ENCLOSURE_ADJACENT) / 2
-    windows = gate_windows(placed, strapped, gap)
+    windows = gate_windows(placed, strapped, gap, limits)
     reached = {}
     for name, (_row, _x, _width, _height, cell_name) in sorted(placed.items()):
         cell = library.cells[cell_name]
@@ -400,3 +439,294 @@ def reach_rails(top, placed, strapped, carried, rectangle=_rectangle):
         rectangle(top, (x - half3, y - tall), (x + half3, y + tall), sky130.METAL3_GDS)
         reached[(name, which)] = (net, x, y)
     return reached
+
+
+def pad_boxes(gated, risen, devices) -> list:
+    """Every metal3 pad in the block, as `(net, x0, x1, y0, y1)`.
+
+    The gate pads come back from `reach_gates` keyed by device and
+    carry no net, because at that point the net is not what they are
+    for; it is read back out of the netlist here rather than threaded
+    through, so the two cannot disagree about which gate belongs to
+    which wire.
+    """
+    import phase_gen_place
+    import sky130
+
+    half = (sky130.VIA2_SIDE + 2 * sky130.VIA2_METAL3_ENCLOSURE_ADJACENT) / 2
+    tall = min_area_half_height(half, sky130.METAL3_MIN_AREA)
+    gate_net = {}
+    for line in devices:
+        if line.strip():
+            gate_net[phase_gen_place.device_name(line)] = phase_gen_place.terminals_of(line)[1]
+
+    boxes = []
+    for name, (x, y) in sorted(gated.items()):
+        net = gate_net.get(name)
+        if net and net not in phase_gen_place.RAILS:
+            boxes.append((net, x - half, x + half, y - tall, y + tall))
+    for (_name, _which), (net, x, y) in sorted(risen.items()):
+        boxes.append((net, x - half, x + half, y - tall, y + tall))
+    return boxes
+
+
+def _clear(box, obstacles, spacing, net) -> bool:
+    """Whether a box can be drawn without breaking a spacing rule.
+
+    **Sharing a net is not a licence to be close.** The first version
+    of this skipped every obstacle of the same net, on the reasoning
+    that joining them is the point -- and that is true only when they
+    genuinely *overlap*, because then the two become one polygon and
+    there is no gap to measure. A shape that comes within a hair of its
+    own net and stops leaves a sliver, and DRC does not care whose net
+    it is: it reports the gap. Nine survived the first fix this way,
+    from 0.010 to 0.205 um, all of them a riser passing beside another
+    pad of the net it belongs to.
+
+    So same-net shapes must either overlap or clear the full spacing,
+    and only the overlap case is exempt.
+    """
+    x0, x1, y0, y1 = box
+    for other, ox0, ox1, oy0, oy1 in obstacles:
+        crowded = (
+            x0 - spacing < ox1 and ox0 < x1 + spacing and y0 - spacing < oy1 and oy0 < y1 + spacing
+        )
+        if not crowded:
+            continue
+        if other != net:
+            return False
+        if not (x0 < ox1 and ox0 < x1 and y0 < oy1 and oy0 < y1):
+            return False
+    return True
+
+
+def join_on_lanes(top, boxes, rectangle=_rectangle, ceiling=None):
+    """Join every net: metal3 straight up from each pad to a metal4 lane.
+
+    **Three schemes failed before this one, and each failure named the
+    next.** A metal3 trunk could not be placed at all -- the only
+    metal3 free of pads is the gaps, 0.80 um holding a 0.37 um landing.
+    A metal4 comb got 27 nets of 28. Metal3 risers with metal4 arms got
+    further and then said exactly what was wrong: *102 columns were
+    clear on metal3 and every one was blocked on metal4*. The arms were
+    the problem, and they were the problem because all 112 of them lie
+    inside the two row bands, where they cross each other.
+
+    So metal4 leaves the rows entirely. Each net gets one horizontal
+    **lane** above the block, at its own y, and lanes at distinct y
+    cannot conflict however long they are -- the whole congestion
+    problem is traded for 28 lanes of height, which is 17.6 um on a
+    block that has 95.76 um of strip.
+
+    What is left on metal3 is a vertical riser per pad, and it starts
+    **at the pad, on the same layer**, so no via and no jog: a pad is
+    metal3 and so is its riser. The only via3 in the block is where a
+    riser meets its lane.
+
+    A riser that cannot go straight up is given the nearest clear
+    column and a horizontal hop at the pad's own height. That hop is
+    the one piece of metal3 that runs *across* a row band, so it is
+    checked against every pad, and the gap is wide enough to hold it
+    because `RISER_COLUMNS` reserved the channel.
+    """
+    import sky130
+
+    riser_w = max(sky130.METAL3_WIDTH_MIN, sky130.VIA3_SIDE + 2 * sky130.VIA3_METAL3_ENCLOSURE)
+    lane_w = max(sky130.METAL4_WIDTH_MIN, sky130.VIA3_SIDE + 2 * sky130.VIA3_METAL4_ENCLOSURE)
+    r_half, l_half = riser_w / 2, lane_w / 2
+    m3_space, m4_space = sky130.METAL3_SPACING, sky130.METAL4_SPACING
+    v3 = sky130.VIA3_SIDE / 2
+    #: How far a riser must reach past the via3 at its top. Widening the
+    #: riser to 0.38 gives 0.09 to left and right and leaves the **top**
+    #: at 0.065, and `via3.5` wants 0.09 on two *adjacent* edges -- so
+    #: all 112 vias still failed on a riser that was wide enough and not
+    #: tall enough. Two edges means one of each direction.
+    cap = v3 + sky130.VIA3_METAL3_ENCLOSURE_CORNER
+    pitch = phase_gen_place.RISER_PITCH
+
+    by_net = {}
+    for net, x0, x1, y0, y1 in boxes:
+        by_net.setdefault(net, []).append((x0, x1, y0, y1))
+
+    # Above **everything**, not above the pads.
+    #
+    # This was the pads' own highest edge, 16.57 um, and the guard ring
+    # reaches 17.49 -- so the first two lanes were drawn inside the
+    # ring's own band. Metal4 over metal1 is not a short and no deck
+    # said a word, but the extraction did: the two rings came back as
+    # **one net**, 98 bodies where there should be 57 and 41. A supply
+    # short, produced by routing, invisible to all five decks, and the
+    # only instrument that could see it was a net count.
+    ceiling = max(box[4] for box in boxes) if ceiling is None else ceiling
+    low_x = min(box[1] for box in boxes)
+    high_x = max(box[2] for box in boxes)
+    columns = [
+        round(low_x - pitch + step * pitch, 4) for step in range(int((high_x - low_x) / pitch) + 3)
+    ]
+
+    on_metal3 = list(boxes)
+    taken = set()
+    drawn = {}
+    #: Nets are laid out in a stable order so the lane a net gets does
+    #: not depend on dictionary iteration, and the widest span takes the
+    #: lowest lane, where its risers are shortest.
+    ordered = sorted(by_net, key=lambda name: (-_span_of(by_net[name]), name))
+    for index, net in enumerate(ordered):
+        points = by_net[net]
+        lane_y = ceiling + m4_space + l_half + index * (lane_w + m4_space)
+        reached = []
+        for x0, x1, y0, y1 in sorted(points):
+            px, py = (x0 + x1) / 2, (y0 + y1) / 2
+            found = None
+            for x in sorted(columns, key=lambda value: abs(value - px)):
+                if x in taken:
+                    continue
+                riser = (x - r_half, x + r_half, py - r_half, lane_y + cap)
+                if not _clear(riser, on_metal3, m3_space, net):
+                    continue
+                # The hop is as tall as the **pad**, not as tall as a
+                # wire. A thin hop joins the pad to the riser and
+                # leaves the pad's upper part standing beside the
+                # riser with a sliver between them -- same net, so
+                # `_clear` permits it, and DRC does not care about
+                # nets: two shapes of one net must either merge or
+                # clear the full spacing, and 30 of these landed in
+                # between, from 0.010 to 0.280 um. Filling to the
+                # pad's height makes pad, hop and riser one polygon.
+                hop = (
+                    min(x - r_half, x0),
+                    max(x + r_half, x1),
+                    y0,
+                    y1,
+                )
+                if _clear(hop, on_metal3, m3_space, net):
+                    found = (x, riser, hop)
+                    break
+            if found is None:
+                raise SystemExit(
+                    f"{net} found no metal3 column for its pad at "
+                    f"({px:.2f}, {py:.2f}) reaching lane y {lane_y:.2f}"
+                )
+            x, riser, hop = found
+            taken.add(x)
+            for shape in (riser, hop):
+                rectangle(top, (shape[0], shape[2]), (shape[1], shape[3]), sky130.METAL3_GDS)
+                on_metal3.append((net, *shape))
+            rectangle(top, (x - v3, lane_y - v3), (x + v3, lane_y + v3), sky130.VIA3_GDS)
+            reached.append(x)
+        if len(reached) > 1:
+            rectangle(
+                top,
+                (min(reached) - l_half, lane_y - l_half),
+                (max(reached) + l_half, lane_y + l_half),
+                sky130.METAL4_GDS,
+            )
+        drawn[net] = (lane_y, len(reached))
+    return drawn
+
+
+def _span_of(points) -> float:
+    """How far a net reaches, used only to order the greedy search.
+
+    Takes pad boxes, `(x0, x1, y0, y1)`.
+    """
+    return (max(box[1] for box in points) - min(box[0] for box in points)) + (
+        max(box[3] for box in points) - min(box[2] for box in points)
+    )
+
+
+#: Conductors, and the via that links each pair, bottom up.
+_STACK = [
+    ("TAP_GDS", "LI_GDS", "LICON_GDS"),
+    ("LI_GDS", "METAL1_GDS", "MCON_GDS"),
+    ("METAL1_GDS", "METAL2_GDS", "VIA1_GDS"),
+    ("METAL2_GDS", "METAL3_GDS", "VIA2_GDS"),
+    ("METAL3_GDS", "METAL4_GDS", "VIA3_GDS"),
+]
+
+
+def _overlaps(a, b) -> bool:
+    return a[0] <= b[1] and b[0] <= a[1] and a[2] <= b[3] and b[2] <= a[3]
+
+
+def shorts(cell, boxes, anchors=()) -> list:
+    """Which named nets the drawn geometry has joined together.
+
+    **This is the gate the decks cannot be.** A short merges two shapes
+    into one polygon, so every DRC deck reports it clean -- five of
+    them did, on a block whose two guard rings had become one net. The
+    only thing that saw it was a count of nets, and a count says that
+    something is shorted without saying what.
+
+    So: union every shape that touches another on its own layer, link
+    the layers through their vias, then ask which of the router's own
+    net names share a component. Returns a list of sets, one per group
+    of nets that are electrically one, empty when the block is sound.
+
+    It runs on the geometry as drawn rather than on an extraction,
+    which makes it fast enough to gate a build and keeps it honest
+    about what the generator actually emitted.
+
+    **`anchors` is not optional in practice, and leaving it out made
+    the first version of this blind to the short it was written for.**
+    `boxes` holds the signal pads, so a check against those alone knows
+    nothing about `vdd` and `vss`: the two guard rings had become one
+    net and this reported "none". A net is only watched here if
+    something names it, so the supplies are handed in as
+    `(net, layer, box)` the way the pads are.
+    """
+    import sky130
+
+    layers = sorted({name for pair in _STACK for name in pair[:2]})
+    shapes = {}
+    for name in layers:
+        spec = getattr(sky130, name)
+        shapes[name] = [
+            (poly[:, 0].min(), poly[:, 0].max(), poly[:, 1].min(), poly[:, 1].max())
+            for poly in cell.get_polygons(by_spec=True).get(spec, [])
+        ]
+
+    parent = {}
+
+    def root(key):
+        parent.setdefault(key, key)
+        while parent[key] != key:
+            parent[key] = parent[parent[key]]
+            key = parent[key]
+        return key
+
+    def join(one, two):
+        a, b = root(one), root(two)
+        if a != b:
+            parent[a] = b
+
+    for name, boxes_here in shapes.items():
+        for index, box in enumerate(boxes_here):
+            for other in range(index + 1, len(boxes_here)):
+                if _overlaps(box, boxes_here[other]):
+                    join((name, index), (name, other))
+
+    for lower, upper, via in _STACK:
+        spec = getattr(sky130, via)
+        for poly in cell.get_polygons(by_spec=True).get(spec, []):
+            cut = (
+                poly[:, 0].min(),
+                poly[:, 0].max(),
+                poly[:, 1].min(),
+                poly[:, 1].max(),
+            )
+            below = [i for i, b in enumerate(shapes[lower]) if _overlaps(cut, b)]
+            above = [i for i, b in enumerate(shapes[upper]) if _overlaps(cut, b)]
+            for i in below:
+                for j in above:
+                    join((lower, i), (upper, j))
+
+    named = [(net, "METAL3_GDS", (x0, x1, y0, y1)) for net, x0, x1, y0, y1 in boxes]
+    named.extend(anchors)
+    where = {}
+    for net, layer, pad in named:
+        for index, box in enumerate(shapes[layer]):
+            if _overlaps(pad, box):
+                where.setdefault(root((layer, index)), set()).add(net)
+                break
+    return [nets for nets in where.values() if len(nets) > 1]
