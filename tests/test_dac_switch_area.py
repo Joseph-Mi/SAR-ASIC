@@ -37,11 +37,19 @@ import template  # noqa: E402
 #: switches, five DRC decks clean and netgen matching uniquely.
 DRAWN_INPUT_SWITCHES = (111.94, 80.32)
 
-#: The comparator, for contrast (DD-19's footprint and the device total the
-#: DAC finding scaled from). A matched block: two rings, a routing channel and
-#: a common-centroid pair, none of which a switch row needs.
-DRAWN_COMPARATOR_UM2 = 25.77 * 33.59
-COMPARATOR_DEVICE_UM2 = 128.7
+#: The comparator, for contrast. Its footprint is the written GDS's bounding
+#: box; its channel area is computed from `strongarm.subckt` on the same basis
+#: as every other block here.
+#:
+#: **`COMPARATOR_DEVICE_UM2 = 128.7` used to sit here and reproduces from
+#: nothing.** It was read out of the DAC finding, which pairs it with the
+#: comparator's footprint for a density of 6.726x. The comparator's bare
+#: channel area is **10.500 um2** -- 17 single-finger devices, 32.000 um of
+#: channel width -- so on the basis the docstring below states, the block is
+#: **82.44x**, not 6.73x. 128.7 is not the channel area, not the channel width,
+#: and not the drawn cell total.
+DRAWN_COMPARATOR_UM2 = 25.770 * 33.595
+COMPARATOR_CHANNEL_UM2 = 10.500
 
 #: The rectangle the array and the comparator leave, from the DAC finding.
 #: Two rectangles were summed into one there once; this is the larger of the
@@ -115,26 +123,45 @@ def test_the_widest_device_is_the_one_dd18_names(dac):
     assert widest == pytest.approx(512.0), f"the widest device is {widest} um, not DD-18's 512"
 
 
-def test_a_drawn_switch_row_is_far_less_dense_than_the_comparator(insw):
-    """The factor the withdrawn arithmetic used, against a measured one.
+def test_no_blocks_density_transfers_to_another_blocks_density(insw):
+    """Why a borrowed density factor is the wrong instrument, in either direction.
 
-    On identical bases -- drawn area over bare channel area -- the comparator
-    comes out at 6.7x and the one drawn switch row at 39.0x, which is 5.8
-    times worse. A switch row is mostly finger pitch and strapping, where a
-    matched block is mostly ring and channel, so the two do not transfer.
-    Scaling a switch block by the comparator's factor is therefore optimistic,
-    and the direction matters: the withdrawn estimate read as "does not fit by
-    8x" while resting on the factor that flatters the block most.
+    **This test asserted the opposite and was wrong, and how it passed is the
+    point.** It read the comparator's device area as 128.7 um2 out of the DAC
+    finding, divided the footprint by it to get 6.726x, and then asserted the
+    quotient was 6.73 -- arithmetic on its own input, which cannot fail. The
+    comparator's bare channel area is 10.500 um2, so on the stated basis the
+    block is 82.44x and is *looser* than the switch row's 39.0x, not 5.8 times
+    denser. Every conclusion that rested on the direction was back to front.
+
+    What survives is the thing the error was reaching for: these two blocks
+    differ by more than a factor of two on a quantity they were being treated
+    as sharing, so **no single density carries from one block to another** and
+    an estimate built by borrowing one says more about the lender than the
+    borrower. A floor computed from the process rules is what settles the DAC
+    block's size; it needs no transfer at all.
     """
-    drawn = DRAWN_INPUT_SWITCHES[0] * DRAWN_INPUT_SWITCHES[1]
-    row = drawn / channel_area(insw)
-    comparator = DRAWN_COMPARATOR_UM2 / COMPARATOR_DEVICE_UM2
+    row = (DRAWN_INPUT_SWITCHES[0] * DRAWN_INPUT_SWITCHES[1]) / channel_area(insw)
+    comparator = DRAWN_COMPARATOR_UM2 / COMPARATOR_CHANNEL_UM2
 
-    assert comparator == pytest.approx(6.73, abs=0.01)
     assert row == pytest.approx(39.0, abs=0.5), f"the drawn switch row measures {row:.3f}x"
-    assert row > 5 * comparator, (
-        f"the switch row ({row:.1f}x) is no longer far less dense than the comparator "
-        f"({comparator:.1f}x), so one factor might serve for both after all"
+    assert comparator == pytest.approx(82.4, abs=0.5), (
+        f"the comparator measures {comparator:.2f}x on the basis this file states"
+    )
+    assert comparator > 2 * row, (
+        f"the comparator ({comparator:.1f}x) and the switch row ({row:.1f}x) no longer "
+        "differ by more than a factor of two, so a shared density factor might be "
+        "defensible after all -- which would make this test's whole argument stale"
+    )
+
+    # The control, and the part that would have caught the original: the
+    # withdrawn constant must not reproduce from any basis in the block, or it
+    # was a real quantity and this correction is the mistake.
+    bogus = DRAWN_COMPARATOR_UM2 / 128.7
+    assert bogus == pytest.approx(6.73, abs=0.01), "128.7 is where 6.726x came from"
+    assert COMPARATOR_CHANNEL_UM2 != pytest.approx(128.7, rel=0.1), (
+        "128.7 is within a tenth of the measured channel area after all, so it was "
+        "not unreproducible and the paragraph above owes the record a retraction"
     )
 
 

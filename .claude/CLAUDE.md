@@ -2338,15 +2338,27 @@ Delete each one when it is fixed.
   this is DD-18's block and not some other reading is that the widest device
   present is 512.000 um, which is the MSB PMOS gate DD-18 names.
 
-  **And the comparator was the wrong block to scale from, which the project
-  can now say rather than suspect.** A binary switch row has been drawn since
-  #98: the input switches, 111.94 x 80.32 um for 1,536 um of channel. On the
-  comparator's own basis -- drawn area over bare channel area -- that row is
-  **39.0x** against the comparator's 6.7x, **5.8 times less dense**. A switch
-  row is mostly finger pitch and strapping; a matched block is mostly ring
-  and routing channel. So the factor the estimate used was the one that
-  flatters a switch block most, and "the only density factor this project has
-  measured" stopped being true two merges before it was read.
+  **And the comparator was the wrong block to scale from -- though the first
+  correction got the direction backwards, which is worth recording with it.**
+  That correction said the drawn switch row is 39.0x against the comparator's
+  6.7x and therefore "5.8 times less dense". **The comparator's 128.7 um2 of
+  device reproduces from nothing**: its bare channel area is **10.500 um2**
+  (17 single-finger devices, 32.000 um of channel width), so on that basis the
+  block is **82.44x** and is *looser* than the switch row, not denser. 128.7 is
+  not the channel area, not the channel width and not the drawn cell total, and
+  like the two figures above it appears in this file and nowhere else.
+
+  The test written to hold the correction reproduced the error, and how is the
+  lesson: it read 128.7 out of this file, divided the footprint by it, and
+  asserted the quotient was 6.73 -- arithmetic on its own input, so it could
+  not fail. A borrowed constant does not become a measurement by being divided.
+
+  What survives is the claim the error was reaching for, and it is stronger
+  without a direction: the two blocks differ by more than a factor of two on a
+  quantity they were being treated as sharing, so **no single density carries
+  from one block to another**. An estimate built by borrowing one describes the
+  lender. The DAC block's size is settled from the process rules instead, which
+  needs no transfer at all.
 
   **Carried across properly, the lumped block still misses.** Two independent
   metrics, and only two -- every device in both blocks is drawn at one gate
