@@ -40,6 +40,22 @@ import sky130
 #: A metal2 rail wide enough to enclose one via1 on every side.
 RAIL_WIDTH = sky130.VIA1_SIDE + 2 * sky130.VIA1_METAL2_ENCLOSURE
 
+#: How tall the horizontal rail is drawn, which is **not** the stub's
+#: width. A via2 climbing off the rail wants 0.085 of metal2 round it and
+#: the via1-sized rail gives 0.060, so the riser's landing pad protruded
+#: 0.025 below the rail -- and beside a stub hanging off the same rail
+#: that left a 0.005 um slot, which `met2.2` reports as a notch rather
+#: than as a spacing. Making the rail the taller of the two means the pad
+#: sits inside it and the slot cannot form.
+#:
+#: The *stubs* stay at `RAIL_WIDTH`. They run on the bar pitch, and
+#: widening them to 0.370 would put a drain stub 0.110 from the source
+#: stub beside it against the same 0.140.
+RAIL_HEIGHT = max(
+    sky130.VIA1_SIDE + 2 * sky130.VIA1_METAL2_ENCLOSURE,
+    sky130.VIA2_SIDE + 2 * sky130.VIA2_METAL2_ENCLOSURE_ADJACENT,
+)
+
 #: Clear space kept between the two rails. The process minimum, and no more:
 #: the rails sit within the device's own height and a finger half a
 #: micrometre wide has very little of it to spend.
@@ -209,7 +225,8 @@ def strap_outside(top, cell, origin, rectangle) -> dict:
             raise ValueError(f"no bars of parity {parity}: nothing to tie to {name}")
         xs = [origin[0] + bar[0] for bar in mine]
         y = origin[1] + offset
-        rectangle(top, (min(xs) - half, y - half), (max(xs) + half, y + half), sky130.METAL2_GDS)
+        tall = RAIL_HEIGHT / 2
+        rectangle(top, (min(xs) - half, y - tall), (max(xs) + half, y + tall), sky130.METAL2_GDS)
         for x, bar in zip(xs, mine, strict=True):
             # The via lands at the bar's own middle, which is the only place
             # the metal1 it needs exists; the stub then carries metal2 from

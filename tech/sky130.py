@@ -303,6 +303,13 @@ MIM_VIA2_SPACING = 0.14
 #: it does not have to know about capacitors.
 METAL3_GDS = MIM_GDS_BOTTOM
 
+#: Metal4 under its own name, for the same reason: `MIM_GDS_UPPER` is the
+#: MiM's upper plate and the layer a block routes its buses on, and a
+#: router has no capacitors in it.
+METAL4_GDS = MIM_GDS_UPPER
+METAL4_LABEL_GDS = MIM_GDS_UPPER_LABEL
+METAL4_PIN_GDS = MIM_GDS_UPPER_PIN
+
 METAL3_WIDTH_MIN = 0.3
 METAL3_SPACING = 0.3
 METAL4_WIDTH_MIN = 0.3

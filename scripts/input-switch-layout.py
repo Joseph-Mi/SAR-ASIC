@@ -219,10 +219,24 @@ def main() -> int:
     # The nets. `vs` first: it is the only one that needs no via, because
     # every source rail in a row is the same net at the same height.
     import input_switch_route
+    import sky130
 
     left = written.get_bounding_box()[0][0]
     vs = input_switch_route.tie_sources(written, placed, strapped, left)
     print(f"  vs: {len(vs['rows'])} row bars joined by a spine at x={vs['spine_x']:.2f}")
+
+    # The eleven branch nets. Each segment's drain rail climbs to its
+    # net's metal4 lane on a metal3 riser of its own column.
+    nets = {name: input_switch_route.branch_of(name) for name in placed}
+    columns = input_switch_route.assign_risers(placed, strapped, nets)
+    lanes = input_switch_route.bus_heights(
+        set(nets.values()), written.get_bounding_box()[1][1], sky130.METAL4_SPACING
+    )
+    runs = input_switch_route.route_drains(written, placed, strapped, nets, columns, lanes)
+    print(
+        f"  branches: {len(runs)} lanes, {sum(len(v) for v in runs.values())} risers, "
+        f"{len(set(round(x, 4) for v in runs.values() for x in v))} columns"
+    )
 
     grown = comparator_route.pad_undersized(written, placed, arrived, library, cells, set())
     print(f"  metal1 pads grown for met1.6: {grown}")

@@ -155,3 +155,35 @@ def test_every_segment_has_its_gates_joined() -> None:
         f"{len(gates)} gate nodes over {segments} segments: the generator is "
         "not joining each segment's fingers' gates"
     )
+
+
+@needs_pdk
+def test_the_branch_nets_carry_their_binary_weights() -> None:
+    """Twelve source/drain nodes, and each branch weighs what it should.
+
+    A count alone would pass on twelve nets wired to the wrong segments.
+    The weights are what make it a measurement: branch `k` is `2**k`
+    units of each flavour, so its net carries `2 * 2**k` fingers, and the
+    ladder 1024, 512, 256 ... 2 is visible in the extraction. `vs` is the
+    one net every finger touches, and the terminating unit weighs the
+    same as branch 0.
+    """
+    import interface
+
+    terminals = collections.Counter()
+    for line in extracted():
+        field = line.split()
+        terminals[field[1]] += 1
+        terminals[field[3]] += 1
+    fingers = len(extracted())
+    assert len(terminals) == interface.N_BITS + 2, (
+        f"{len(terminals)} source/drain nodes: `vs`, {interface.N_BITS} "
+        "branches and the terminating unit is one more"
+    )
+    counts = sorted(terminals.values(), reverse=True)
+    assert counts[0] == fingers, "`vs` is the net every finger sits on"
+    want = [2 * 2**k for k in reversed(range(interface.N_BITS))] + [2]
+    assert counts[1:] == want, (
+        f"the branches weigh {counts[1:]} where the binary ladder and the "
+        f"terminating unit want {want}"
+    )
