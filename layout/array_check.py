@@ -22,7 +22,7 @@ from array_bottom import branch_label
 from array_gds import GDS_PRECISION, GDS_UNIT, SLOT_PROPERTY, TOP, UPPER_NET_LABEL, read_units
 from array_place import DUMMY_RING
 from interface import N_BITS
-from mismatch import interleaved
+from mismatch import block_interleaved
 from sar import branch_slices
 
 COORDINATE_TOLERANCE = GDS_PRECISION / GDS_UNIT
@@ -134,8 +134,8 @@ def _check_geometry(library, units, n_bits):
     actual = [0] * count
     for physical, unit in enumerate(sorted(electrical, key=lambda u: (u.y, u.x))):
         actual[unit.slot] = physical
-    if actual != interleaved(n_bits).tolist():
-        raise LayoutError("physical ordering disagrees with the golden interleaving")
+    if actual != block_interleaved(n_bits).tolist():
+        raise LayoutError("physical ordering disagrees with the golden block interleaving")
     owners = {count - 1: n_bits}
     for branch, slots in enumerate(branch_slices(n_bits)):
         owners.update(dict.fromkeys(range(slots.start, slots.stop), branch))

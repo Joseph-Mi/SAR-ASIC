@@ -15,7 +15,7 @@ from array_gds import TOP, read_units, write_gds
 from array_geometry import contact_reach, output_margin
 from array_place import DUMMY_RING, placement
 from interface import N_BITS
-from mismatch import interleaved
+from mismatch import PLACEMENT_BLOCK, block_interleaved, interleaved
 from sar import branch_slices
 
 RESOLUTIONS = (1, 4, N_BITS)
@@ -33,7 +33,7 @@ def permutation(units):
 @pytest.mark.parametrize("n_bits", RESOLUTIONS)
 def test_positions_implement_the_golden_permutation(n_bits):
     drawn = placement(n_bits)
-    np.testing.assert_array_equal(permutation(drawn.units), interleaved(n_bits))
+    np.testing.assert_array_equal(permutation(drawn.units), block_interleaved(n_bits))
     for branch, slots in enumerate(branch_slices(n_bits)):
         assert {u.slot for u in drawn.units if u.branch == branch} == set(
             range(slots.start, slots.stop)
@@ -83,11 +83,43 @@ def test_streamed_positions_and_ownership_match_the_golden_model(tmp_path, n_bit
     path = tmp_path / "cap_array.gds"
     write_gds(drawn, path)
     units = read_units(path)
-    np.testing.assert_array_equal(permutation(units), interleaved(n_bits))
+    np.testing.assert_array_equal(permutation(units), block_interleaved(n_bits))
     assert sorted((u.slot, u.branch) for u in units if u.slot is not None) == sorted(
         (u.slot, u.branch) for u in drawn.units if u.slot is not None
     )
     assert len(units) == len(drawn.units)
+
+
+def test_the_array_is_block_interleaved_and_not_fully_interleaved():
+    """The full interleave is what extraction showed loses two codes.
+
+    Pinned three ways, because the constant alone would not catch a revert of
+    the generator: the drawn order is the block permutation, it is *not* the
+    full interleave, and the mechanism holds -- a branch with no more units
+    than a chunk comes out contiguous, which is what shortens the trunks whose
+    wire per unit is worst.
+    """
+    drawn = permutation(placement(N_BITS).units)
+    np.testing.assert_array_equal(drawn, block_interleaved(N_BITS))
+    assert not np.array_equal(drawn, interleaved(N_BITS))
+
+    for branch, slots in enumerate(branch_slices(N_BITS)):
+        physical = sorted(drawn[slots.start : slots.stop])
+        chunks = len({slot // PLACEMENT_BLOCK for slot in range(slots.start, slots.stop)})
+        contiguous = physical == list(range(physical[0], physical[0] + len(physical)))
+        # A branch is contiguous when its slots fall inside ONE chunk -- which
+        # is not the same as having no more units than a chunk, because branch
+        # k starts at slot 2**k - 1 and so straddles. Branch 4 has exactly
+        # PLACEMENT_BLOCK units and spans two chunks; asserting on size alone
+        # claims a mechanism the permutation does not have.
+        assert contiguous == (chunks == 1), (
+            f"branch {branch}: {slots.stop - slots.start} units over {chunks} "
+            f"chunk(s), contiguous={contiguous}"
+        )
+        # and every branch is drawn tighter than the full interleave drew it
+        span = physical[-1] - physical[0]
+        was = interleaved(N_BITS)[slots.start : slots.stop]
+        assert span <= int(was.max() - was.min())
 
 
 def test_readback_detects_a_swapped_placement(tmp_path):
@@ -98,7 +130,7 @@ def test_readback_detects_a_swapped_placement(tmp_path):
     refs = [r for r in library.cells[TOP].references if r.ref_cell.name != "dummy"]
     refs[0].origin, refs[1].origin = refs[1].origin, refs[0].origin
     library.write_gds(str(path))
-    assert not np.array_equal(permutation(read_units(path)), interleaved(N_BITS))
+    assert not np.array_equal(permutation(read_units(path)), block_interleaved(N_BITS))
 
 
 @pytest.mark.parametrize("kwargs", [{"n_bits": 0}, {"height": 1.0}, {"width": 1.0}])

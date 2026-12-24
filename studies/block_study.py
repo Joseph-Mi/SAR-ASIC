@@ -41,6 +41,11 @@ BLOCKS = (1, 2, 4, 8, 16, 32, 64, 128, 256, 1024)
 #: Where a code stops existing, and the design's own accuracy budget. Both are
 #: reported because they choose different block sizes in general.
 BUDGETS = (1.0, 0.5)
+GUARD_PATCH = (
+    "if not hasattr(array_place, 'block_interleaved'):\n"
+    "    raise SystemExit('array_place has no block_interleaved to patch -- "
+    "every row of this study would silently be the default placement')\n"
+)
 WORK = pathlib.Path("build/blocks")
 OUT = pathlib.Path("studies/block_baseline.txt")
 PATHS = "tech:reference:model:layout"
@@ -77,7 +82,8 @@ def draw(block: int) -> pathlib.Path:
     script.write_text(
         "import sys\n"
         "import block_study, array_place\n"
-        f"array_place.interleaved = lambda n: block_study.permutation({block}, n)\n"
+        + GUARD_PATCH
+        + f"array_place.block_interleaved = lambda n, b=None: block_study.permutation({block}, n)\n"
         "import array_gds\n"
         f"sys.argv = ['array_gds.py', '--out', {str(gds)!r}]\n"
         "array_gds.main()\n"

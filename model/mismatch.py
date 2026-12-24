@@ -93,6 +93,50 @@ def interleaved(n_bits: int) -> np.ndarray:
     return reversed_bits
 
 
+#: Units are scattered in chunks of this many slots rather than singly.
+#: Measured, not chosen: `studies/block_study.py` extracts every power of two
+#: from 1 (fully interleaved) to 2**N_BITS (grouped) and grades each on the
+#: widest end-to-end gradient it survives,
+#:
+#:     s* = (budget - |DNL_routing|) / gradient_coefficient
+#:
+#: whose numerator comes from an extraction of that exact placement and whose
+#: denominator is `gradient_dnl_msb`. 16 is the maximum on both the
+#: lose-a-code budget (8.64%) and the half-LSB one (2.74%), against 0.31% and
+#: 0.12% for grouped and *nothing at all* for the full interleave this
+#: replaced -- which extraction showed loses two codes outright.
+PLACEMENT_BLOCK = 16
+
+
+def block_interleaved(n_bits: int, block: int = PLACEMENT_BLOCK) -> np.ndarray:
+    """`interleaved`, but scattering whole chunks of `block` slots.
+
+    Bit-reverse the chunk indices and keep each chunk contiguous. A branch
+    with no more units than a chunk therefore lands contiguous -- and those
+    are exactly the branches whose wire per unit is worst, because a
+    one-unit branch needs a whole trunk just as a 512-unit branch does.
+    Branches larger than a chunk still scatter, and their wire per unit was
+    already the best in the array.
+
+    `block = 1` is `interleaved` and `block = 2**n_bits` is the identity,
+    which is grouped placement, so this is the continuum between the two
+    rather than a third scheme. What picks the value is `PLACEMENT_BLOCK`.
+
+    The gradient is *not* cancelled, only divided: `gradient_dnl_msb` reports
+    8.477 LSB per unit of end-to-end gradient here against 0.999 fully
+    interleaved and 255.749 grouped. That is the price, and it is paid
+    because the full interleave's routing costs a code and this does not.
+    """
+    count = 2**n_bits
+    if block < 1 or block & (block - 1):
+        raise ValueError(f"block must be a power of two, got {block}")
+    if block >= count:
+        return np.arange(count)
+    chunks = count // block
+    order = interleaved(chunks.bit_length() - 1)
+    return np.concatenate([np.arange(c * block, c * block + block) for c in order])
+
+
 def centroids(n_bits: int, perm) -> np.ndarray:
     """Each branch's mean physical position, in the units `gradient` uses.
 

@@ -24,7 +24,7 @@ status and the report's input hash when using reports in automation.
 
 The checker requires the array's unit-reference hierarchy, slot properties,
 branch cell ownership and terminal labels. It checks the supplied geometry,
-including capacitor dimensions, interleaved ordering, dummy perimeter, strip
+including capacitor dimensions, block-interleaved ordering, dummy perimeter, strip
 bounds, upper contacts, branch membership and orphan lower-metal conductors.
 It permits changes such as moving an output label along its existing net;
 it does not require an exact copy of the generator's routing polygons.
@@ -46,7 +46,9 @@ The short dimension sets the rows; the width check reserves room for the
 contacted field and the branch output trunks. Coordinates are local to the
 analog strip, whose origin is the tile origin.
 
-Electrical slot `j` is placed at physical index `interleaved(N_BITS)[j]`.
+Electrical slot `j` is placed at physical index
+`block_interleaved(N_BITS)[j]` -- the bit-reversed order of DD-17, applied
+to chunks of `PLACEMENT_BLOCK` slots rather than to single slots.
 Physical indices increase left to right, then bottom to top. Branch ownership
 comes from `sar.branch_slices()`. The terminating electrical unit has a slot
 and belongs to `branch_N_BITS`; perimeter and unused interior sites belong to
@@ -230,24 +232,55 @@ climbs steadily from the MSB down. The mechanism is the obvious one once
 measured: a grouped branch is a compact block with a short trunk, and an
 interleaved branch is scattered across the die and needs a long one.
 
-**This does not by itself reverse DD-17, and the reason is worth stating.**
-What the measurement indicts is the *routing*, not the placement: the
-parasitic is non-uniform because the trunks are, and nothing here shows that
-an interleaved array must have non-uniform trunks. Three ways out, and the
-order to try them in is not obvious yet:
+**This did reverse DD-17, once the question was asked properly.** What the
+measurement indicts is the *routing*, not the placement as such: the
+parasitic is non-uniform because the trunks are. But interleaving is what
+forces a one-unit branch to cross the whole array, so placement and routing
+are not separable, and the choice was never the binary DD-17 posed.
 
-* **Equalise the routing** and keep interleaving. Dummy trunk segments so
-  every branch sees the same route length per unit, which is what the
-  placement already does for the gradient. Costs area in the channels and
-  keeps both properties.
-* **Go grouped** and accept the gradient exposure. DD-17's own study says
-  that costs 0.05% of parts at an end-to-end gradient of 0.3% and 62% at
-  0.4%, so this is a bet on the process, and nothing in this repository has
-  measured sky130's actual gradient over 274 um.
-* **Hybrid**: interleave the branches that dominate the gradient term (the
-  top few) and group the rest, which is where the gradient study says the
-  amplification lives and where this measurement says the routing cost is
-  smallest.
+**Scattering in chunks is the continuum between them.** Bit-reverse the
+chunk indices and keep each chunk contiguous: `B = 1` is the full
+interleave, `B = 2^N` is grouped. `studies/block_study.py` extracts all ten
+powers of two and grades each on the only figure of merit that charges both
+failures to one budget --
+
+    s* = (budget - |DNL_routing|) / gradient_coefficient
+
+the widest end-to-end gradient the array survives, its numerator from an
+extraction of that exact placement and its denominator exact arithmetic:
+
+```
+   block   dnl_lsb  folded  grad_per_s   s*(1.0 LSB)  s*(0.5 LSB)   load_fF
+       1    -1.987       5       0.999        broken       broken     3298.1
+       8    -0.633       0       4.488         8.18%       broken     2082.0
+      16    -0.268       0       8.477         8.64%        2.74%     1722.0   <- drawn
+      32    -0.173       0      16.453         5.03%        1.99%     1398.4
+    1024    -0.204       0     255.749         0.31%        0.12%      921.3
+```
+
+`PLACEMENT_BLOCK` is 16 because it is the maximum on both budgets. The
+footprint is identical at every `B` -- 274.17 x 93.64 um, 71 columns by 17
+rows -- so this costs no area, and the load the DAC drivers charge halves,
+which is a settling gain rather than a price.
+
+**Drawn and extracted, the array now reads:**
+
+```
+  DNL   min -0.268  max +0.227 LSB
+  INL   min -0.315  max +0.328 LSB
+  folded codes: 0
+  C_total 9853.57 fF,  1 LSB 9.6226 fF
+```
+
+and the per-unit parasitic is flat from b3 to b9 (0.365 to 0.385 fF) where
+the full interleave ran 0.376 to 0.857.
+
+**The other two routes were considered and are not needed.** *Equalising the
+routing* with dummy trunk segments would work and costs total capacitance,
+since every branch then pays the worst branch's wire -- worth keeping if
+block interleaving ever proves insufficient. *Going grouped* gives the
+gradient back entirely, surviving 0.31%. Neither is free and block
+interleaving is better than both on the combined budget.
 
 What is now certain is only that the array **as currently drawn** is
 non-monotonic at mid-scale, and that the placement is where the fix lives.
