@@ -211,9 +211,12 @@ def main() -> int:
     # The rings: they are the body tie, and the unringed block breaks
     # nwell.4 and both latch-up rules 1108 times over.
     import input_switch_guard
+    import input_switch_route
 
-    tied = input_switch_guard.add_rings(written, placed, arrived, sizes)
-    print(f"  rings: {len(tied)} rows, {sum(tied.values())} tap contacts")
+    tied = input_switch_guard.add_rings(
+        written, placed, arrived, sizes, channel=input_switch_route.GATE_CHANNEL
+    )
+    print(f"  rings: {len(tied)} rows, {sum(v['taps'] for v in tied.values())} tap contacts")
 
     cells = {name: sizes[name][2] for name in placed}
     # The nets. `vs` first: it is the only one that needs no via, because
@@ -228,15 +231,31 @@ def main() -> int:
     # The eleven branch nets. Each segment's drain rail climbs to its
     # net's metal4 lane on a metal3 riser of its own column.
     nets = {name: input_switch_route.branch_of(name) for name in placed}
-    columns = input_switch_route.assign_risers(placed, strapped, nets)
+    spans = input_switch_route.drain_spans(placed, strapped, nets)
+    spans.update(input_switch_route.gate_spans(placed, tied))
+    spans.update(input_switch_route.bulk_spans(placed, tied))
+    columns = input_switch_route.assign_columns(spans)
     lanes = input_switch_route.bus_heights(
-        set(nets.values()), written.get_bounding_box()[1][1], sky130.METAL4_SPACING
+        set(nets.values())
+        | set(input_switch_route.GATE_NETS.values())
+        | set(input_switch_route.BULK_NETS.values()),
+        written.get_bounding_box()[1][1],
+        sky130.METAL4_SPACING,
     )
     runs = input_switch_route.route_drains(written, placed, strapped, nets, columns, lanes)
     print(
         f"  branches: {len(runs)} lanes, {sum(len(v) for v in runs.values())} risers, "
         f"{len(set(round(x, 4) for v in runs.values() for x in v))} columns"
     )
+
+    # The two phase lines, each collected along its rows on metal1 and
+    # taken out through the channel the ring reserved.
+    phases = input_switch_route.tie_gates(written, placed, arrived, sizes, library, columns, lanes)
+    print(f"  phases: {', '.join(f'{k} x{len(v)}' for k, v in sorted(phases.items()))}")
+
+    # The twelve rings, which are the bodies, up to their two rails.
+    bulk = input_switch_route.tie_bulk(written, placed, tied, columns, lanes)
+    print(f"  bulk: {', '.join(f'{k} x{len(v)}' for k, v in sorted(bulk.items()))}")
 
     grown = comparator_route.pad_undersized(written, placed, arrived, library, cells, set())
     print(f"  metal1 pads grown for met1.6: {grown}")

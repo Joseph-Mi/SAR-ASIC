@@ -152,43 +152,115 @@ BUS_WIDTH = max(sky130.METAL4_WIDTH_MIN, sky130.VIA3_SIDE + 2 * sky130.VIA3_META
 BUS_PITCH = BUS_WIDTH + sky130.METAL4_SPACING
 
 
-def assign_risers(placed, strapped, nets, pitch: float = RISER_PITCH) -> dict:
-    """Give every segment a metal3 column inside its own drain rail.
+def assign_columns(spans, pitch: float = RISER_PITCH) -> dict:
+    """Give everything that climbs to a lane a metal3 column of its own.
 
-    Every riser climbs to a bus above the block, so any two of them share
-    the whole height above the higher one and **cannot** share an x unless
-    they are the same net. That is the only constraint here, and it is why
-    this is an assignment and not a formula: a riser has to sit inside its
-    own rail's span, and the spans are where the packing put them.
+    `spans` is `{key: (lo, hi, net)}`: where that riser may sit and what
+    it carries. One function for the drains and the gates together,
+    because they compete for the same layer and resolving them
+    separately is how the first version failed -- the gates were placed
+    first at a fixed x and a drain riser with **no** alternative then had
+    nowhere to go.
 
-    Two risers of one net may overlap and are allowed to, which is what
-    makes the problem feasible -- a branch with eight segments asks for
-    one column, not eight.
+    Every riser climbs to a lane above the block, so any two share the
+    whole height above the higher one and cannot share an x unless they
+    are the same net. Two risers of one net may sit in one column
+    exactly, which is what makes a branch of eight segments ask for one
+    column rather than eight; two *different* columns of one net are two
+    shapes and `met3.2` does not care that they carry the same signal.
 
-    Raises rather than overlapping. A router that silently drops a riser
-    on top of another's column draws a short that every DRC deck calls
-    clean, which is the defect this block has already produced twice.
+    Least freedom first, and that ordering is load-bearing: a
+    single-finger device's rail is a point, so it has one column and no
+    second choice, and a wide rail that takes it first fails the
+    assignment on a segment that never had an alternative.
+
+    Raises rather than overlapping, because a riser dropped on another's
+    column is a short that every DRC deck calls clean.
     """
     taken: list[tuple[float, str]] = []
     columns = {}
-    for name in sorted(placed, key=lambda n: (strapped[n]["drain"]["x"][0], n)):
-        net = nets[name]
-        lo, hi = strapped[name]["drain"]["x"]
+    for key in sorted(spans, key=lambda k: (spans[k][1] - spans[k][0], spans[k][0], str(k))):
+        lo, hi, net = spans[key]
         shared = [x for x, owner in taken if owner == net and lo <= x <= hi]
         if shared:
-            columns[name] = shared[0]
+            columns[key] = shared[0]
             continue
         for candidate in _candidates(lo, hi, pitch):
             if all(abs(candidate - x) >= pitch - 1e-9 or owner == net for x, owner in taken):
-                columns[name] = candidate
+                columns[key] = candidate
                 taken.append((candidate, net))
                 break
         else:
             raise ValueError(
-                f"{name} has no free metal3 column in {lo:.2f}..{hi:.2f}: "
+                f"{key} has no free metal3 column in {lo:.2f}..{hi:.2f}: "
                 f"{len(taken)} are taken and they need {pitch:.2f} um apart"
             )
     return columns
+
+
+def bridges(columns, spans, pitch: float = RISER_PITCH) -> list:
+    """Same-net column pairs that are too close to stand apart.
+
+    Two risers of one net closer than a pitch are legal only if they are
+    one shape, so the drawer joins them at the lane and they merge. That
+    is why `assign_columns` lets a net crowd itself: branch 0's two
+    single-finger devices have **no** freedom at all -- each rail is a
+    point -- and they land 0.185 um apart, which is neither a pitch nor a
+    choice.
+
+    Nothing of another net can lie between such a pair, because the
+    assignment kept every other column a full pitch from both, so the
+    bridge cannot cross a net it does not belong to.
+    """
+    out = []
+    for net in {net for _, _, net in spans.values()}:
+        xs = sorted({columns[key] for key in spans if spans[key][2] == net})
+        for lower, upper in zip(xs, xs[1:], strict=False):
+            if upper - lower < pitch - 1e-9:
+                out.append((net, lower, upper))
+    return out
+
+
+def drain_spans(placed, strapped, nets) -> dict:
+    """Where each segment's riser may sit: inside its own drain rail."""
+    return {
+        name: (strapped[name]["drain"]["x"][0], strapped[name]["drain"]["x"][1], nets[name])
+        for name in placed
+    }
+
+
+#: How far a gate riser may move inside its reserved channel, and how
+#: wide the channel therefore has to be.
+#:
+#: One pitch was not enough, and the way it failed is the argument for
+#: the number. The terminating branch puts a single-finger device near
+#: the end of a row, with **no** freedom -- its rail is a point -- and
+#: the pfet row's sits 0.13 um from the nfet row's gate channel. With one
+#: pitch of room the gate had nowhere left; with three it steps past both
+#: neighbours. The block has 225 um of unused strip width and this costs
+#: two of them.
+GATE_FREEDOM = 3 * RISER_PITCH
+
+#: What the ring must leave clear past a row's last segment: the landing
+#: itself, clear of the last rail and of the ring, plus the room above.
+GATE_CHANNEL = (
+    sky130.VIA2_SIDE
+    + 2 * sky130.VIA2_METAL2_ENCLOSURE_ADJACENT
+    + 2 * sky130.METAL2_SPACING
+    + GATE_FREEDOM
+)
+
+
+def gate_spans(placed, ringed) -> dict:
+    """Where each row's gate riser may sit: inside its reserved channel."""
+    return {
+        ("gate", row): (
+            ringed[row]["gate_x"] - GATE_FREEDOM / 2,
+            ringed[row]["gate_x"] + GATE_FREEDOM / 2,
+            GATE_NETS[row[0]],
+        )
+        for row in sorted(rows_of(placed))
+    }
 
 
 def _candidates(lo: float, hi: float, pitch: float):
@@ -245,7 +317,9 @@ def route_drains(top, placed, strapped, nets, columns, lanes, rectangle=_rectang
     the shortest stack that can cross rows at all given metal1 and metal2
     are already spoken for by the gencell and the straps.
     """
-    drawn = {net: [] for net in lanes}
+    # Only the nets that have a drain here: `lanes` also carries the
+    # phase lines, which arrive from the gates and not from a rail.
+    drawn = {net: [] for net in set(nets.values())}
     half_r, half_b = RISER_WIDTH / 2, BUS_WIDTH / 2
     v2, v3 = sky130.VIA2_SIDE / 2, sky130.VIA3_SIDE / 2
     for name in sorted(placed):
@@ -292,3 +366,182 @@ def route_drains(top, placed, strapped, nets, columns, lanes, rectangle=_rectang
             lo, hi = middle - least / 2, middle + least / 2
         rectangle(top, (lo, lane_y - half_b), (hi, lane_y + half_b), sky130.METAL4_GDS)
     return {net: sorted(xs) for net, xs in drawn.items()}
+
+
+#: Which phase line opens each flavour's switches. The nfet passes the
+#: bottom of the input range and the pfet the top, and they are driven by
+#: complements, so a row's flavour decides its gate net outright.
+GATE_NETS = {"n": "phi_bot", "p": "phi_bot_n"}
+
+
+def tie_gates(top, placed, centres, sizes, library, columns, lanes, rectangle=_rectangle):
+    """Join every gate in a row, and take each row to its phase line.
+
+    Along the row on metal1, because that is the layer the generator
+    already strapped each cell's gates on, so a bar at the strap's own
+    height merges with all of them and no via is needed to collect a row.
+    Out of the row in the reserved channel, because the strap rail covers
+    the gate strap for the cell's whole width and a via1 under it would
+    tie the gate to the drain or the source.
+    """
+    import device_strap
+
+    half1 = sky130.via1_landing() / 2
+    v1 = sky130.VIA1_SIDE / 2
+    v2, v3 = sky130.VIA2_SIDE / 2, sky130.VIA3_SIDE / 2
+    half_r, half_b = RISER_WIDTH / 2, BUS_WIDTH / 2
+    drawn = {}
+    for row, names in sorted(rows_of(placed).items()):
+        offsets = {device_strap.gate_strap_offset(library.cells[sizes[name][2]]) for name in names}
+        if len(offsets) != 1:
+            raise ValueError(f"row {row} presents its gates at {sorted(offsets)}")
+        y = centres[names[0]][1] + offsets.pop()
+        if len({round(centres[name][1], 6) for name in names}) != 1:
+            raise ValueError(f"row {row} is not at one height, so one bar cannot join it")
+        gate_x, net = columns[("gate", row)], GATE_NETS[row[0]]
+        x0 = min(centres[name][0] - sizes[name][0] / 2 for name in names)
+        bar = sky130.METAL1_WIDTH_MIN / 2
+        rectangle(top, (x0, y - bar), (gate_x + half1, y + bar), sky130.METAL1_GDS)
+        # The same symmetric landing as the vias above it.
+        # `via1_landing` is `side + plain + adjacent` drawn square, which
+        # is 0.070 a side -- enough where it merges with a bar microns
+        # tall, as the strap uses it, and not enough for a pad of its own
+        # on a 0.14 um gate line. 96 errors under `via.5a`.
+        landing(
+            top,
+            gate_x,
+            y,
+            sky130.VIA1_SIDE,
+            sky130.VIA1_METAL1_ENCLOSURE_ADJACENT,
+            sky130.VIA1_METAL1_ENCLOSURE,
+            sky130.METAL1_GDS,
+            rectangle,
+        )
+        rectangle(top, (gate_x - v1, y - v1), (gate_x + v1, y + v1), sky130.VIA1_GDS)
+        landing(
+            top,
+            gate_x,
+            y,
+            sky130.VIA2_SIDE,
+            sky130.VIA2_METAL2_ENCLOSURE_ADJACENT,
+            sky130.VIA2_METAL2_ENCLOSURE,
+            sky130.METAL2_GDS,
+            rectangle,
+        )
+        rectangle(top, (gate_x - v2, y - v2), (gate_x + v2, y + v2), sky130.VIA2_GDS)
+        lane_y = lanes[net]
+        rectangle(
+            top,
+            (gate_x - half_r, y - half_r),
+            (gate_x + half_r, lane_y + half_r),
+            sky130.METAL3_GDS,
+        )
+        landing(
+            top,
+            gate_x,
+            lane_y,
+            sky130.VIA3_SIDE,
+            sky130.VIA3_METAL3_ENCLOSURE_CORNER,
+            sky130.VIA3_METAL3_ENCLOSURE,
+            sky130.METAL3_GDS,
+            rectangle,
+        )
+        rectangle(top, (gate_x - v3, lane_y - v3), (gate_x + v3, lane_y + v3), sky130.VIA3_GDS)
+        drawn.setdefault(net, []).append(gate_x)
+    for net, xs in drawn.items():
+        lane_y = lanes[net]
+        rectangle(
+            top,
+            (min(xs) - half_b, lane_y - half_b),
+            (max(xs) + half_b, lane_y + half_b),
+            sky130.METAL4_GDS,
+        )
+    return drawn
+
+
+#: Which rail each flavour's ring ties to. The nfet's body is the
+#: substrate and the pfet's is its own n-well, and the ring *is* the tie
+#: -- `input_switch_guard` draws it for `LU.2` and `nwell.4`, not for
+#: shielding -- so this is the netlist's own bulk connection and not a
+#: convenience.
+BULK_NETS = {"n": "vss", "p": "vdd"}
+
+#: How far a ring's riser may move along its segment. The ring is 0.66 um
+#: wide and the riser 0.37, so a tenth either way stays well inside it.
+BULK_FREEDOM = 0.1
+
+
+def bulk_spans(placed, ringed) -> dict:
+    """Where each ring's riser may sit: on its own right-hand segment.
+
+    The right-hand one because the left is where the `vs` spine runs, and
+    a metal2 landing there would sit a tenth of a micrometre from it --
+    which is a short between the source of every switch and the body of
+    half of them.
+    """
+    spans = {}
+    for row in sorted(rows_of(placed)):
+        (_, _), (x1, _) = ringed[row]["centre"]
+        spans[("bulk", row)] = (x1 - BULK_FREEDOM, x1 + BULK_FREEDOM, BULK_NETS[row[0]])
+    return spans
+
+
+def tie_bulk(top, placed, ringed, columns, lanes, rectangle=_rectangle):
+    """Take each ring up to its rail.
+
+    One tap a ring, on the ring's own metal1, then the same climb every
+    other net makes. Twelve rings become two nets.
+    """
+    v1, v2, v3 = sky130.VIA1_SIDE / 2, sky130.VIA2_SIDE / 2, sky130.VIA3_SIDE / 2
+    half_r, half_b = RISER_WIDTH / 2, BUS_WIDTH / 2
+    drawn = {}
+    for row in sorted(rows_of(placed)):
+        (_, y0), (_, y1) = ringed[row]["centre"]
+        x = columns[("bulk", row)]
+        y = (y0 + y1) / 2
+        net = BULK_NETS[row[0]]
+        landing(
+            top,
+            x,
+            y,
+            sky130.VIA1_SIDE,
+            sky130.VIA1_METAL1_ENCLOSURE_ADJACENT,
+            sky130.VIA1_METAL1_ENCLOSURE,
+            sky130.METAL1_GDS,
+            rectangle,
+        )
+        rectangle(top, (x - v1, y - v1), (x + v1, y + v1), sky130.VIA1_GDS)
+        landing(
+            top,
+            x,
+            y,
+            sky130.VIA2_SIDE,
+            sky130.VIA2_METAL2_ENCLOSURE_ADJACENT,
+            sky130.VIA2_METAL2_ENCLOSURE,
+            sky130.METAL2_GDS,
+            rectangle,
+        )
+        rectangle(top, (x - v2, y - v2), (x + v2, y + v2), sky130.VIA2_GDS)
+        lane_y = lanes[net]
+        rectangle(top, (x - half_r, y - half_r), (x + half_r, lane_y + half_r), sky130.METAL3_GDS)
+        landing(
+            top,
+            x,
+            lane_y,
+            sky130.VIA3_SIDE,
+            sky130.VIA3_METAL3_ENCLOSURE_CORNER,
+            sky130.VIA3_METAL3_ENCLOSURE,
+            sky130.METAL3_GDS,
+            rectangle,
+        )
+        rectangle(top, (x - v3, lane_y - v3), (x + v3, lane_y + v3), sky130.VIA3_GDS)
+        drawn.setdefault(net, []).append(x)
+    for net, xs in drawn.items():
+        lane_y = lanes[net]
+        rectangle(
+            top,
+            (min(xs) - half_b, lane_y - half_b),
+            (max(xs) + half_b, lane_y + half_b),
+            sky130.METAL4_GDS,
+        )
+    return drawn

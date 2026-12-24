@@ -19,6 +19,8 @@ import subprocess
 
 import pytest
 
+import input_switch_route
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 GDS = ROOT / "build" / "layout" / "input_switches.gds"
 WORK = ROOT / "build" / "insw" / "ext"
@@ -82,30 +84,41 @@ def extracted() -> tuple[str, ...]:
 
 
 @needs_pdk
-def test_every_segment_has_its_fingers_in_parallel() -> None:
-    """Each segment's fingers share one drain node and one source node.
+def test_no_finger_is_in_series_with_another() -> None:
+    """Every finger stands directly between `vs` and a branch.
 
-    Stated per segment rather than as a total, because a total is a
-    property of the routing as much as of the strap: tying `vs` merges 44
-    source nodes into one and would move a global count without saying
-    anything about whether a finger was left in series. Grouping by the
-    gate node is what makes it routing-independent -- the fingers of one
-    segment are exactly the devices sharing a gate, which the PDK's
-    `conn_gates` guarantees and the test below asserts.
+    Magic's gencell puts `nf` fingers in a **row sharing diffusion**, so
+    without a strap they are a series chain: finger 1's drain is finger
+    2's source and the segment conducts like one long device of the unit
+    width, not `nf` of them in parallel. `device_strap.strap_outside`
+    parallels them with a rail above and a rail below.
 
-    In series the fingers of a segment form a chain, so consecutive ones
-    share only one node and the pairs all differ; in parallel every
-    finger carries the same pair. One segment failing is one entry here.
+    Asserted as "every finger touches `vs`" rather than by grouping
+    fingers per segment, because the grouping this test used to do was by
+    **gate node** -- which was one per segment until the gates were
+    collected onto the two phase lines, and is now two for the block. A
+    test keyed to an intermediate state of the routing is a test that
+    fails when the routing finishes.
+
+    This phrasing cannot be fooled by the routing, because a series chain
+    is *defined* by the nodes between its links: they are the junctions
+    that are neither the source rail nor the branch, and there is no way
+    to have one and still have every finger on `vs`. Mutation-checked --
+    `strap_outside` returning nothing gives 2092 source/drain nodes,
+    which is exactly the series prediction, and this fails.
     """
-    pairs = collections.defaultdict(set)
+    terminals = collections.Counter()
     for line in extracted():
         field = line.split()
-        pairs[field[2]].add(frozenset((field[1], field[3])))
-    chained = {gate: len(seen) for gate, seen in pairs.items() if len(seen) != 1}
-    assert not chained, (
-        f"{len(chained)} of {len(pairs)} segments carry fingers that do not "
-        f"share one drain and one source: {dict(list(chained.items())[:4])}"
+        terminals[field[1]] += 1
+        terminals[field[3]] += 1
+    rail, touching = terminals.most_common(1)[0]
+    assert touching == len(extracted()), (
+        f"{len(extracted()) - touching} fingers do not touch `{rail}`: they "
+        "sit between two branches, which is a series chain"
     )
+    stranded = [line for line in extracted() if rail not in (line.split()[1], line.split()[3])]
+    assert not stranded, f"{len(stranded)} fingers are off the source rail"
 
 
 @needs_pdk
@@ -132,28 +145,47 @@ def test_every_source_terminal_reaches_one_net() -> None:
 
 
 @needs_pdk
-def test_every_segment_has_its_gates_joined() -> None:
-    """One gate node per segment, which the PDK's generator does for us.
+def test_every_gate_in_the_block_reaches_one_of_two_phase_lines() -> None:
+    """Two gate nodes, and the route to them is in three pieces.
 
     `sky130A.tcl` defaults `conn_gates` to 0, and then the fingers' gates
-    are separate nets -- extraction reported 2048 of them, one per finger,
-    and the gate pads alternate above and below the device, so joining
-    them by hand is two straps and a tie per segment, 2048 connections
-    over this block. With `conn_gates 1` the generator paints `li` and
-    `m1` from each gate contact out to its neighbours and the count is
-    44. Read out of the PDK rather than hand-drawn, and asserted here
-    because it is a parameter that can be dropped silently.
-    """
-    import comparator_layout
-    import input_switch_place
-    import switch_study
+    are separate nets -- extraction reported 2048 of them, one per finger.
+    With `conn_gates 1` the generator paints `li` and `m1` from each gate
+    contact out to its neighbours, which gets it to 44: one a segment.
+    A metal1 bar along each row at the strap's own height joins a row,
+    and a riser in the channel the ring reserves takes the row to its
+    lane, which gets it to 2.
 
-    found = comparator_layout.devices_from("\n".join(switch_study.block_devices()))
-    segments = len(input_switch_place.fold(found))
+    Two and not one, because the nfet and the pfet of a transmission gate
+    are driven by complements. A block that extracted *one* gate node
+    would be a short between the phase lines and would convert nothing.
+    """
     gates = {line.split()[2] for line in extracted()}
-    assert len(gates) == segments, (
-        f"{len(gates)} gate nodes over {segments} segments: the generator is "
-        "not joining each segment's fingers' gates"
+    assert len(gates) == len(set(input_switch_route.GATE_NETS.values())), (
+        f"{len(gates)} gate nodes: the block carries one phase line per "
+        "flavour, so anything else is a row not collected or the two shorted"
+    )
+
+
+@needs_pdk
+def test_every_body_reaches_one_of_two_rails() -> None:
+    """Twelve rings, two bulk nodes, and half the fingers on each.
+
+    The ring is the body tie -- `input_switch_guard` draws it for `LU.2`
+    and `nwell.4` -- so an unrouted ring is a floating body and not a
+    missing shield. Six rings of each flavour collapse to one node when
+    each is tapped and taken to its rail, and the split is even because
+    every switch is a transmission gate: one nfet in the substrate and
+    one pfet in an n-well, for every unit.
+    """
+    bodies = collections.Counter(line.split()[4] for line in extracted())
+    assert len(bodies) == len(set(input_switch_route.BULK_NETS.values())), (
+        f"{len(bodies)} bulk nodes: twelve rings reach two rails, so more "
+        "means a ring left floating and fewer means the wells are shorted"
+    )
+    assert sorted(bodies.values()) == [len(extracted()) // 2] * 2, (
+        f"the bodies carry {sorted(bodies.values())}, where a transmission "
+        "gate per unit puts half the fingers in each"
     )
 
 

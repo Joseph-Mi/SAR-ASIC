@@ -301,3 +301,30 @@ def _single_finger(top, bars, origin, rectangle) -> dict:
         rectangle(top, (lo_x, lo - RAIL_WIDTH / 2), (hi_x, hi + RAIL_WIDTH / 2), sky130.METAL2_GDS)
         rails[name] = {"y": y, "x": (x, x), "bars": 1}
     return rails
+
+
+def gate_strap_offset(cell) -> float:
+    """Where the cell presents its gates, as an offset from its origin.
+
+    The PDK's `conn_gates` paints `li` and `m1` from each gate contact out
+    to its neighbours, which puts a strap above the diffusion and another
+    below it -- the gate contacts alternate sides, so both exist and both
+    carry the same net. This returns the upper one.
+
+    Measured off the cell rather than derived from `w`, because the two
+    flavours put it in different places: the nfet's sits at +0.525 of its
+    origin and the pfet's at +0.820, following each one's own finger
+    width, and a router that computed it would be rederiving the
+    generator's arithmetic from the outside.
+    """
+    bars = diffusion_bars(cell)
+    above = max(bar[2] for bar in bars)
+    straps = [
+        poly
+        for poly in cell.get_polygons(by_spec=True).get(sky130.METAL1_GDS, [])
+        if poly[:, 1].min() > above
+    ]
+    if not straps:
+        raise ValueError("the cell draws no metal1 above its diffusion: no gate strap")
+    widest = max(straps, key=lambda p: p[:, 0].max() - p[:, 0].min())
+    return (widest[:, 1].min() + widest[:, 1].max()) / 2

@@ -91,7 +91,21 @@ def row_gap(row: str) -> float:
     return max(implant, sky130.DIFFTAP_SPACING)
 
 
-def add_rings(top, arranged, centres, sizes) -> dict:
+#: Room kept inside each row's ring, past its last segment, for the gate
+#: to leave on.
+#:
+#: It has to leave there and nowhere else. `conn_gates` straps the gates
+#: on metal1 across the cell, and the strap rail runs on metal2 directly
+#: over it for the cell's whole width, so a via1 anywhere along a segment
+#: would tie the gate to the drain or the source. The gaps between
+#: segments are 0.27 um on an nfet row, which does not hold a landing.
+#:
+#: The size is the router's to state, since it is the one that knows what
+#: a metal3 column costs; this module only has to leave the room.
+GATE_CHANNEL = 0.0
+
+
+def add_rings(top, arranged, centres, sizes, channel: float = GATE_CHANNEL) -> dict:
     """Draw one ring per row present in the placement.
 
     Built against the centres Magic *reported* rather than the x the
@@ -103,6 +117,8 @@ def add_rings(top, arranged, centres, sizes) -> dict:
     for row in sorted({key for key, _ in arranged.values()}):
         flavour = flavour_of(row)
         x0, y0, x1, y1 = comparator_guard.row_extent(arranged, centres, sizes, row)
+        gate_x = x1 + channel / 2
+        x1 += channel
         inner = comparator_guard.CLEARANCE + flavour.width / 2
         centre = (
             (rings.snap(x0 - inner), rings.snap(y0 - inner)),
@@ -114,7 +130,11 @@ def add_rings(top, arranged, centres, sizes) -> dict:
             (wx0, wy0), (wx1, wy1) = centre
             pad = flavour.width / 2 + sky130.NWELL_TAP_ENCLOSURE
             rectangle(top, (wx0 - pad, wy0 - pad), (wx1 + pad, wy1 + pad), sky130.NWELL_GDS)
-        drawn[row] = len(rings.draw(top, centre, flavour))
+        drawn[row] = {
+            "taps": len(rings.draw(top, centre, flavour)),
+            "gate_x": rings.snap(gate_x),
+            "centre": centre,
+        }
     if not drawn:
         raise ValueError("no rows to ring, so nothing was tied to a rail")
     return drawn
