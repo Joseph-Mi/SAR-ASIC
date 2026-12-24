@@ -216,6 +216,14 @@ def main() -> int:
     print(f"  rings: {len(tied)} rows, {sum(tied.values())} tap contacts")
 
     cells = {name: sizes[name][2] for name in placed}
+    # The nets. `vs` first: it is the only one that needs no via, because
+    # every source rail in a row is the same net at the same height.
+    import input_switch_route
+
+    left = written.get_bounding_box()[0][0]
+    vs = input_switch_route.tie_sources(written, placed, strapped, left)
+    print(f"  vs: {len(vs['rows'])} row bars joined by a spine at x={vs['spine_x']:.2f}")
+
     grown = comparator_route.pad_undersized(written, placed, arrived, library, cells, set())
     print(f"  metal1 pads grown for met1.6: {grown}")
     library.write_gds(str(OUT))

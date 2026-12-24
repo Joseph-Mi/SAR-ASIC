@@ -83,30 +83,51 @@ def extracted() -> tuple[str, ...]:
 
 @needs_pdk
 def test_every_segment_has_its_fingers_in_parallel() -> None:
-    """Two source/drain nodes per segment, and no more.
+    """Each segment's fingers share one drain node and one source node.
 
-    The whole claim in one number. `nf` fingers in parallel share exactly
-    one drain node and one source node, so a block of `s` segments has
-    `2 * s` of them; the same fingers in series have one node per
-    diffusion, which is `s + sum(nf)` -- here 2092 against 88, so the two
-    answers cannot be confused for one another by any tolerance.
+    Stated per segment rather than as a total, because a total is a
+    property of the routing as much as of the strap: tying `vs` merges 44
+    source nodes into one and would move a global count without saying
+    anything about whether a finger was left in series. Grouping by the
+    gate node is what makes it routing-independent -- the fingers of one
+    segment are exactly the devices sharing a gate, which the PDK's
+    `conn_gates` guarantees and the test below asserts.
+
+    In series the fingers of a segment form a chain, so consecutive ones
+    share only one node and the pairs all differ; in parallel every
+    finger carries the same pair. One segment failing is one entry here.
     """
-    import comparator_layout
-    import input_switch_place
-    import switch_study
+    pairs = collections.defaultdict(set)
+    for line in extracted():
+        field = line.split()
+        pairs[field[2]].add(frozenset((field[1], field[3])))
+    chained = {gate: len(seen) for gate, seen in pairs.items() if len(seen) != 1}
+    assert not chained, (
+        f"{len(chained)} of {len(pairs)} segments carry fingers that do not "
+        f"share one drain and one source: {dict(list(chained.items())[:4])}"
+    )
 
-    found = comparator_layout.devices_from("\n".join(switch_study.block_devices()))
-    segments = len(input_switch_place.fold(found))
+
+@needs_pdk
+def test_every_source_terminal_reaches_one_net() -> None:
+    """`vs` is one node and every device sits on it.
+
+    The sampled input reaches all eleven branches, so every one of the
+    block's devices has a terminal on it -- which makes the count exact
+    rather than a bound, and makes a segment left off the net visible as
+    a shortfall of its own finger count rather than as a node total that
+    only a careful reader would question.
+    """
     devices = extracted()
-    nodes = collections.Counter()
+    terminals = collections.Counter()
     for line in devices:
         field = line.split()
-        nodes[field[1]] += 1
-        nodes[field[3]] += 1
-    assert len(nodes) == 2 * segments, (
-        f"{len(nodes)} source/drain nodes over {len(devices)} fingers in "
-        f"{segments} segments; parallel is {2 * segments}, series would be "
-        f"{segments + len(devices)}"
+        terminals[field[1]] += 1
+        terminals[field[3]] += 1
+    busiest, count = terminals.most_common(1)[0]
+    assert count == len(devices), (
+        f"the largest net carries {count} terminals and the block has "
+        f"{len(devices)} fingers, each with exactly one on `vs`"
     )
 
 

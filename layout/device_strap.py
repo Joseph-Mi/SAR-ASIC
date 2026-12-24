@@ -197,16 +197,7 @@ def strap_outside(top, cell, origin, rectangle) -> dict:
     if len(bars) < 2:
         raise ValueError(f"{len(bars)} diffusion bars: this is not a fingered device")
     if len(bars) == 2:
-        # One finger: one drain, one source, nothing in parallel to tie.
-        # Strapping it anyway is not merely wasted -- a single-finger cell
-        # draws its two diffusions 0.44 um apart where a multi-finger one
-        # uses 0.48, and a metal2 stub cannot be narrower than 0.32 because
-        # via1 wants 0.085 of enclosure, so the two stubs would sit 0.12
-        # apart against met2.2's 0.14. Measured: exactly the four
-        # single-finger devices in the input switch block, four error pairs.
-        # That a bare nf=1 device needs no strap is not an assumption --
-        # the top switch is one and it already passes LVS.
-        return {}
+        return _single_finger(top, bars, origin, rectangle)
     drain_y, source_y = outside_rail_offsets(bars)
     half = RAIL_WIDTH / 2
     side = sky130.VIA1_SIDE / 2
@@ -236,4 +227,60 @@ def strap_outside(top, cell, origin, rectangle) -> dict:
         rails[name] = {"y": y, "x": (min(xs), max(xs)), "bars": len(mine)}
     if abs(rails["drain"]["y"] - rails["source"]["y"]) < RAIL_WIDTH + RAIL_GAP:
         raise ValueError("the two outside rails are closer than they may be drawn")
+    return rails
+
+
+#: The narrowest metal2 a via1 may sit in, across the via.
+#:
+#: Not `RAIL_WIDTH`. `via.5a` and `m2.5` want 0.085 on one horizontal *and*
+#: one vertical edge, with 0.055 elsewhere, so the smallest landing is
+#: `0.15 + 0.085 + 0.055` across and not `0.15 + 2 * 0.085` -- which
+#: `tech/sky130.py` records having cost a layout once by being read as
+#: all-round.
+NARROW_WIDTH = sky130.VIA1_SIDE + sky130.VIA1_METAL2_ENCLOSURE + sky130.VIA1_METAL2_ENCLOSURE_MIN
+
+
+def _single_finger(top, bars, origin, rectangle) -> dict:
+    """Bring a one-finger device's two diffusions out to the rail heights.
+
+    There is nothing to parallel here -- one drain, one source -- but both
+    still have to leave the device, and this is the tightest geometry in
+    the block: a single-finger cell draws its two diffusions **0.44 um**
+    apart where a multi-finger one uses 0.48. Two 0.32 um stubs on that
+    pitch sit 0.12 apart against met2.2's 0.14, which is exactly the four
+    error pairs the four single-finger devices produced.
+
+    What makes it fit is the asymmetry of the enclosure rule. A stub
+    `NARROW_WIDTH` across is legal if the 0.085 edge is one side and the
+    0.055 edge the other, so pointing each stub's narrow side at its
+    neighbour leaves `0.44 - 0.26 = 0.18` between them -- clear of 0.14 by
+    a margin rather than by a hundredth, which is what simply narrowing
+    both to 0.29 symmetrically would have left.
+    """
+    drain_y, source_y = outside_rail_offsets(bars)
+    wide = sky130.VIA1_SIDE / 2 + sky130.VIA1_METAL2_ENCLOSURE
+    narrow = sky130.VIA1_SIDE / 2 + sky130.VIA1_METAL2_ENCLOSURE_MIN
+    side = sky130.VIA1_SIDE / 2
+    pad = sky130.via1_landing() / 2
+    rails = {}
+    # bars are sorted left to right, so the drain's neighbour is on its
+    # right and the source's on its left.
+    for name, bar, offset, facing in (
+        ("drain", bars[0], drain_y, +1),
+        ("source", bars[1], source_y, -1),
+    ):
+        x = origin[0] + bar[0]
+        y = origin[1] + offset
+        via_y = origin[1] + (bar[1] + bar[2]) / 2
+        lo_x, hi_x = (x - wide, x + narrow) if facing > 0 else (x - narrow, x + wide)
+        rectangle(
+            top,
+            (x - pad, origin[1] + bar[1]),
+            (x + pad, origin[1] + bar[2]),
+            sky130.METAL1_GDS,
+        )
+        rectangle(top, (x - side, via_y - side), (x + side, via_y + side), sky130.VIA1_GDS)
+        lo, hi = sorted((via_y, y))
+        rectangle(top, (lo_x, lo - RAIL_WIDTH / 2), (hi_x, hi + RAIL_WIDTH / 2), sky130.METAL2_GDS)
+        rails[name] = {"y": y, "x": (x, x), "bars": 1}
     return rails
