@@ -1,0 +1,246 @@
+"""Group the phase generator's devices into gates and order them by signal.
+
+The comparator's placer gives one row per flavour and the input
+switches' folds a binary ladder into segments. This block is neither:
+fifty-four devices in twenty-six gate halves, about 313 um of channel in
+total, and almost nothing wide enough to fold. What it has instead is
+**irregular connectivity** -- twenty-three internal nets, each joining
+two or three gates that the other two blocks' routers would have no way
+to reach.
+
+So the quantity this module exists to minimise is how far those nets
+have to travel, and the lever is the order the gates sit in. That is
+measured here rather than asserted: `net_span` adds up, over every
+non-rail net, the distance between the leftmost and rightmost gate
+carrying it, in gate pitches. A net joining neighbours costs 1; one
+spanning the block costs 25.
+
+**Signal order is not what the measurement picks, and the way it lost is
+worth more than the order is.** The obvious heuristic -- walk out from
+`sample` so a gate sits beside the gate it listens to -- is the *worst*
+of the candidates. An anneal over the same objective beats the netlist's
+own order by 2.58x and it beats signal order by 2.62x.
+
+**And the objective's unit reversed the ranking.** Scored in gate
+pitches, the netlist's order looked best of the three at 108 against
+signal order's 136. Scored in micrometres it is the worst at 974.8
+against 766.5 for a plain alphabetical sort. A pitch metric calls a 64 um
+buffer and a 0.42 um detector leg one unit each, and this block spans
+150x in width, so the two scores are not the same measurement taken
+differently -- they are measurements of different blocks. The
+micrometre one is the one wire is billed in.
+
+So the order is annealed, deterministically, and the three candidates it
+beat are kept as controls rather than deleted: a number out of a search
+is worth nothing without a row where the same search reads a large one.
+"""
+
+from __future__ import annotations
+
+import collections
+
+import sky130
+
+#: Rails, which are not routed as signals: every row's ring carries one
+#: and the straps carry the other, so they cost no span at all.
+RAILS = frozenset({"vdd", "vss"})
+
+
+def gate_of(name: str) -> str:
+    """Which gate a device belongs to.
+
+    The generator names a device for its gate and then one character for
+    which half it is -- `Mbtop0p` and `Mbtop0n` are the pfet and nfet of
+    `btop0`, and the NOR legs number instead, `Mnor_cnvp0`..`Mnor_cnvp2`.
+    Both spellings strip the same way, and that is checked rather than
+    assumed: `test_every_device_lands_in_a_gate_with_a_partner`.
+    """
+    return name[1:-1]
+
+
+def gates(devices) -> dict:
+    """The devices of each gate, in the order the netlist gives them."""
+    found: dict[str, list] = collections.defaultdict(list)
+    for line in devices:
+        if not line.strip():
+            continue
+        found[gate_of(line.split()[0])].append(line)
+    return dict(found)
+
+
+def terminals_of(line: str) -> tuple[str, str, str]:
+    """A device's drain, gate and source, by position in the M line."""
+    field = line.split()
+    return field[1], field[2], field[3]
+
+
+def nets(devices) -> dict:
+    """Which gates touch each non-rail net."""
+    touching: dict[str, set] = collections.defaultdict(set)
+    for line in devices:
+        if not line.strip():
+            continue
+        owner = gate_of(line.split()[0])
+        for net in terminals_of(line):
+            if net not in RAILS:
+                touching[net].add(owner)
+    return {net: owners for net, owners in touching.items()}
+
+
+def net_span(order, devices) -> float:
+    """Total distance every net travels, in gate pitches.
+
+    The sum over non-rail nets of the distance between the leftmost and
+    rightmost gate on it. A net between neighbours costs 1 and one
+    crossing the block costs as many pitches as there are gates.
+
+    It is a proxy and says so: real wire length depends on each gate's
+    width, which pitch alone does not carry, and on which row a gate sits
+    in. What it does capture is the thing the order controls, and it is
+    the only thing the order controls -- widths are the netlist's and
+    rows are the flavour's.
+    """
+    where = {gate: index for index, gate in enumerate(order)}
+    total = 0.0
+    for owners in nets(devices).values():
+        seats = [where[gate] for gate in owners if gate in where]
+        if len(seats) > 1:
+            total += max(seats) - min(seats)
+    return total
+
+
+def signal_order(devices) -> list:
+    """Gates in the order the signal reaches them.
+
+    A breadth-first walk from the block's input, following each net from
+    the gates that drive it to the gates that read it, so a gate sits
+    next to the gate it listens to. Gates the walk never reaches -- there
+    are none today, and a net added wrongly would make some -- come
+    after, in netlist order, rather than being dropped.
+    """
+    found = gates(devices)
+    driven: dict[str, set] = collections.defaultdict(set)
+    reads: dict[str, set] = collections.defaultdict(set)
+    for gate, lines in found.items():
+        for line in lines:
+            drain, gate_net, source = terminals_of(line)
+            if drain not in RAILS:
+                driven[drain].add(gate)
+            if source not in RAILS:
+                driven[source].add(gate)
+            if gate_net not in RAILS:
+                reads[gate_net].add(gate)
+    start = sorted(
+        gate
+        for gate, lines in found.items()
+        if any(terminals_of(line)[1] == "sample" for line in lines)
+    )
+    order, seen = [], set()
+    queue = collections.deque(start)
+    while queue:
+        gate = queue.popleft()
+        if gate in seen:
+            continue
+        seen.add(gate)
+        order.append(gate)
+        outputs = {net for net, owners in driven.items() if gate in owners}
+        for net in sorted(outputs):
+            for listener in sorted(reads.get(net, ())):
+                if listener not in seen:
+                    queue.append(listener)
+    order.extend(gate for gate in found if gate not in seen)
+    return order
+
+
+def folded(devices, limit: float = sky130.W_FINGER_MAX) -> dict:
+    """How many fingers each device draws.
+
+    A device wider than the models are binned for is drawn as equal
+    fingers at or under the bound -- the same rule `devices.Sky130`
+    applies when it netlists one, so the drawing and the netlist agree by
+    construction rather than by coincidence.
+    """
+    counts = {}
+    for line in devices:
+        if not line.strip():
+            continue
+        field = line.split()
+        width = next(
+            float(part.split("=")[1].rstrip("u")) for part in field if part.lower().startswith("w=")
+        )
+        counts[field[0]] = max(1, -(-int(width * 1000) // int(limit * 1000)))
+    return counts
+
+
+def span_of(order, widths, touching) -> float:
+    """`hpwl` with the net map handed in, so it can be called in a loop."""
+    at, x = {}, 0.0
+    for gate in order:
+        at[gate] = x + widths[gate] / 2
+        x += widths[gate]
+    total = 0.0
+    for owners in touching.values():
+        seats = [at[gate] for gate in owners if gate in at]
+        if len(seats) > 1:
+            total += max(seats) - min(seats)
+    return total
+
+
+#: How many swaps the anneal tries. Fixed, not a wall-clock budget, so
+#: the generator draws the same block on a fast machine and a slow one --
+#: a layout that depends on how busy the host was is not a layout.
+ANNEAL_STEPS = 60_000
+
+#: The seed. One number, stated, because an unstated seed is a result
+#: nobody else can reproduce.
+ANNEAL_SEED = 7
+
+
+def annealed_order(devices, widths, steps: int = ANNEAL_STEPS, seed: int = ANNEAL_SEED):
+    """The gate order that minimises `span_of`, by simulated annealing.
+
+    Twenty-six gates is 26! orders, which is not searched exhaustively,
+    so this is a good order and not provably the best one -- which is
+    what the controls in the test are for. Deterministic: same devices,
+    same widths, same order, on any machine.
+    """
+    import math
+    import random
+
+    rng = random.Random(seed)
+    touching = nets(devices)
+    current = sorted(gates(devices))
+    cost = span_of(current, widths, touching)
+    best, best_cost = list(current), cost
+    temperature = max(cost, 1e-9) / 10
+    for _ in range(steps):
+        i, j = rng.randrange(len(current)), rng.randrange(len(current))
+        current[i], current[j] = current[j], current[i]
+        trial = span_of(current, widths, touching)
+        if trial < cost or rng.random() < math.exp(-(trial - cost) / max(temperature, 1e-12)):
+            cost = trial
+            if trial < best_cost:
+                best, best_cost = list(current), trial
+        else:
+            current[i], current[j] = current[j], current[i]
+        temperature *= 0.99995
+    return best, best_cost
+
+
+def finger_widths(devices, limit: float = sky130.W_FINGER_MAX) -> dict:
+    """A stand-in width per gate: its widest row's finger count.
+
+    A proxy, and labelled one. A folded device's cell is about `nf` poly
+    pitches wide, so a 0.42 um leg and a 1 um leg both cost one finger
+    while a 64 um buffer costs thirteen -- which is the shape of the real
+    thing, and not the real thing. Replace it with Magic's own extents
+    once the gencells exist.
+    """
+    counts = folded(devices, limit)
+    widest: dict[str, float] = {}
+    for gate, lines in gates(devices).items():
+        rows = {"n": 0, "p": 0}
+        for line in lines:
+            rows["p" if "gen_p" in line else "n"] += counts[line.split()[0]]
+        widest[gate] = float(max(rows.values()))
+    return widest

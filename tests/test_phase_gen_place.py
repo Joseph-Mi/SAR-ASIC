@@ -1,0 +1,94 @@
+"""The phase generator's gate order, and that it was chosen by measuring.
+
+In `tests/` and not `layout/tests/` because it reads `analog`, which is
+`sim`, and `tests/test_layers.py` allows `layout` only `tech`,
+`reference` and `model`. A cross-layer test belongs to neither layer.
+"""
+
+from __future__ import annotations
+
+import analog
+import phase_gen_place
+
+
+def devices() -> list:
+    return [line for line in analog.generator_devices() if line.strip()]
+
+
+def test_every_device_lands_in_a_gate_with_a_partner() -> None:
+    """Twenty-six gates, and not one of them half a gate.
+
+    `gate_of` strips the last character of a device's name, which is `p`
+    or `n` on a buffer and a leg number on a NOR. Both spellings have to
+    strip the same way, and a device whose name did not follow either
+    would land in a gate of its own -- a gate of one, which is the shape
+    this asserts against rather than against a count, so adding a gate
+    does not fail it.
+    """
+    found = phase_gen_place.gates(devices())
+    assert sum(len(lines) for lines in found.values()) == len(devices())
+    lonely = {gate: lines for gate, lines in found.items() if len(lines) < 2}
+    assert not lonely, (
+        f"gates with a single device: {sorted(lonely)} -- `gate_of` did not "
+        "strip these names the way it strips the others"
+    )
+
+
+def test_the_order_holds_every_gate_exactly_once() -> None:
+    """A permutation, which an anneal that drops a gate would not be."""
+    found = phase_gen_place.gates(devices())
+    order, _ = phase_gen_place.annealed_order(devices(), phase_gen_place.finger_widths(devices()))
+    assert sorted(order) == sorted(found)
+    assert len(order) == len(set(order))
+
+
+def test_the_order_is_the_same_on_every_machine() -> None:
+    """Deterministic, which a wall-clock budget would not be.
+
+    `ANNEAL_STEPS` is a step count and `ANNEAL_SEED` is stated, because a
+    layout that depends on how busy the host was is not a layout, and a
+    result from an unstated seed is one nobody else can reproduce.
+    """
+    widths = phase_gen_place.finger_widths(devices())
+    first, cost = phase_gen_place.annealed_order(devices(), widths)
+    second, again = phase_gen_place.annealed_order(devices(), widths)
+    assert first == second
+    assert cost == again
+
+
+def test_the_order_beats_the_three_it_was_measured_against() -> None:
+    """The controls, kept because a search's number needs a large one.
+
+    Two things this records that the module's prose cannot prove on its
+    own. **Signal order loses** -- walking out from `sample` so a gate
+    sits beside the gate it listens to is the obvious heuristic and it is
+    the worst of the candidates, which is why the order is annealed
+    rather than sorted. And **the margin is real**: a bounded search
+    reporting a small improvement over its start is indistinguishable
+    from a search that did nothing, so the bar here is a factor and not
+    an epsilon.
+    """
+    found = phase_gen_place.gates(devices())
+    widths = phase_gen_place.finger_widths(devices())
+    touching = phase_gen_place.nets(devices())
+    order, cost = phase_gen_place.annealed_order(devices(), widths)
+    controls = {
+        "netlist": list(found),
+        "alphabetical": sorted(found),
+        "signal": phase_gen_place.signal_order(devices()),
+    }
+    scores = {
+        name: phase_gen_place.span_of(candidate, widths, touching)
+        for name, candidate in controls.items()
+    }
+    assert cost == phase_gen_place.span_of(order, widths, touching)
+    for name, score in scores.items():
+        assert score > 1.5 * cost, (
+            f"the anneal beats {name} by only {score / cost:.2f}x "
+            f"({score:.1f} against {cost:.1f}); a search that barely beats "
+            "its own starting point has not been shown to be searching"
+        )
+    assert scores["signal"] > scores["netlist"], (
+        "signal order is recorded as the heuristic that loses; if it has "
+        "started winning, the finding in the module docstring is stale"
+    )
