@@ -1,0 +1,26 @@
+# trunk parasitic per branch, both placements, cthresh=0.01 fF
+# mim_unit=9.2450 fF  array_place.py sha256[:16]=8580a36861fab776
+# a branch's weight is C_k = units*mim_unit + par_fF
+   placement  branch  units     par_fF  par_per_unit_fF
+ interleaved      b9    512   192.3700           0.3757
+ interleaved      b8    256   101.2200           0.3954
+ interleaved      b7    128    49.4297           0.3862
+ interleaved      b6     64    26.2836           0.4107
+ interleaved      b5     32    16.0666           0.5021
+ interleaved      b4     16     8.3191           0.5199
+ interleaved      b3      8     4.1838           0.5230
+ interleaved      b2      4     3.3186           0.8297
+ interleaved      b1      2     1.4480           0.7240
+ interleaved      b0      1     0.8568           0.8568
+ interleaved      bd      1     0.2495           0.2495
+     grouped      b9    512   186.9100           0.3651
+     grouped      b8    256    93.7906           0.3664
+     grouped      b7    128    45.6178           0.3564
+     grouped      b6     64    22.6057           0.3532
+     grouped      b5     32    11.1829           0.3495
+     grouped      b4     16     5.7407           0.3588
+     grouped      b3      8     3.0392           0.3799
+     grouped      b2      4     1.9497           0.4874
+     grouped      b1      2     1.2119           0.6059
+     grouped      b0      1     0.8340           0.8340
+     grouped      bd      1     0.2495           0.2495
