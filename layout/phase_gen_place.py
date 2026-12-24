@@ -309,7 +309,23 @@ def finger_widths(devices, limit: float = sky130.W_FINGER_MAX) -> dict:
 #: It costs 26 gaps times 0.38 um, which is 9.88 um of width on a block
 #: that has 271 um of strip spare. Spacing rules are a floor here and
 #: not the answer.
+#: Metal3's own requirement on the gap, **measured**, because it
+#: cannot be derived without assuming where a cell puts its bars.
+#:
+#: Every signal rail carries a riser up to metal3, and that riser's x
+#: is not free: a two-bar device's drain rail spans one bar *centre*,
+#: so `rail["x"]` is a point and the pad can only go there. A gate
+#: landing therefore sits between two fixed risers, 0.02 um away in y,
+#: and all three pads are 0.37 um wide and want 0.300 between them.
+#: At the metal2 figure, 21 pairs were short by up to 0.075 um -- so
+#: metal3 asks 0.150 more than metal2 does, and this is that figure
+#: rather than an argument for it. `test_no_two_landings_crowd_on_
+#: metal3` is what holds it: it fails if the number moves or if a
+#: future cell puts its bars somewhere new.
+METAL3_CROWDING = 0.800
+
 GATE_GAP = max(
+    METAL3_CROWDING,
     sky130.VIA1_SIDE + 2 * sky130.VIA1_METAL1_ENCLOSURE_ADJACENT + 2 * sky130.METAL1_SPACING,
     sky130.VIA2_SIDE + 2 * sky130.VIA2_METAL2_ENCLOSURE_ADJACENT + 2 * sky130.METAL2_SPACING,
     sky130.DIFFTAP_SPACING,

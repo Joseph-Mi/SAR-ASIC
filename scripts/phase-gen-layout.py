@@ -276,6 +276,12 @@ def main() -> int:
     )
     print(f"  supplies: {len(tied)} rails dropped onto a ring")
 
+    # The 58 signal rails come up to metal3 too, so every terminal of
+    # every net is on one layer before anything tries to join them.
+    signals = phase_gen_route.signal_rails(body, placed)
+    risen = phase_gen_route.reach_rails(written, placed, strapped, signals, array_bottom.rectangle)
+    print(f"  signals: {len(risen)} rails raised to metal3")
+
     library.write_gds(str(OUT))
     print(f"  wrote {OUT}")
 

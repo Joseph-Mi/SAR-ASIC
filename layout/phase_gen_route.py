@@ -327,3 +327,76 @@ def tie_supplies(top, placed, strapped, drawn, carried, rectangle=_rectangle):
         rectangle(top, (x - pad, edge - pad), (x + pad, edge + pad), sky130.METAL1_GDS)
         tied[(name, which)] = (net, x, edge)
     return tied
+
+
+def signal_rails(devices, placed) -> dict:
+    """Which of each device's rails carry a net rather than a supply.
+
+    The complement of `supply_rails`, and worth having separately
+    because a device can have both -- four of this block's fingers have
+    a signal on each side -- so neither list is the other's negation
+    per device.
+    """
+    import phase_gen_place
+
+    carried = {}
+    for line in devices:
+        if not line.strip():
+            continue
+        name = phase_gen_place.device_name(line)
+        if name not in placed:
+            continue
+        drain, _gate, source = phase_gen_place.terminals_of(line)
+        for which, net in (("drain", drain), ("source", source)):
+            if net not in phase_gen_place.RAILS:
+                carried[(name, which)] = net
+    return carried
+
+
+def min_area_half_height(half_width: float, area: float) -> float:
+    """Half the height a pad needs to clear a minimum-**area** rule.
+
+    Snapped up to the grid, because an area divided by a width lands
+    between grid points, and rounded *down* a pad fails the rule it was
+    grown for by a hair -- which is how 54 landings failed `m3.6` while
+    looking right.
+    """
+    import math
+
+    import sky130
+
+    grown = math.ceil(area / (2 * half_width) / sky130.LAYOUT_GRID) * sky130.LAYOUT_GRID / 2
+    return max(half_width, grown)
+
+
+def reach_rails(top, placed, strapped, carried, rectangle=_rectangle):
+    """Bring every signal rail up to metal3, where the nets are carried.
+
+    A via2 and a pad on the rail itself, at the middle of its span: the
+    rail is already a conductor the whole way along, so there is no
+    reason to reach for an end, and the middle is furthest from the
+    gate landings that sit in the gaps either side.
+
+    The pad is grown in y for `m3.6`, which is an area rule. Growing it
+    in y rather than x is what keeps it clear of those gate landings,
+    since metal3 above and below a rail is empty and metal3 beside it
+    is not.
+    """
+    import sky130
+
+    v2 = sky130.VIA2_SIDE / 2
+    half2 = (sky130.VIA2_SIDE + 2 * sky130.VIA2_METAL2_ENCLOSURE_ADJACENT) / 2
+    half3 = (sky130.VIA2_SIDE + 2 * sky130.VIA2_METAL3_ENCLOSURE_ADJACENT) / 2
+    tall = min_area_half_height(half3, sky130.METAL3_MIN_AREA)
+    reached = {}
+    for (name, which), net in sorted(carried.items()):
+        rail = strapped.get(name, {}).get(which)
+        if rail is None:
+            continue
+        x = (rail["x"][0] + rail["x"][1]) / 2
+        y = rail["y"]
+        rectangle(top, (x - half2, y - half2), (x + half2, y + half2), sky130.METAL2_GDS)
+        rectangle(top, (x - v2, y - v2), (x + v2, y + v2), sky130.VIA2_GDS)
+        rectangle(top, (x - half3, y - tall), (x + half3, y + tall), sky130.METAL3_GDS)
+        reached[(name, which)] = (net, x, y)
+    return reached
