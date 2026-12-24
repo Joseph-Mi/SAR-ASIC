@@ -42,10 +42,17 @@ sys.path.insert(0, "sim/tests")
 
 #: The extraction this reads its loads from, written by
 #: `make pex-phase-gen`. Required by the guard and not merely assumed:
-#: without it `phase_gen_pex.body` raises, so the test would ERROR
+#: without it `pex_table.body` raises, so the test would ERROR
 #: where it should skip, which is how an absent prerequisite comes to
 #: look like a defect.
-EXTRACTION = pathlib.Path("build/phasegen/pex/phase_gen.pex.spice")
+import sys
+
+sys.path.insert(0, "studies")
+
+import pex_table  # noqa: E402
+
+BLOCK = pex_table.BLOCKS["phase_gen"]
+EXTRACTION = BLOCK.netlist
 
 needs_ngspice = pytest.mark.skipif(
     shutil.which("ngspice") is None or not EXTRACTION.exists(),
@@ -86,9 +93,7 @@ CONTROL_FACTOR = 1.5
 
 
 def _measured_loads():
-    import phase_gen_pex
-
-    per_net, _pairs = phase_gen_pex.capacitances(phase_gen_pex.body())
+    per_net, _pairs = pex_table.capacitances(pex_table.body(BLOCK.netlist, BLOCK.name))
     return {knob: per_net[net] * 1e-15 for net, knob in LOADED.items()}
 
 

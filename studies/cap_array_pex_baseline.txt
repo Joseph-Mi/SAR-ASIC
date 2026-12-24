@@ -1,0 +1,35 @@
+capacitor array -- extracted capacitance, by net and by pair
+
+capacitors                      62
+total                  2108.652 fF
+worst_net              1000.238 fF   b9
+worst_pair              356.380 fF   b8 <-> b9
+
+control -- the rails, excluded from both figures above. A table
+that leaves something out has to show what it left out, or an
+exclusion cannot be told from an instrument blind to large numbers.
+b9 <-> vss              306.930 fF
+
+the ten largest signal nets (fF)
+  b9                      1000.238
+  b8                       922.681
+  b7                       472.234
+  top                      386.688
+  b6                       233.282
+  b5                        99.762
+  b4                        78.262
+  b1                        58.978
+  b2                        58.657
+  b3                        58.350
+
+the ten largest signal pairs (fF)
+  b8              b9                 356.380
+  b9              top                192.120
+  b7              b8                 176.400
+  b8              top                 98.441
+  b7              b9                  75.230
+  b6              b7                  51.038
+  b7              top                 47.497
+  b6              b9                  36.913
+  b6              b8                  36.819
+  b0              b1                  26.126
