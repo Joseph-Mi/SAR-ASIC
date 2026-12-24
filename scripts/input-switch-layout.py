@@ -176,7 +176,25 @@ def main() -> int:
     # the rule twice however it is wired, and the far pad has to grow even
     # though no net reaches it, because the rule is about the shape. The
     # comparator already solves this; nothing here is new but the caller.
-    # The rings first: they are the body tie, and the unringed block breaks
+    # The straps first: a gencell's `nf` fingers are `nf` devices in
+    # SERIES until every even diffusion is tied together and every odd one
+    # is. That is not a DRC error -- nothing overlaps wrongly -- so the
+    # extraction is the only thing that can see it, which is why this lands
+    # with LVS and not with the geometry.
+    import array_bottom
+    import device_strap
+
+    strapped = {}
+    for name, (_row, _x) in placed.items():
+        strapped[name] = device_strap.strap_outside(
+            written, library.cells[sizes[name][2]], arrived[name], array_bottom.rectangle
+        )
+    bars = sum(r["drain"]["bars"] + r["source"]["bars"] for r in strapped.values() if r)
+    single = sorted(name for name, r in strapped.items() if not r)
+    print(f"  straps: {len(strapped) - len(single)} segments, {bars} diffusion bars tied")
+    print(f"  single-finger, nothing to parallel: {single}")
+
+    # The rings: they are the body tie, and the unringed block breaks
     # nwell.4 and both latch-up rules 1108 times over.
     import input_switch_guard
 

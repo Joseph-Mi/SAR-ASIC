@@ -34,6 +34,7 @@ twice in one block because it binds in both directions.
 from __future__ import annotations
 
 import comparator_guard
+import device_strap
 import rings
 import sky130
 from array_bottom import rectangle
@@ -56,8 +57,14 @@ def flavour_of(row: str):
 
 
 def ring_allowance(row: str) -> float:
-    """How far the ring reaches past its row's devices, one side, um."""
-    return comparator_guard.CLEARANCE + flavour_of(row).width
+    """How far the ring reaches past its row's devices, one side, um.
+
+    The strap rails sit *outside* the devices -- the nfet unit is 0.5 um
+    and two stacked rails need 0.78 -- so the ring has to clear the rails
+    and not merely the devices, or it is drawn through its own row's
+    metal2.
+    """
+    return device_strap.outside_reach() + comparator_guard.CLEARANCE + flavour_of(row).width
 
 
 #: What must separate two neighbouring rings of each flavour.

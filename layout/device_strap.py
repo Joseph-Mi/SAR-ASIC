@@ -151,3 +151,89 @@ def strap(top, cell, origin, rectangle) -> dict:
             rectangle(top, (x - side, y - side), (x + side, y + side), sky130.VIA1_GDS)
         rails[name] = {"y": y, "x": (min(xs), max(xs)), "bars": len(mine)}
     return rails
+
+
+#: Clear space between a device's own metal1 and an outside rail's metal2.
+#: They are different layers, so this is not a spacing rule -- it is room
+#: for the stub's own via landing to sit clear of the device edge.
+OUTSIDE_GAP = sky130.METAL2_SPACING
+
+
+def outside_rail_offsets(bars) -> tuple[float, float]:
+    """Where the two rails sit when they cannot sit on the device.
+
+    `rail_heights` puts both rails inside the finger and refuses when the
+    finger is too short -- which it is for anything at or below about
+    0.78 um, and the input switches' nfet unit is 0.5. So the rails go
+    above and below instead, and the finger's height stops being a
+    constraint on strapping at all.
+
+    Returned as offsets from the device's own origin, drain first, matching
+    `rail_heights` so a caller can swap one for the other.
+    """
+    low = max(bar[1] for bar in bars)
+    high = min(bar[2] for bar in bars)
+    reach = RAIL_WIDTH / 2 + OUTSIDE_GAP
+    return high + reach, low - reach
+
+
+def outside_reach() -> float:
+    """How far past the device the rails and their stubs extend, one side."""
+    return RAIL_WIDTH + OUTSIDE_GAP
+
+
+def strap_outside(top, cell, origin, rectangle) -> dict:
+    """Parallel a device's fingers with the rails above and below it.
+
+    One via per bar as `strap` does, but the metal2 runs *out* of the
+    device to its rail instead of along it: even bars stub up, odd bars
+    stub down. Two neighbouring stubs of opposite parity sit a bar pitch
+    apart -- 0.48 um, 0.16 of it clear between 0.32 um stubs, against
+    metal2's 0.14 -- so the two rails never meet, which is the one way this
+    can go wrong and the way the comparator's capacitor straps went wrong:
+    metal2 is one layer and a crossing is a short that no DRC deck reports.
+    """
+    bars = diffusion_bars(cell)
+    if len(bars) < 2:
+        raise ValueError(f"{len(bars)} diffusion bars: this is not a fingered device")
+    if len(bars) == 2:
+        # One finger: one drain, one source, nothing in parallel to tie.
+        # Strapping it anyway is not merely wasted -- a single-finger cell
+        # draws its two diffusions 0.44 um apart where a multi-finger one
+        # uses 0.48, and a metal2 stub cannot be narrower than 0.32 because
+        # via1 wants 0.085 of enclosure, so the two stubs would sit 0.12
+        # apart against met2.2's 0.14. Measured: exactly the four
+        # single-finger devices in the input switch block, four error pairs.
+        # That a bare nf=1 device needs no strap is not an assumption --
+        # the top switch is one and it already passes LVS.
+        return {}
+    drain_y, source_y = outside_rail_offsets(bars)
+    half = RAIL_WIDTH / 2
+    side = sky130.VIA1_SIDE / 2
+    pad = sky130.via1_landing() / 2
+    rails = {}
+    for name, offset, parity in (("drain", drain_y, 0), ("source", source_y, 1)):
+        mine = [bar for i, bar in enumerate(bars) if i % 2 == parity]
+        if not mine:
+            raise ValueError(f"no bars of parity {parity}: nothing to tie to {name}")
+        xs = [origin[0] + bar[0] for bar in mine]
+        y = origin[1] + offset
+        rectangle(top, (min(xs) - half, y - half), (max(xs) + half, y + half), sky130.METAL2_GDS)
+        for x, bar in zip(xs, mine, strict=True):
+            # The via lands at the bar's own middle, which is the only place
+            # the metal1 it needs exists; the stub then carries metal2 from
+            # there out to the rail.
+            via_y = origin[1] + (bar[1] + bar[2]) / 2
+            rectangle(
+                top,
+                (x - pad, origin[1] + bar[1]),
+                (x + pad, origin[1] + bar[2]),
+                sky130.METAL1_GDS,
+            )
+            rectangle(top, (x - side, via_y - side), (x + side, via_y + side), sky130.VIA1_GDS)
+            lo, hi = sorted((via_y, y))
+            rectangle(top, (x - half, lo - half), (x + half, hi + half), sky130.METAL2_GDS)
+        rails[name] = {"y": y, "x": (min(xs), max(xs)), "bars": len(mine)}
+    if abs(rails["drain"]["y"] - rails["source"]["y"]) < RAIL_WIDTH + RAIL_GAP:
+        raise ValueError("the two outside rails are closer than they may be drawn")
+    return rails
