@@ -28,4 +28,5 @@ known-first-party = ["tb_common", "sar", "metrics", "mismatch", "yield_study", "
     "phase_gen_pex",
     "test_sampling_phases",
     "floorplan",
+    "plan",
 ]

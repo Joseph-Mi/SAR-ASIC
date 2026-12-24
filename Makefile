@@ -672,6 +672,20 @@ lvs-top-switch: top-switch-layout
 .PHONY: top-switch-layout drc-top-switch lvs-top-switch
 
 
+## harden: place and route the digital macro at the committed die height
+##
+## Regenerates the pin template before running, so the committed `pins_*.def`
+## can never drift from `make_template.py` without this target saying so.
+## DIGITAL_HEIGHT overrides the committed 70 um; the measured table of what
+## closes at every height is `hdl/openlane/height_baseline.txt`.
+harden: DIGITAL_HEIGHT ?= 70
+harden:
+	@$(PYTHON) hdl/openlane/make_template.py $(DIGITAL_HEIGHT) \
+	    hdl/openlane/pins_$(DIGITAL_HEIGHT).def
+	@cd hdl/openlane && librelane config.json
+
+.PHONY: harden
+
 ## check-layout: validate exactly LAYOUT, without generating or modifying it
 check-layout:
 	@test -n "$(LAYOUT)" || { echo 'set LAYOUT to the saved GDS file to check'; exit 1; }

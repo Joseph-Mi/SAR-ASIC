@@ -1,0 +1,47 @@
+{
+  "DESIGN_NAME": "sar_top",
+  "VERILOG_FILES": [
+    "dir::../rtl/sar_fsm.v",
+    "dir::../rtl/sar_readout.v",
+    "dir::../rtl/sar_regfile.v",
+    "dir::../rtl/sar_spi.v",
+    "dir::../rtl/sar_start.v",
+    "dir::../rtl/sar_tick.v",
+    "dir::../rtl/sar_top.v",
+    "dir::../rtl/sync2.v"
+  ],
+  "CLOCK_PORT": "clk",
+  "CLOCK_PERIOD": 50,
+  "FP_SIZING": "absolute",
+  "DIE_AREA": [
+    0,
+    0,
+    334.88,
+    70.0
+  ],
+  "CORE_AREA": [
+    6.0,
+    6.0,
+    328.88,
+    63.120000000000005
+  ],
+  "FP_DEF_TEMPLATE": "dir::pins_70.def",
+  "FP_TEMPLATE_MATCH_MODE": "strict",
+  "PDN_MULTILAYER": false,
+  "PDN_VERTICAL_LAYER": "met4",
+  "PDN_VWIDTH": 1.6,
+  "PDN_VPITCH": 153.6,
+  "PDN_VOFFSET": 16.32,
+  "PDN_VSPACING": 1.7,
+  "PDN_EXTEND_TO": "boundary",
+  "PDN_ENABLE_PINS": true,
+  "RT_MAX_LAYER": "met4",
+  "RUN_LINTER": false,
+  "RUN_KLAYOUT_DRC": true,
+  "RUN_MAGIC_DRC": true,
+  "pdk::sky130A": {
+    "STD_CELL_LIBRARY": "sky130_fd_sc_hd"
+  },
+  "PNR_SDC_FILE": "dir::../constraints/sar_top.sdc",
+  "SIGNOFF_SDC_FILE": "dir::../constraints/sar_top.sdc"
+}

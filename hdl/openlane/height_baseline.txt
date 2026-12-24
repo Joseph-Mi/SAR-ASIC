@@ -1,0 +1,54 @@
+Digital macro: die height against signoff, measured 2026-12-24.
+
+Ten compliant hardens of sar_top. "Compliant" means four things the platform
+requires and that a default LibreLane run does not give you:
+
+  * pins at the vendored template's own x, on met4, strict template match
+  * met4 vertical power stripes >= 1.2 um, spanning bottom-10 um to top-10 um
+  * no met5 anywhere -- the platform forbids it to the whole project, so
+    PDN_MULTILAYER must be false and RT_MAX_LAYER met4. A default run puts
+    two horizontal met5 straps in the PDN and is not submittable.
+  * PL_TARGET_DENSITY_PCT left UNSET, so the flow derives it per height from
+    the floorplan's own utilisation. Pinning it at 45, as the first recovered
+    config did, cannot be right at more than one die size.
+
+"closes" below = zero on all six signoff gates (Magic DRC, KLayout DRC,
+routing DRC, XOR, antenna, LVS) AND non-negative setup and hold.
+
+  height  util    setup ws  hold ws   core um2   verdict
+   80.00  60.9%    +26.699   +0.109    21020.2   closes
+   70.00  72.0%    +26.591   +0.115    17516.8   closes
+   67.00  74.6%    +26.635   +0.114    16641.0   closes
+   65.00  78.6%    +26.495   +0.118    15765.1   closes
+   63.00  84.8%    +26.422   +0.119    14889.3   closes
+   63.00w 84.4%    +26.287   +0.115    14889.3   closes   stripes 1.6 -> 3.2 um
+   62.00  84.9%    +26.301   +0.123    14889.3   closes
+   61.00  84.5%    +26.453   +0.123    14889.3   closes
+   60.96  84.2%    +26.274   +0.117    14889.3   closes   <- the floor
+   60.00    --          --       --         --   FAILS, GRT-0116 congestion
+   60.00r   --          --       --         --   FAILS, independent re-run
+
+THE FLOOR IS A ROW QUANTUM, NOT A CONTINUUM. The core is floor((H - 12)/2.72)
+rows of sky130_fd_sc_hd's 2.72 um site, so 60.96 = 12 + 18 x 2.72 is the
+smallest die holding 18 rows and it closes; 60 holds 17 and does not route.
+Heights 60.96 through 63.67 all give the identical 14889.3 um2 core, which is
+why four rows of this table agree to the decimal -- they are the same
+floorplan in different dies.
+
+THE 63.00w ROW IS A CONTROL. Stripe width doubled, positions unchanged,
+everything else identical. It closes with the same gate results at +2,083 um
+of extra routed wire, so the one free choice in the power plan does not move
+the answer at twice the copper. Keep it: a table of passes with no row that
+varies the instrument cannot say whether the instrument mattered.
+
+ALL ROWS ABOVE USED THE FLOW'S GENERIC FALLBACK SDC. The project SDC
+(hdl/constraints/sar_top.sdc) did not exist when they were taken, so their
+setup slack is against a blanket 33.442 fF on every output.
+
+  70.00  73.4%    +11.524   +0.118    17516.8   closes   <- COMMITTED, real SDC
+
+THE HONEST LOADS COST 15 ns OF SETUP SLACK, and that is the row to quote.
++26.591 was never margin this design had; it was margin the constraints
+invented. 70 um is the committed height: it closes with real constraints at
+73.4% utilisation and keeps three standard-cell rows over the floor, which is
+what RTL growth would eat. 61 um closes too and has one row.
