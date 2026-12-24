@@ -1,0 +1,19 @@
+top switch -- extracted capacitance, by net and by pair
+
+capacitors                       4
+total                     0.287 fF
+worst_net                 0.117 fF   vcm
+worst_pair                0.029 fF   top <-> vcm
+
+control -- the rails, excluded from both figures above. A table
+that leaves something out has to show what it left out, or an
+exclusion cannot be told from an instrument blind to large numbers.
+vcm <-> vss               0.087 fF
+
+the ten largest signal nets (fF)
+  vcm                        0.117
+  top                        0.117
+  phi_top                    0.083
+
+the ten largest signal pairs (fF)
+  top             vcm                  0.029

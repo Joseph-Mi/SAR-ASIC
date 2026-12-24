@@ -610,7 +610,16 @@ pex-phase-gen: phase-gen-layout
 ## 	worst_pair is what closer tracks cost, and a repack trades one for the
 ## 	other rather than simply winning.
 phase-gen-pex-table: pex-phase-gen
-	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):studies $(PYTHON) studies/phase_gen_pex.py
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):studies $(PYTHON) studies/pex_table.py phase_gen
+
+## pex-tables: rewrite the committed capacitance table of every block
+## 	that has been extracted. One reader for all five -- a block's identity
+## 	is a value in studies/pex_table.py BLOCKS and its netlist and baseline
+## 	paths are derived from it, so the two cannot disagree about which
+## 	block they describe. A block not yet extracted is reported and
+## 	skipped rather than silently omitted.
+pex-tables:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):studies $(PYTHON) studies/pex_table.py
 
 ## blocks: sweep block-interleave granularity, extracting every placement
 ## 	Writes studies/block_baseline.txt. Each point draws an array and runs
@@ -668,7 +677,7 @@ lvs-top-switch: top-switch-layout
 	@OUT=$(BUILD_DIR)/topsw/lvs GDS=$(BUILD_DIR)/layout/top_switch.gds PYTHON=$(PYTHON) sh scripts/top-switch-lvs.sh
 
 .PHONY: array-layout verify-layout drc-array lvs-array comparator-layout phase-gen-layout drc-phase-gen lvs-phase-gen lvs-input-switch
-.PHONY: drc-comparator lvs-comparator pex-comparator pex-array pex-top-switch pex-phase-gen phase-gen-pex-table
+.PHONY: drc-comparator lvs-comparator pex-comparator pex-array pex-top-switch pex-phase-gen phase-gen-pex-table pex-tables pex-input-switch
 .PHONY: top-switch-layout drc-top-switch lvs-top-switch
 
 
