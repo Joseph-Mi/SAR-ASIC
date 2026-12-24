@@ -66,6 +66,14 @@ def drc(path: pathlib.Path, top: str) -> tuple[int, list[str]]:
                 "select top cell",
                 "drc on",
                 "drc euclidean on",
+                # The style, and it is the whole check. Magic's default
+                # style omits the connectivity-dependent rules, so it
+                # reported 0 on a block carrying 1108 of them -- nwell.4
+                # and the two latch-up rules, which are exactly the rules a
+                # block without well taps breaks. `sak-drc.sh` uses the
+                # full style and disagreed, which is how this was found and
+                # is the standing lesson that one deck is never evidence.
+                "drc style drc(full)",
                 "drc check",
                 "drc catchup",
                 'puts "DRCTOTAL: [drc list count total]"',
@@ -168,6 +176,13 @@ def main() -> int:
     # the rule twice however it is wired, and the far pad has to grow even
     # though no net reaches it, because the rule is about the shape. The
     # comparator already solves this; nothing here is new but the caller.
+    # The rings first: they are the body tie, and the unringed block breaks
+    # nwell.4 and both latch-up rules 1108 times over.
+    import input_switch_guard
+
+    tied = input_switch_guard.add_rings(written, placed, arrived, sizes)
+    print(f"  rings: {len(tied)} rows, {sum(tied.values())} tap contacts")
+
     cells = {name: sizes[name][2] for name in placed}
     grown = comparator_route.pad_undersized(written, placed, arrived, library, cells, set())
     print(f"  metal1 pads grown for met1.6: {grown}")

@@ -58,6 +58,7 @@ from __future__ import annotations
 import dataclasses
 
 import comparator_layout
+import input_switch_guard as guard
 import sky130
 
 #: Fingers in one segment. A power of two, because every branch's `m` is
@@ -168,7 +169,12 @@ def pack(devices, sizes, row_width: float = ROW_WIDTH) -> tuple[dict, dict]:
         counts[kind] += 1
         baseline[key] = y
         tallest = max(sizes[name][1] for name in names)
-        y += tallest + 2 * comparator_layout.ROW_CLEARANCE + comparator_layout.ROW_GAP
+        # Room for this row's guard ring on both sides and for the next
+        # row's ring to clear it. Without the allowance the rings land on
+        # their own devices, and for the pfet rows the clearance is
+        # `nwell.2a` again -- the same 1.27 um that spaces the segments
+        # along a row, binding vertically too.
+        y += tallest + 2 * guard.ring_allowance(key) + guard.row_gap(key)
     # The row keys each segment was given, against the rows that got a
     # baseline -- not the segment names, which was the first version of
     # this check and compared two different kinds of string, so it fired on

@@ -9,13 +9,21 @@ recomputed outright, because they cost nothing.
 
 from __future__ import annotations
 
+import os
 import re
 
 import pytest
 
 import switch_study
 
-pytestmark = pytest.mark.needs_pdk
+#: Locally defined, like every other file here: `pytest.mark.needs_pdk` is
+#: an inert custom mark in a project that declares no markers, so it skips
+#: nothing and the tests fail instead on a runner without the process.
+needs_pdk = pytest.mark.skipif(
+    not os.environ.get("PDK_ROOT"),
+    reason="the sky130 parameters are read out of the PDK",
+)
+pytestmark = needs_pdk
 
 BASELINE = switch_study.BASELINE
 

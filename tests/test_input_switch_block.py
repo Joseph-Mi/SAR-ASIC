@@ -13,11 +13,23 @@ checked was this chip's.
 
 from __future__ import annotations
 
+import os
 import pathlib
+import shutil
 
 import pytest
 
-pytestmark = pytest.mark.needs_pdk
+#: A real skipif and not `pytest.mark.needs_pdk`, which is what this file
+#: said first. `pyproject.toml` declares no markers at all, so that spelling
+#: is an inert custom mark: it never skips, and on a runner with no PDK
+#: these tests raised `KeyError: 'PDK_ROOT'` instead. Every other file in
+#: the repository defines `needs_pdk` locally as a skipif, which is the
+#: pattern, and the warning pytest prints about an unknown mark was saying
+#: so in every run before this.
+needs_pdk = pytest.mark.skipif(
+    not (os.environ.get("PDK_ROOT") and shutil.which("magic")),
+    reason="Magic and the sky130 tech file are needed to measure a drawn device",
+)
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -95,6 +107,7 @@ def test_the_fold_costs_a_percent_of_junction(modules, real):
     assert after / before < 1.05, f"the fold costs {after / before:.3f}x in junction"
 
 
+@needs_pdk
 def test_the_real_cells_pack_inside_the_strip(modules, real):
     """The fit, against Magic's geometry rather than an assumed pitch.
 
@@ -117,6 +130,7 @@ def test_the_real_cells_pack_inside_the_strip(modules, real):
     assert height <= strip_h, f"{height:.2f} um tall against {strip_h:.2f}"
 
 
+@needs_pdk
 def test_folding_narrows_the_block_on_the_real_geometry(modules, real):
     """What the fold buys, since it is known not to be the fit.
 
