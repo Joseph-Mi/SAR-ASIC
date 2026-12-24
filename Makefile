@@ -580,6 +580,19 @@ pex-top-switch: top-switch-layout
 	@BLOCK=top_switch GDS=$(BUILD_DIR)/layout/top_switch.gds \
 	 OUT=$(BUILD_DIR)/topsw/pex sh scripts/comparator-pex.sh
 
+## pex-input-switch: extract the input switches' parasitics -- PEX_R=1 adds R
+## 	The drawn transmission-gate row, which is what the DAC switches will be
+## 	drawn as. Two things only an extraction can say, and both gate the DAC
+## 	switch block: what a folded binary row costs per branch in parasitic
+## 	load, and whether the junction the benches netlist is the junction the
+## 	layout has. `w_unit` is 0.5 um and `device_strap` needs 0.780 um of
+## 	diffusion, so the width this block is drawn at is the open question.
+pex-input-switch: input-switch-layout
+	@BLOCK=input_switches GDS=$(BUILD_DIR)/layout/input_switches.gds \
+	 OUT=$(BUILD_DIR)/insw/pex sh scripts/comparator-pex.sh
+
+.PHONY: pex-input-switch
+
 ## pex-phase-gen: extract the phase generator's parasitics -- PEX_R=1 adds R
 ## 	The baseline the repack milestone is measured against. DD-11's ordering
 ## 	is a race of 92-310 ps between two gate lines and every figure for it so

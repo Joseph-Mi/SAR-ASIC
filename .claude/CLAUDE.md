@@ -2010,6 +2010,18 @@ Delete each one when it is fixed.
   `FINGERS` and holds the junction ratio to it, so changing the drawing or
   letting this paragraph drift fails a gate.
 
+  **And for one group it is now measured against a real drawing rather than
+  against a construction.** The input switches are drawn -- folded into
+  segments of at most 64 fingers, which share a diffusion between
+  neighbours -- so the two sides of the ratio are both geometry that exists:
+  the benches netlist **890.88 um2** of junction and the layout carries
+  **455.01 um2**, a ratio of **1.9579x** and **435.87 um2** of excess. That
+  is the figure the group's old 1.9061x was reaching for, now taken against
+  the fold instead of against an assumed finger count, and
+  `test_the_benches_carry_about_twice_the_junction_the_block_is_drawn_with`
+  holds it -- the ratio had been sitting in a neighbouring docstring, quoted
+  and unasserted, which is how the last one went stale.
+
   **Leakage is now measured to be indifferent to it** (above), which was the
   one quantity the record had blamed on it. What has not been re-checked is
   everything the junction's *capacitance* feeds: the top plate's parasitic,
@@ -2309,14 +2321,56 @@ Delete each one when it is fixed.
   which was made a third time while scoping this block -- 4,898 um2 was quoted
   as a rectangle and is the sum of the two.
 
-  **Against the only density factor this project has measured, it is short by
-  about eight times.** The comparator is 865.6 um2 of block for 128.7 um2 of
-  device, a factor of 6.726 -- ties, ring, channel and routing. At that
-  factor the DAC block is roughly 30,000 um2, against 3,728.6. Reducing the
-  digital half from 130 um to 110 um would take the free region to 12,152
-  um2, which does not close it either. So this is not a floorplan split to
-  retune; the digital height stays at 130 um and the reserve stays in
-  reserve.
+  ~~**Against the only density factor this project has measured, it is short
+  by about eight times.**~~ The conclusion stands and every number in it was
+  wrong, which is worth separating. It said the block is 4,498 um2 of bare
+  device, that the comparator's 6.726x is "the only density factor this
+  project has measured", that the block therefore comes to roughly 30,000
+  um2, and that a 110 um digital half "does not close it either".
+
+  **The size was never the netlist's.** 4,095 fingers and 4,498 um2 appeared
+  in this file and nowhere else in the tree -- no test, no script, no
+  artifact -- which is the shape the junction finding below records twice.
+  Measured from the netlist the benches build: **2,437 fingers** and
+  **428.4 um2** of channel over **2,856 um** of channel width. The device
+  count beside them, 205 lines, is exactly right, so the figures were
+  computed over the right block and are still not its size. The control that
+  this is DD-18's block and not some other reading is that the widest device
+  present is 512.000 um, which is the MSB PMOS gate DD-18 names.
+
+  **And the comparator was the wrong block to scale from, which the project
+  can now say rather than suspect.** A binary switch row has been drawn since
+  #98: the input switches, 111.94 x 80.32 um for 1,536 um of channel. On the
+  comparator's own basis -- drawn area over bare channel area -- that row is
+  **39.0x** against the comparator's 6.7x, **5.8 times less dense**. A switch
+  row is mostly finger pitch and strapping; a matched block is mostly ring
+  and routing channel. So the factor the estimate used was the one that
+  flatters a switch block most, and "the only density factor this project has
+  measured" stopped being true two merges before it was read.
+
+  **Carried across properly, the lumped block still misses.** Two independent
+  metrics, and only two -- every device in both blocks is drawn at one gate
+  length, so per square micrometre of channel is per micrometre of width with
+  a constant folded in:
+
+      per finger                  4.390 um2/finger  ->  10,699 um2   2.9x short
+      per um of channel width      5.854 um2/um     ->  16,718 um2   4.5x short
+
+  against 3,728.6 um2 free. **So the finding holds: a lumped block does not
+  fit, and the distributed form DD-13 asks for is still undrawn.**
+
+  **What does not hold is that the split is settled.** The shortfall is 2.9x
+  to 4.5x and not 8x, and at a 110 um digital half -- 20 um of the ~50 um the
+  one successful harden left in reserve -- the free region is 12,152 um2,
+  which the per-finger metric fits and the per-width metric does not. The two
+  disagree, so whether that split would be enough is a judgement and not an
+  arithmetic result, and it is Joseph's. It is recorded here as live rather
+  than closed because the sentence that closed it was computed from a size the
+  block does not have, using a density from a block it is not like.
+
+  `tests/test_dac_switch_area.py` holds all of it -- the size from the
+  netlist, the two densities, the 512 um control, and the disagreement about
+  110 um, which fails if the metrics ever agree.
 
   **What is wrong is the lumped reading, and the layout this block wants is
   not the comparator's.** A compact block is what matching demands, and these
@@ -2331,15 +2385,41 @@ Delete each one when it is fixed.
   one density figure available says a lumped block does not fit, and that
   nobody has drawn the distributed one.
 
-  **And a construction question sits upstream of the area one.**
-  `layout/device_strap.py` needs `RAIL_WIDTH + RAIL_GAP` = 0.320 + 0.140 =
-  **0.780 um** of diffusion height and refuses anything narrower. `w_unit`
-  and `w_dac_n` are **0.5 um**, so 2,048 of the 4,095 switch fingers have no
-  drawable construction today. Widening the unit past 0.780 would fix that
-  *and* reduce the finger count for the same total width -- but it moves
-  every measured transistor figure in the repository, which is a DD-16-class
-  change and not a layout detail. Decide it with the fingering question the
-  leakage finding leaves open, at M7, from an extracted switch.
+  ~~**And a construction question sits upstream of the area one.**~~
+  Withdrawn, and it was stale rather than wrong when written. It said
+  `device_strap` needs **0.780 um** of diffusion height and refuses anything
+  narrower, so that at `w_unit` and `w_dac_n` of **0.5 um** "2,048 of the
+  4,095 switch fingers have no drawable construction today", and that
+  widening the unit -- a DD-16-class change moving every transistor figure in
+  the repository -- was the way out.
+
+  **A block in the tree already refutes it.** The input switches draw
+  **1,024 fingers at exactly 0.500 um** (22 of their 44 folded segments),
+  five decks clean, netgen matching uniquely, and now extracted. The floor
+  belongs to `strap` alone, which puts both rails *inside* the finger;
+  `strap_outside` arrived with that block and puts them above and below, so
+  -- in its own words -- "the finger's height stops being a constraint on
+  strapping at all". The DAC switches are netlisted at the same width as the
+  input switches and are drawable by the same route. Nothing here needs the
+  unit widened, and the width question is not upstream of the area one.
+
+  **Two details the withdrawn text also had wrong**, neither load-bearing and
+  both worth not repeating: the requirement is `2 * RAIL_WIDTH + RAIL_GAP`,
+  and `0.320 + 0.140` is 0.460 rather than the 0.780 it was equated to; and
+  the count was of netlisted fingers, where the block is drawn as folded
+  segments.
+
+  **Why it went stale is the reusable part, and it is this file's own
+  recurring shape.** The claim was prose about a constructor's precondition,
+  and no test stated that the width the switches are netlisted at has a
+  construction -- so `strap_outside` could be written, used on a thousand
+  fingers, and documented in its own docstring while this paragraph went on
+  saying the opposite, with nothing in the repository able to disagree.
+  `test_the_switch_unit_width_has_a_drawable_construction` is that test now,
+  with `test_the_outside_rails_leave_the_device_rather_than_shrinking_to_fit`
+  as the control that the *reach* is what gives way rather than the spacing;
+  mutation-checked both ways -- rails returned inside the device fails the
+  pair, and a parity split that drops the unported bar fails the first.
 
   Nothing on the sheet depends on any of this: the schematic is device for
   device and placement free, and the netlist it is held to has not moved.

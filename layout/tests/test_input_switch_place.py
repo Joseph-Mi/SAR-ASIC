@@ -114,6 +114,44 @@ def test_the_fold_only_costs_end_diffusions():
     assert after / before < 1.1, f"the fold costs {after / before:.3f}x in junction"
 
 
+def test_the_benches_carry_about_twice_the_junction_the_block_is_drawn_with():
+    """The open finding's figure, for the one block that is now drawn.
+
+    `devices.Sky130` splits a branch into `m` separate single-finger devices,
+    so every unit of channel brings its own source and drain. The drawing
+    folds those copies into fingers of one device, where neighbours share a
+    diffusion -- so the benches carry roughly twice the junction the layout
+    has, and the direction is that the benches are the pessimistic one.
+
+    The docstring above already quoted "the 1.97x that folding into fingers
+    buys" and nothing asserted it. That is the shape `.claude/CLAUDE.md`
+    records twice over -- a figure living in prose beside a block built some
+    other way -- so the quantity is measured here instead, from the PDK's own
+    expression for the junction.
+    """
+    found = block()
+    folded = place.fold(found)
+
+    def junction(w: float, nf: int) -> float:
+        g = sky130.mosfet(w=w, length=LENGTH, nf=nf)
+        return g["ad"] + g["as"]
+
+    bench = sum(junction(d.finger_width, 1) * d.drawn_fingers for d in found)
+    drawn = sum(junction(d.total_width, d.drawn_fingers) for d in folded)
+
+    assert drawn < bench, (
+        f"the drawing carries no less junction than the netlist ({drawn:.2f} "
+        f"against {bench:.2f} um2), so the fold shares no diffusion at all"
+    )
+    ratio = bench / drawn
+    assert 1.9 < ratio < 2.0, (
+        f"the benches carry {ratio:.4f}x the drawn junction, outside the band "
+        "this block has been measured in -- either the drawing or the "
+        "netlister changed construction and every transistor figure taken "
+        "through `devices.Sky130` moves with it"
+    )
+
+
 def test_a_pfet_row_spaces_its_wells_and_an_nfet_row_need_not():
     """`nwell.2a`, and the control that says the rule is the pfet's.
 

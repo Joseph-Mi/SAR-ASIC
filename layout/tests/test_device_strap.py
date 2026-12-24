@@ -110,3 +110,72 @@ def test_a_finger_too_short_for_two_rails_is_refused() -> None:
 def test_a_device_with_one_diffusion_is_not_fingered() -> None:
     with pytest.raises(ValueError, match="not a fingered device"):
         device_strap.strap(None, device(0), (0.0, 0.0), None)
+
+
+#: The width the DAC switches' unit is netlisted at, and the input switches'
+#: nfet unit with it (`analog.MosSwitches.w_unit`, `.w_dac_n`). Written here
+#: as the number rather than imported because what this pins is that *this*
+#: width has a construction, and importing it would let the two move together
+#: and still agree.
+NARROW_FINGER = 0.5
+
+
+def test_the_switch_unit_width_has_a_drawable_construction() -> None:
+    """Half a micrometre is under `strap`'s floor and is drawn anyway.
+
+    The record carried this the other way round for a while -- that 2,048 of
+    the DAC switches' fingers "have no drawable construction today", which was
+    true of `strap` alone and stopped being true when `strap_outside` arrived.
+    The input switch block draws 1,024 fingers at exactly this width, five
+    decks clean and matching uniquely, so the claim is refuted by a block in
+    the tree; this is the test that would have noticed.
+    """
+    bars = device_strap.diffusion_bars(device(4, NARROW_FINGER / 2))
+
+    # The floor is real, and it is `strap`'s alone.
+    with pytest.raises(ValueError, match="cannot hold two rails"):
+        device_strap.rail_heights(bars)
+
+    drawn = {}
+    rails = device_strap.strap_outside(
+        gdspy.Cell("narrow", exclude_from_current=True),
+        device(4, NARROW_FINGER / 2),
+        (0.0, 0.0),
+        lambda cell, lo, hi, layer: drawn.setdefault(layer, []).append((lo, hi)),
+    )
+    assert rails["drain"]["bars"] + rails["source"]["bars"] == len(bars), (
+        "the two rails do not account for every diffusion, so a finger is "
+        f"left out of the device: {rails}"
+    )
+    assert len(drawn[sky130.VIA1_GDS]) == len(bars), "every bar needs its own via1"
+
+    # The one way this can go wrong is the two rails meeting, which is a short
+    # no deck reports -- the same defect the comparator's capacitor straps had.
+    apart = abs(rails["drain"]["y"] - rails["source"]["y"])
+    assert apart >= device_strap.RAIL_WIDTH + device_strap.RAIL_GAP - 1e-9, (
+        f"the outside rails are {apart:.4f} um apart, closer than they may be drawn"
+    )
+
+
+def test_the_outside_rails_leave_the_device_rather_than_shrinking_to_fit() -> None:
+    """The control for the test above: it must be the *reach* that gives way.
+
+    If `outside_rail_offsets` ever came back inside the finger it would still
+    satisfy a spacing check between the two rails while being the construction
+    that cannot be drawn. So the rails are asserted to sit outside the bars,
+    and the margin is asserted to grow as the finger narrows -- the opposite
+    of what a fit-inside scheme does.
+    """
+    reaches = {}
+    for width in (NARROW_FINGER, 1.0, 4.0):
+        bars = device_strap.diffusion_bars(device(4, width / 2))
+        drain, source = device_strap.outside_rail_offsets(bars)
+        assert drain > width / 2 and source < -width / 2, (
+            f"a {width} um finger puts a rail inside the device: {drain}, {source}"
+        )
+        reaches[width] = abs(drain - source) - width
+
+    assert len(set(round(r, 9) for r in reaches.values())) == 1, (
+        f"the reach past the device is not the same at every width: {reaches} -- "
+        "so this is not a constant clearance and the mechanism has changed"
+    )
