@@ -18,6 +18,7 @@ from an extraction of that exact placement; the coefficient is
 
 Needs the PDK, Magic and gdspy, so it runs in the container.
 """
+
 from __future__ import annotations
 
 import collections
@@ -62,7 +63,7 @@ def permutation(block: int, n_bits: int = N_BITS) -> np.ndarray:
     branch with no more units than a block lands contiguous, and those are
     exactly the branches whose wire per unit is worst.
     """
-    count = 2 ** n_bits
+    count = 2**n_bits
     blocks = count // block
     order = mismatch.interleaved(int(np.log2(blocks))) if blocks > 1 else np.array([0])
     return np.concatenate([np.arange(int(b) * block, int(b) * block + block) for b in order])
@@ -81,8 +82,12 @@ def draw(block: int) -> pathlib.Path:
         f"sys.argv = ['array_gds.py', '--out', {str(gds)!r}]\n"
         "array_gds.main()\n"
     )
-    subprocess.run([sys.executable, str(script)], check=True, capture_output=True,
-                   env={**os.environ, "PYTHONPATH": f"{PATHS}:studies"})
+    subprocess.run(
+        [sys.executable, str(script)],
+        check=True,
+        capture_output=True,
+        env={**os.environ, "PYTHONPATH": f"{PATHS}:studies"},
+    )
     return gds
 
 
@@ -90,8 +95,12 @@ def extract(block: int, gds: pathlib.Path) -> pathlib.Path:
     out = WORK / f"pex_B{block}"
     netlist = out / f"{plates.BLOCK}.pex.spice"
     if not netlist.exists():
-        subprocess.run(["sh", "scripts/array-pex.sh"], check=True, capture_output=True,
-                       env={**os.environ, "OUT": str(out), "GDS": str(gds), "CTHRESH": "0.01"})
+        subprocess.run(
+            ["sh", "scripts/array-pex.sh"],
+            check=True,
+            capture_output=True,
+            env={**os.environ, "OUT": str(out), "GDS": str(gds), "CTHRESH": "0.01"},
+        )
     return netlist
 
 
@@ -112,13 +121,17 @@ def grade(netlist: pathlib.Path) -> dict[str, float]:
                 load += farads(f[3])
     weights = np.array([units[f"b{k}"] * unit + par.get(f"b{k}", 0.0) for k in range(N_BITS)])
     total = weights.sum() + units["bd"] * unit + par.get("bd", 0.0)
-    codes = np.arange(2 ** N_BITS)
+    codes = np.arange(2**N_BITS)
     bits = ((codes[:, None] >> np.arange(N_BITS)) & 1).astype(float)
-    levels = bits @ weights / (total / 2 ** N_BITS)
+    levels = bits @ weights / (total / 2**N_BITS)
     dnl = np.diff(levels) - 1.0
     inl = levels - codes
-    return {"dnl": float(dnl.min()), "folded": int((dnl < -1.0).sum()),
-            "inl_pp": float(inl.max() - inl.min()), "load_fF": load * 1e15}
+    return {
+        "dnl": float(dnl.min()),
+        "folded": int((dnl < -1.0).sum()),
+        "inl_pp": float(inl.max() - inl.min()),
+        "load_fF": load * 1e15,
+    }
 
 
 def main() -> None:
@@ -132,18 +145,27 @@ def main() -> None:
         rows.append(result)
 
     with OUT.open("w") as fh:
-        print("# block-interleave sweep: routing DNL from extraction, gradient from "
-              "mismatch.gradient_dnl_msb", file=fh)
-        print("# s_star_N = widest end-to-end gradient surviving budget N LSB, "
-              "= (N - |dnl|)/grad; negative means already broken", file=fh)
+        print(
+            "# block-interleave sweep: routing DNL from extraction, gradient from "
+            "mismatch.gradient_dnl_msb",
+            file=fh,
+        )
+        print(
+            "# s_star_N = widest end-to-end gradient surviving budget N LSB, "
+            "= (N - |dnl|)/grad; negative means already broken",
+            file=fh,
+        )
         head = f"{'block':>6} {'dnl_lsb':>9} {'folded':>7} {'inl_pp':>8}"
-        print(f"{head} {'grad_per_s':>11} {'s_star_1.0':>11} {'s_star_0.5':>11} "
-              f"{'load_fF':>9}", file=fh)
+        print(
+            f"{head} {'grad_per_s':>11} {'s_star_1.0':>11} {'s_star_0.5':>11} {'load_fF':>9}",
+            file=fh,
+        )
         for r in rows:
             s = [(b - abs(r["dnl"])) / r["grad"] for b in BUDGETS]
             line = f"{r['block']:6d} {r['dnl']:9.3f} {r['folded']:7d} {r['inl_pp']:8.3f}"
-            print(f"{line} {r['grad']:11.3f} {s[0]:11.5f} {s[1]:11.5f} "
-                  f"{r['load_fF']:9.1f}", file=fh)
+            print(
+                f"{line} {r['grad']:11.3f} {s[0]:11.5f} {s[1]:11.5f} {r['load_fF']:9.1f}", file=fh
+            )
     print(f"wrote {OUT} ({len(rows)} rows)")
 
 

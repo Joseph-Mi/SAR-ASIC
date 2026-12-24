@@ -14,6 +14,7 @@ whole trunk.
 Writes `studies/trunk_baseline.txt`. Needs the PDK and Magic, so it runs in
 the container; `trunk_plots.py` draws the committed table and needs neither.
 """
+
 from __future__ import annotations
 
 import collections
@@ -72,9 +73,13 @@ def extract(placement: str, work: pathlib.Path) -> pathlib.Path:
     """Draw the array with this placement and extract it."""
     gds = work / f"cap_array_{placement}.gds"
     script = work / f"draw_{placement}.py"
-    patch = "" if placement == "interleaved" else (
-        "import numpy as np, array_place\n"
-        "array_place.interleaved = lambda n: np.arange(2 ** n)\n"
+    patch = (
+        ""
+        if placement == "interleaved"
+        else (
+            "import numpy as np, array_place\n"
+            "array_place.interleaved = lambda n: np.arange(2 ** n)\n"
+        )
     )
     script.write_text(
         "import sys\n"
@@ -84,14 +89,18 @@ def extract(placement: str, work: pathlib.Path) -> pathlib.Path:
         f"sys.argv = ['array_gds.py', '--out', {str(gds)!r}]\n"
         "array_gds.main()\n"
     )
-    subprocess.run([sys.executable, str(script)], check=True,
-                   env={**os.environ,
-                        "PYTHONPATH": "tech:reference:model:layout"})
+    subprocess.run(
+        [sys.executable, str(script)],
+        check=True,
+        env={**os.environ, "PYTHONPATH": "tech:reference:model:layout"},
+    )
     out = work / placement
-    subprocess.run(["sh", "scripts/array-pex.sh"], check=True,
-                   env={**os.environ, "OUT": str(out),
-                        "GDS": str(gds), "CTHRESH": str(CTHRESH)},
-                   stdout=subprocess.DEVNULL)
+    subprocess.run(
+        ["sh", "scripts/array-pex.sh"],
+        check=True,
+        env={**os.environ, "OUT": str(out), "GDS": str(gds), "CTHRESH": str(CTHRESH)},
+        stdout=subprocess.DEVNULL,
+    )
     return out / f"{plates.BLOCK}.pex.spice"
 
 
