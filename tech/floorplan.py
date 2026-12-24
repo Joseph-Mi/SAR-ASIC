@@ -1,0 +1,118 @@
+"""What each analog block occupies, as one ledger rather than four sentences.
+
+Every block in the analog half checks that it fits before it writes itself --
+`input-switch-layout.py` "refuses to write a block that does not fit the analog
+strip", and the others say the same. Each of those checks compares **one block
+against the whole strip**, so four blocks each passed and together they come to
+119% of it. Nobody was wrong; there was no running total.
+
+This is the running total. It exists because the digital half has had one since
+M2 -- a hard `DIE_AREA` it was told to over-budget and then closed 50 um inside
+-- and the analog half never did. `template.DIGITAL_HEIGHT` records the split
+for exactly the reason given there, that a budget checked against a number in
+prose is checked against nothing; the same argument applies one level down.
+
+**Budgets are deliberately absent.** A ledger wants an allocation per block,
+and allocating one before each block's floor is known is how a budget nobody
+can hit gets written down. The floors are being measured; until then this file
+records what is *drawn*, with the command each figure came out of, and the
+overrun that follows. `budget` is here so the column exists, and is `None`
+everywhere, which a test asserts is still true rather than letting an
+unallocated block read as a satisfied one.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import template
+
+
+@dataclass(frozen=True)
+class Block:
+    """One block's row: what it occupies, where that figure came from.
+
+    `drawn` is a bounding box and is the honest quantity for a floorplan
+    question, because the array is a solid rectangle across 82% of the strip's
+    width -- so what is left is a single column and an L-shaped reading of the
+    free space would be the "a free area is not a free rectangle" error this
+    project has now made three times.
+    """
+
+    name: str
+    #: Width and height as drawn, micrometres; `None` until the block exists.
+    #: The written GDS's bounding box -- see `BLOCKS` for why not the
+    #: generator's own reported extent.
+    drawn: tuple[float, float] | None
+    #: What produces that figure, so the row can be re-measured rather than
+    #: trusted. A footprint with no command behind it is prose.
+    source: str
+    #: Allocated area, micrometres squared. See the module docstring: `None`
+    #: everywhere on purpose until the floors are measured.
+    budget: float | None = None
+
+    @property
+    def area(self) -> float | None:
+        if self.drawn is None:
+            return None
+        return self.drawn[0] * self.drawn[1]
+
+
+#: The analog half, every block that is drawn plus the one that is not.
+#:
+#: The DAC switches carry no footprint because they carry no layout. Their
+#: estimates -- 10,699 um2 per drawn finger and 16,718 um2 per micrometre of
+#: channel width -- are in `tests/test_dac_switch_area.py`, which is where an
+#: estimate belongs: beside the two metrics it came from and the disagreement
+#: between them, rather than as a number in a table that reads like a
+#: measurement.
+#: Every footprint is the bounding box of the **written GDS**, not a generator's
+#: reported extent. The two are not the same and the difference is not small: a
+#: generator prints `input_switch_place.extent()`, which by construction leaves
+#: out the outermost ring allowance on all four sides. For the input switches
+#: the two coincide; for the phase generator they differ by 1,096 um2, which is
+#: 42% of what its `block` line reports. A ledger that reads generator output
+#: therefore understates the half, and understates it unevenly.
+BLOCKS: tuple[Block, ...] = (
+    Block("cap_array", (274.170, 93.640), "build/layout/cap_array.gds bounding box"),
+    Block("input_switches", (111.935, 80.320), "build/layout/input_switches.gds bounding box"),
+    Block("phase_gen", (162.560, 22.890), "build/layout/phase_gen.gds bounding box"),
+    Block("comparator", (25.770, 33.595), "build/layout/strongarm.gds bounding box"),
+    Block("top_switch", (3.440, 11.380), "build/layout/top_switch.gds bounding box"),
+    Block("dac_switches", None, "not drawn; floor in tests/test_dac_switch_area.py"),
+)
+
+
+def strip_area() -> float:
+    """The analog half's area at the declared split, micrometres squared."""
+    width, height = template.analog_strip()
+    return width * height
+
+
+def drawn() -> tuple[Block, ...]:
+    return tuple(b for b in BLOCKS if b.drawn is not None)
+
+
+def drawn_area() -> float:
+    """Every drawn block's bounding box, summed."""
+    return sum(b.area for b in drawn())
+
+
+def utilisation() -> float:
+    """Drawn area over the strip. Above 1.0 the half does not hold its blocks."""
+    return drawn_area() / strip_area()
+
+
+def strip_area_at(digital_height: float) -> float:
+    """What the analog half would be if the split moved, micrometres squared.
+
+    The lever the digital half's reserve represents: it closed at 80 um against
+    a declared 130, so this is the arithmetic that turns that reserve into
+    analog area. Separate from `strip_area` because the declared split is a
+    decision and a hypothetical must not be able to pass for it.
+    """
+    _, height = template.die_area()
+    if not 0.0 < digital_height < height:
+        raise ValueError(f"a {digital_height} um digital half does not divide a {height} um die")
+    width, _ = template.die_area()
+    return width * (height - digital_height)
