@@ -246,9 +246,9 @@ def main() -> int:
     # nearest tap against `LU.2` -- is a property of rows and not of
     # switches. No channel is reserved: that exists so a row's shared
     # gate line can leave, and this block's gate nets are internal.
-    tied = input_switch_guard.add_rings(written, arranged, arrived, sizes, channel=0.0)
-    taps = sum(v["taps"] for v in tied.values())
-    print(f"  rings: {len(tied)} rows, {taps} tap contacts")
+    rung = input_switch_guard.add_rings(written, arranged, arrived, sizes, channel=0.0)
+    taps = sum(v["taps"] for v in rung.values())
+    print(f"  rings: {len(rung)} rows, {taps} tap contacts")
 
     # Every gate out to its own metal3 landing, in the gap beside its
     # cell -- the rails overhang the gate strap at both ends, so there
@@ -267,6 +267,14 @@ def main() -> int:
         array_bottom.rectangle,
     )
     print(f"  gates: {len(gated)} brought out to metal3")
+
+    # The 50 terminals that go to vdd or vss reach their row's ring
+    # here; the 112 signal terminals are the router's problem.
+    carried = phase_gen_route.supply_rails(body, placed)
+    tied = phase_gen_route.tie_supplies(
+        written, placed, strapped, rung, carried, array_bottom.rectangle
+    )
+    print(f"  supplies: {len(tied)} rails dropped onto a ring")
 
     library.write_gds(str(OUT))
     print(f"  wrote {OUT}")

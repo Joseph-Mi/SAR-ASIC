@@ -251,3 +251,79 @@ def reach_gates(top, placed, centres, sizes, library, strapped, gap, rectangle=_
         )
         reached[name] = (landing_x, y)
     return reached
+
+
+def supply_rails(devices, placed) -> dict:
+    """Which of each device's two rails carry vdd or vss.
+
+    Keyed `(device, "drain" | "source")`, which is the name
+    `strap_outside` gives its rails -- and the names agree because that
+    function splits bars by parity and the gencell lays the netlist's
+    first terminal on the even ones. **That is an assumption LVS can
+    refuse**, and it is the right place for it to be refused: swapping
+    the two would tie a signal to a supply, which changes the net graph
+    and so cannot hide behind netgen's permutation of a symmetric
+    device.
+    """
+    import phase_gen_place
+
+    carried = {}
+    for line in devices:
+        if not line.strip():
+            continue
+        name = phase_gen_place.device_name(line)
+        if name not in placed:
+            continue
+        drain, _gate, source = phase_gen_place.terminals_of(line)
+        for which, net in (("drain", drain), ("source", source)):
+            if net in phase_gen_place.RAILS:
+                carried[(name, which)] = net
+    return carried
+
+
+def tie_supplies(top, placed, strapped, drawn, carried, rectangle=_rectangle):
+    """Drop every supply rail onto its row's guard ring.
+
+    The ring's conductor is metal1 and a rail is metal2, so each tie is
+    a metal2 stub from the rail to the ring's centreline and a via1
+    there. The stub runs **away** from the devices -- up from a rail
+    above them, down from one below -- so it crosses none of the other
+    rail, the gate landings, or the far row.
+
+    The ring is a frame, so its centreline is where its metal is
+    thickest in both directions and a via1 on it is enclosed whichever
+    edge the stub arrives at.
+    """
+    import device_strap
+    import rings
+    import sky130
+
+    half = device_strap.RAIL_WIDTH / 2
+    v1 = sky130.VIA1_SIDE / 2
+    pad = (sky130.VIA1_SIDE + 2 * sky130.VIA1_METAL1_ENCLOSURE_ADJACENT) / 2
+    tied = {}
+    for (name, which), net in sorted(carried.items()):
+        rail = strapped.get(name, {}).get(which)
+        if rail is None:
+            continue
+        row = placed[name][0]
+        (_x0, y0), (_x1, y1) = drawn[row]["centre"]
+        rail_y = rail["y"]
+        edge = y1 if rail_y > (y0 + y1) / 2 else y0
+        x = rings.snap((rail["x"][0] + rail["x"][1]) / 2)
+        low, high = (rail_y, edge) if edge > rail_y else (edge, rail_y)
+        rectangle(top, (x - half, low), (x + half, high), sky130.METAL2_GDS)
+        # The stub *ends* at the ring, so a via1 centred there hangs
+        # half off its own metal -- `m2.4_a`, "via in periphery must be
+        # enclosed by met2", on all 50 ties and on nothing else. The
+        # same defect as a port pin drawn off the end of its wire,
+        # which the input switches paid for once. A pad, so the via is
+        # enclosed on all four sides whichever edge the stub arrives
+        # at, rather than a longer stub, which would push metal2 past
+        # the ring toward the other row.
+        above = (sky130.VIA1_SIDE + 2 * sky130.VIA1_METAL2_ENCLOSURE) / 2
+        rectangle(top, (x - above, edge - above), (x + above, edge + above), sky130.METAL2_GDS)
+        rectangle(top, (x - v1, edge - v1), (x + v1, edge + v1), sky130.VIA1_GDS)
+        rectangle(top, (x - pad, edge - pad), (x + pad, edge + pad), sky130.METAL1_GDS)
+        tied[(name, which)] = (net, x, edge)
+    return tied
