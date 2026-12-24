@@ -262,13 +262,48 @@ smallest `B` that was safe. Measured:
 * **Right:** branches fitting inside a block do become contiguous, and the
   per-unit wire of the small branches is what drives the whole effect.
 
-**What is still owed before this is drawn.** The DNL figures here are
-*arithmetic on extracted capacitances* -- the charge-balance law applied to
-`C_k = 2^k u + p_k` -- and not a simulation of the extracted array through
-the real loop. The arithmetic is simple and the ordering is unambiguous, but
-this project's own rule is that a measurement has to be able to fail, and
-this one has not yet been asked to. Simulate `B = 16` through
-`threshold_study` before committing the placement.
+**The arithmetic was asked to fail, and it did not.** The DNL figures above
+are the charge-balance law applied to `C_k = 2^k u + p_k`, which is not a
+simulation, so both placements were run through the real closed loop -- the
+controller in ngspice, the designed block, the extracted weights -- and the
+emitted codes compared with what the model's own binary search predicts over
+the same inputs:
+
+```
+  nominal input   predicted   measured      (B = 1, today's placement)
+    510.0-510.4      508        508
+    510.6-511.4      509        509
+    511.6-512.4      512        512      <- jumps 509 -> 512
+    512.6-513.0      513        512      <- one threshold, ~0.4 LSB later
+
+  B = 16:  predicted {509, 510, 511, 512} == measured {509, 510, 511, 512}
+```
+
+So the converter really does skip 510 and 511, and really does not at
+`B = 16`. The one edge disagreement is a threshold sitting about 0.4 LSB
+later in the circuit than in the arithmetic, which is what a model with no
+comparator, no settling and no switch charge should be expected to miss; it
+moves no code.
+
+**Two things the confirmation got wrong before it got it right**, both the
+instrument rather than the circuit, and both the recurring shape. The first
+run asserted that code **512** would be unreachable. The arithmetic never
+said that: with `level(512) < level(511)` it is 511 whose interval goes
+negative, and at `|DNL|` near two it takes a neighbour with it -- so the test
+named a code the prediction does not mention and duly reported DISAGREE on a
+claim neither side had made. A verdict has to be derived from the prediction,
+not written alongside it.
+
+And the batching lost readings silently. `loop.convert` returns one code per
+input and its first is the conversion after reset, which this repository has
+measured to be wrong by three codes; `locate` feeds it a sacrificial input
+and the first version of this did not, so each batch dropped a real reading
+off the front and shifted the rest onto the wrong inputs. `BATCH` is also not
+a multiple of the settle count, so a group straddled a boundary -- and the
+reading kept is the last of a group *because its predecessor must be the
+same input*, which is the whole mechanism that makes the inter-conversion
+kick zero. It survived only because a `reshape` happened not to divide. The
+counts are asserted now.
 
 ### 2.6 What needs redesigning, and what does not
 
