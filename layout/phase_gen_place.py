@@ -187,10 +187,15 @@ def signal_order(devices) -> list:
 def folded(devices, limit: float = sky130.W_FINGER_MAX) -> dict:
     """How many fingers each device draws.
 
-    A device wider than the models are binned for is drawn as equal
-    fingers at or under the bound -- the same rule `devices.Sky130`
-    applies when it netlists one, so the drawing and the netlist agree by
-    construction rather than by coincidence.
+    **Both halves of the arithmetic, because the two netlists split it
+    differently.** The benches write a wide device as one `W=64u`, and
+    folding is `ceil(W / limit)` = 13. `devices.Sky130` has already done
+    that split by the time the layout sees it and writes `W=4.92308
+    m=13`, where folding is 1 and the count is in the multiplier. So the
+    fingers are `m * ceil(W / limit)` and that is right in both, where
+    either term alone is right in one and silently wrong in the other --
+    it read 54 fingers for a block with 98, and only the extraction
+    disagreed.
     """
     counts = {}
     for line in devices:
@@ -200,7 +205,12 @@ def folded(devices, limit: float = sky130.W_FINGER_MAX) -> dict:
         width = next(
             float(part.split("=")[1].rstrip("u")) for part in field if part.lower().startswith("w=")
         )
-        counts[device_name(line)] = max(1, -(-int(width * 1000) // int(limit * 1000)))
+        multiplier = next(
+            (int(float(part.split("=")[1])) for part in field if part.lower().startswith("m=")),
+            1,
+        )
+        per_device = max(1, -(-int(round(width * 1000)) // int(limit * 1000)))
+        counts[device_name(line)] = multiplier * per_device
     return counts
 
 

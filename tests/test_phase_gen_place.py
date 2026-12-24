@@ -117,3 +117,35 @@ def test_both_netlists_describe_the_same_block() -> None:
     assert len(generic) == len(pdk)
     assert set(phase_gen_place.gates(generic)) == set(phase_gen_place.gates(pdk))
     assert phase_gen_place.nets(generic) == phase_gen_place.nets(pdk)
+
+
+def test_both_netlists_fold_into_the_same_fingers() -> None:
+    """The same block drawn the same way, counted the same.
+
+    Separate from the net-map test above because that one passed while
+    this was wrong. The benches write a wide device as one `W=64u` and
+    `devices.Sky130` writes it as `W=4.92308 m=13`; a fold that reads
+    only the width returns 13 for the first and 1 for the second, and
+    nothing about either number looks wrong on its own. It said the
+    block had 54 fingers where it has 98, and the extraction was the
+    only thing that disagreed.
+    """
+    import devices as device_models
+
+    generic = devices()
+    pdk = [
+        line
+        for line in analog.generator_devices(
+            scheme=analog.NonOverlap(devices=device_models.Sky130("tt"))
+        )
+        if line.strip()
+    ]
+    one = phase_gen_place.folded(generic)
+    two = phase_gen_place.folded(pdk)
+    assert one == two, {
+        name: (one[name], two[name]) for name in one if one.get(name) != two.get(name)
+    }
+    assert sum(one.values()) > len(generic), (
+        "no device folds at all, so this test is not testing folding -- the "
+        "block has two 64 um buffers and they are thirteen fingers each"
+    )

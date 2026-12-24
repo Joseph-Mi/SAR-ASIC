@@ -201,6 +201,33 @@ def main() -> int:
     if len(written.references) != len(arranged):
         raise SystemExit(f"{len(arranged)} devices asked for, {len(written.references)} instances")
 
+    # The straps first, before the rings, because a ring drawn around a
+    # row and then straps drawn into it is the same geometry in a worse
+    # order -- the rings are sized from the row's extent and the strap
+    # rails are part of that extent.
+    #
+    # A gencell's `nf` fingers share diffusion, which puts them in
+    # SERIES, not in parallel: the extraction reads one long device of
+    # the unit width. Nothing overlaps wrongly, so no DRC deck can see
+    # it -- only the net count can, which is why this is checked against
+    # the extraction and not against geometry. Here it bites the two
+    # 64 um buffers (13 fingers each) and the two 32 um ones (7), and
+    # leaves the single-finger logic alone.
+    import array_bottom
+    import device_strap
+
+    strapped = {}
+    for name in arranged:
+        strapped[name] = device_strap.strap_outside(
+            written, library.cells[sizes[name][2]], arrived[name], array_bottom.rectangle
+        )
+    bars = sum(r["drain"]["bars"] + r["source"]["bars"] for r in strapped.values() if r)
+    single = [name for name, r in strapped.items() if not r]
+    print(
+        f"  straps: {len(strapped) - len(single)} devices paralleled, "
+        f"{bars} diffusion bars tied; {len(single)} single-finger"
+    )
+
     # One ring per row, which is the body tie and not a shield: at
     # Magic's full style an unringed block reports `nwell.4`, `LU.2` and
     # `LU.3` in the hundreds. It is also what makes the pfet row legal at
