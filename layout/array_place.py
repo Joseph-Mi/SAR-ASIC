@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 import sky130
 import template
-from array_geometry import contact_reach, output_margin, pitch_x, pitch_y
+from array_geometry import ROW_LANES, contact_reach, output_margin, pitch_x, pitch_y
 from interface import N_BITS
 from mismatch import block_interleaved
 from sar import branch_slices
@@ -46,6 +46,10 @@ class Placement:
     pitch_x: float
     pitch_y: float
     units: tuple[Unit, ...]
+    #: Metal1 lanes reserved in each row's pitch. Carried here rather than
+    #: recomputed by the router, so the pitch the plates were placed on and
+    #: the lanes the router draws into cannot disagree.
+    lanes: int = ROW_LANES
 
 
 def placement(
@@ -70,7 +74,7 @@ def placement(
         raise ValueError("strip dimensions and unit side must be finite and positive")
     count = 2**n_bits
     horizontal = pitch_x(side)
-    vertical = pitch_y(n_bits, side)
+    vertical = pitch_y(ROW_LANES, side)
     rows = math.floor((height - 2 * sky130.MIM_METAL_SPACING - side) / vertical) + 1
     interior = rows - 2 * DUMMY_RING
     if interior < 1:
@@ -107,4 +111,72 @@ def placement(
                     branch=None if slot is None else owners[slot],
                 )
             )
-    return Placement(n_bits, side, columns, rows, horizontal, vertical, tuple(units))
+    return Placement(n_bits, side, columns, rows, horizontal, vertical, tuple(units), ROW_LANES)
+
+
+def _row_branches(drawn: Placement) -> dict[int, set[int]]:
+    """The distinct electrical branches each row holds."""
+    rows: dict[int, set[int]] = {}
+    for unit in drawn.units:
+        if unit.slot is not None:
+            rows.setdefault(unit.row, set()).add(unit.branch)
+    return rows
+
+
+def _rows_needing_a_tie(drawn: Placement) -> set[int]:
+    """Rows where `route_dummy_tie` draws a lane of its own.
+
+    Only interior rows with interior fillers get one. This is load-bearing and
+    was got wrong once: counting a tie lane in *every* row makes the busiest
+    row's demand one too many, and the busiest row is precisely the one packed
+    with electrical units and therefore holding no filler at all. The
+    pessimism is not safe -- it rejects a lane count that draws correctly.
+    """
+    return {
+        unit.row
+        for unit in drawn.units
+        if unit.slot is None
+        and 0 < unit.row < drawn.rows - 1
+        and 0 < unit.column < drawn.columns - 1
+    }
+
+
+def lane_demand(drawn: Placement) -> int:
+    """The most metal1 lanes any one row needs, counting ties where drawn."""
+    ties = _rows_needing_a_tie(drawn)
+    return max(
+        len(branches) + (1 if row in ties else 0)
+        for row, branches in _row_branches(drawn).items()
+        if branches
+    )
+
+
+def lane_ranks(drawn: Placement) -> dict[tuple[int, int], int]:
+    """Which metal1 lane each row's branches take, indexed `(row, branch)`.
+
+    A row reserves `drawn.lanes` tracks and uses one per branch it actually
+    holds, so the lane index is the branch's **rank within its own row** --
+    not the branch number. Those two used to be the same quantity, which is
+    why every row reserved a track for branches with no unit in it.
+
+    Raises when a row needs more lanes than its pitch reserves. That is the
+    whole point of the function: the lane count and the row pitch are a fixed
+    point -- a smaller pitch gives more rows, which gives fewer columns, which
+    changes how many branches share a row -- so a change to `ROW_LANES` that
+    does not converge has to fail here rather than draw a short. A lane index
+    equal to `lanes` lands on the next row's lane zero: same layer, same y, no
+    gap, and every dummy joined to a branch.
+    """
+    ties = _rows_needing_a_tie(drawn)
+    ranks = {}
+    for row, branches in _row_branches(drawn).items():
+        need = len(branches) + (1 if row in ties else 0)
+        if need > drawn.lanes:
+            raise ValueError(
+                f"row {row} holds {len(branches)} branches and needs {need} "
+                f"lanes{' with its dummy tie' if row in ties else ''}, but the "
+                f"row pitch reserves {drawn.lanes}; raise ROW_LANES"
+            )
+        for rank, branch in enumerate(sorted(branches)):
+            ranks[(row, branch)] = rank
+    return ranks

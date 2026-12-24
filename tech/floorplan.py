@@ -74,7 +74,7 @@ class Block:
 #: 42% of what its `block` line reports. A ledger that reads generator output
 #: therefore understates the half, and understates it unevenly.
 BLOCKS: tuple[Block, ...] = (
-    Block("cap_array", (274.170, 93.640), "build/layout/cap_array.gds bounding box"),
+    Block("cap_array", (199.170, 93.640), "build/layout/cap_array.gds bounding box"),
     Block("input_switches", (111.935, 80.320), "build/layout/input_switches.gds bounding box"),
     Block("phase_gen", (162.560, 22.890), "build/layout/phase_gen.gds bounding box"),
     Block("comparator", (25.770, 33.595), "build/layout/strongarm.gds bounding box"),

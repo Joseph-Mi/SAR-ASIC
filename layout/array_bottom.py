@@ -9,7 +9,7 @@ from __future__ import annotations
 import plates
 import sky130
 from array_geometry import bottom_offset, metal1_width, metal2_width, track_pitch
-from array_place import Placement
+from array_place import Placement, lane_ranks
 
 
 def branch_label(branch: int, n_bits: int) -> str:
@@ -110,13 +110,17 @@ def route_dummy_tie(top, drawn: Placement) -> None:
     the eleven interior fillers take one short segment to the right spine.
 
     What it must not do is take a lane of its own. The row pitch is exactly
-    `n_bits + 1` track pitches, so a twelfth lane index lands *on the next
-    row's lane zero* -- same layer, same y, no gap. That shorts every dummy to
-    branch 0, the single-unit LSB, and it is DRC-clean, because two metal1
-    wires of equal width at one y merge rather than violate a spacing. It was
-    built and extracted before it was believed. Every row reserves eleven
-    lanes and the busiest uses eight, so the tie takes a free *reserved* lane
-    and no pitch changes.
+    `ROW_LANES` track pitches, so a lane index equal to that count lands *on
+    the next row's lane zero* -- same layer, same y, no gap. That shorts every
+    dummy to a branch, and it is DRC-clean, because two metal1 wires of equal
+    width at one y merge rather than violate a spacing. It was built and
+    extracted before it was believed.
+
+    So the tie borrows a free *reserved* lane: the branches take ranks
+    0..k-1, leaving lane k. That used to be guaranteed by slack -- eleven
+    lanes reserved against a busiest row of eight -- and the slack is now one
+    lane rather than three, so it is checked instead of assumed. `lane_ranks`
+    refuses the placement and this function refuses the row.
     """
     import gdspy
 
@@ -180,8 +184,19 @@ def route_dummy_tie(top, drawn: Placement) -> None:
     for row, filler in by_row.items():
         edge = next(u for u in rows[row] if u.column == drawn.columns - 1)
         used = {u.branch for u in rows[row] if u.slot is not None}
-        free = next(k for k in range(drawn.n_bits + 1) if k not in used)
-        lane = filler[0].y + side / 2 + (free - drawn.n_bits / 2) * track_pitch()
+        # The branches take ranks 0..len(used)-1, so the first free lane is
+        # exactly len(used). `next` over a range used to supply this and would
+        # fall through to StopIteration -- or worse, with the old global
+        # indexing, silently pick a lane the row's own pitch does not reserve.
+        free = len(used)
+        if free >= drawn.lanes:
+            raise ValueError(
+                f"row {row} holds {len(used)} branches and has no free lane "
+                f"for its dummy tie among the {drawn.lanes} reserved; a tie on "
+                f"lane {drawn.lanes} lands on the next row's lane zero and "
+                f"shorts every dummy to a branch"
+            )
+        lane = filler[0].y + side / 2 + (free - (drawn.lanes - 1) / 2) * track_pitch()
         for unit in [*filler, edge]:
             x, y = unit.x - bottom_offset(), unit.y + side / 2
             rectangle(
@@ -227,8 +242,14 @@ def route_bottom(top, drawn: Placement) -> None:
             channels.setdefault((unit.row, unit.branch), []).append(unit)
     far_edge = max(u.x for u in drawn.units) + drawn.side
     trunks = {}
-    for (_, branch), units in channels.items():
-        lane = units[0].y + drawn.side / 2 + (branch - drawn.n_bits / 2) * track_pitch()
+    ranks = lane_ranks(drawn)
+    for (row, branch), units in channels.items():
+        # The lane is the branch's rank within this row, so a row draws only
+        # as many tracks as it holds branches. The trunk below is still indexed
+        # by the branch number, because a trunk is per branch for the whole
+        # array and every branch needs one of its own.
+        rank = ranks[(row, branch)]
+        lane = units[0].y + drawn.side / 2 + (rank - (drawn.lanes - 1) / 2) * track_pitch()
         trunk = far_edge + sky130.MIM_METAL_SPACING + (branch + 1) * track_pitch()
         trunks.setdefault(branch, []).append(lane)
         half = metal2_width() / 2

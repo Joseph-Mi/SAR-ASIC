@@ -15,6 +15,7 @@ which is the behaviour wanted -- the number moving silently is not.
 
 from __future__ import annotations
 
+import pathlib
 import sys
 
 import pytest
@@ -34,7 +35,7 @@ import template  # noqa: E402
 #: which is drawn, is 39.1 um2, and had no row. Both are now read as the
 #: written GDS's bounding box, which is the only figure a floorplan question
 #: can use.
-UTILISATION = 1.225
+UTILISATION = 1.006
 
 
 def test_the_analog_half_does_not_hold_the_blocks_already_drawn():
@@ -134,3 +135,42 @@ def test_the_split_is_the_lever_it_is_claimed_to_be():
 
     with pytest.raises(ValueError):
         floorplan.strip_area_at(0.0)
+
+
+def test_each_ledger_footprint_is_the_bounding_box_of_the_gds_it_names():
+    """The ledger says "bounding box of the written GDS"; this reads the GDS.
+
+    Until this existed the provenance test checked only that the *string* said
+    ".gds", so a block could be regenerated at a new size and the ledger would
+    go on reporting the old one with its claim of provenance intact. That is
+    exactly what happened when the array's row pitch changed: its footprint
+    went 274.170 -> 199.170 um and every gate in the repository stayed green,
+    because the one number that moved was a literal nobody read back.
+
+    Skips per block when the GDS has not been built, so a bare runner still
+    checks whatever is on disk rather than nothing. That makes it weaker than
+    a gate and stronger than the comment it replaces.
+    """
+    gdspy = pytest.importorskip("gdspy")
+    root = pathlib.Path(__file__).resolve().parents[1]
+    checked = 0
+    for block in floorplan.BLOCKS:
+        if block.drawn is None or "bounding box" not in block.source:
+            continue
+        path = root / block.source.split()[0]
+        if not path.exists():
+            continue
+        library = gdspy.GdsLibrary(infile=str(path))
+        # The GDS's own top cell, not a lookup by block name: the two agree
+        # for the array and not for every block, and a KeyError here would
+        # read as "the ledger is wrong" when it means "the cell is called
+        # something else".
+        cell = library.cells.get(block.name) or library.top_level()[0]
+        (x0, y0), (x1, y1) = cell.get_bounding_box()
+        assert (x1 - x0, y1 - y0) == pytest.approx(block.drawn, abs=0.001), (
+            f"{block.name}: the ledger records {block.drawn} but "
+            f"{path.name} measures {(round(x1 - x0, 3), round(y1 - y0, 3))}"
+        )
+        checked += 1
+    if not checked:
+        pytest.skip("no block GDS is built in this tree")
