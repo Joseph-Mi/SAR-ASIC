@@ -63,7 +63,7 @@ def add_dummy_short(cell, side: float) -> None:
     A dummy carries no charge, so both of its plates belong on one net: the
     ratio of the two plates' antenna areas is then exactly one, which is the
     quantity plasma-charging damage actually follows (`plates.DUMMY_TIE`), and
-    183 pieces of floating metal4 beside the upper plate's spine become a
+    149 pieces of floating metal4 beside the upper plate's spine become a
     grounded shield instead.
 
     There is no via from capm down to metal3 -- via3 only ever goes up -- so

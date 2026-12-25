@@ -88,7 +88,7 @@ def test_the_schematic_counts_the_dummies_the_layout_draws():
 
     `TIED_DUMMY_UNITS` is the multiplier on the schematic's tie element, so it
     is what LVS compares a device count against: if the placement ever draws a
-    different number of dummies, the schematic says 183 and the layout says
+    different number of dummies, the schematic says 149 and the layout says
     something else, and the only symptom is a netgen property error. Imported
     and compared rather than asserted against a literal, for the reason the net
     names are.
@@ -99,7 +99,7 @@ def test_the_schematic_counts_the_dummies_the_layout_draws():
 
 
 def test_the_tie_is_not_counted_among_the_electrical_units():
-    """183 dummies and 1024 live units, and the total is the placement's.
+    """149 dummies and 1024 live units, and the total is the placement's.
 
     Guards the arithmetic the count above could satisfy while being wrong --
     a placement that drew fewer live units and more dummies would keep the
@@ -110,3 +110,43 @@ def test_the_tie_is_not_counted_among_the_electrical_units():
     live = sum(unit.slot is not None for unit in drawn.units)
     assert live == 2**N_BITS
     assert live + plates.TIED_DUMMY_UNITS == len(drawn.units)
+
+
+def test_no_document_states_a_dummy_census_that_has_gone_stale():
+    """The count is quoted in prose, and prose cannot be regenerated.
+
+    `TIED_DUMMY_UNITS` moved 183 -> 149 when the row pitch stopped reserving a
+    metal1 lane per branch in the whole array. The constant was held by a test
+    and the schematic by LVS, so both were caught -- but ten further
+    statements of the same number sat in two documents and four modules, and
+    nothing could disagree with any of them. One of those documents is the
+    reference for how the dummies are tied.
+
+    So: any three- or four-digit number sitting next to the word "dumm" in a
+    tracked document has to be the current census. Deliberately narrow -- it
+    reads documents, not code, and only near that word -- because a guard that
+    sweeps every integer in the tree is one that gets suppressed.
+    """
+    import pathlib
+    import re
+    import subprocess
+
+    root = pathlib.Path(__file__).resolve().parents[2]
+    tracked = subprocess.run(
+        ["git", "ls-files", "docs/*.md"], cwd=root, capture_output=True, text=True, check=True
+    ).stdout.split()
+    assert tracked, "no documents found to check"
+
+    allowed = {plates.TIED_DUMMY_UNITS, 2**N_BITS, plates.TIED_DUMMY_UNITS + 2**N_BITS}
+    near = re.compile(r"(\d{3,4})(?=[^.\n]{0,40}dumm)|dumm[^.\n]{0,40}?(\d{3,4})", re.I)
+    stale = []
+    for name in tracked:
+        for line_no, line in enumerate((root / name).read_text().splitlines(), start=1):
+            for found in near.finditer(line):
+                value = int(found.group(1) or found.group(2))
+                if value not in allowed:
+                    stale.append(f"{name}:{line_no}: {value} ({line.strip()[:70]})")
+    assert not stale, (
+        "a document states a dummy census that is not the current one "
+        f"({sorted(allowed)}):\n  " + "\n  ".join(stale)
+    )

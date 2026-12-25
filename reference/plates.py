@@ -73,7 +73,7 @@ def branch_label(branch: int, n_bits: int = N_BITS) -> str:
 #: and each was measured rather than assumed.
 #:
 #: *Tied at all*, because a dummy is a complete MiM -- the cell carries the
-#: same seven polygons as a live unit -- so Magic extracts 183 real devices
+#: same seven polygons as a live unit -- so Magic extracts 149 real devices
 #: and LVS has no notion of a decorative one.
 #:
 #: *Shorted*, because the hazard is asymmetry and not floating. Wang et al.,

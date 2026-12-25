@@ -226,8 +226,8 @@ def check_layout(path: pathlib.Path, n_bits: int = N_BITS) -> dict:
         # other and to nothing else. That is stronger than the isolation this
         # asserted before the tie existed, in the direction that matters: a
         # dummy reaching a live branch is still caught, by the branch loop
-        # above, and now a dummy reaching *no* net is caught too -- 183 plates
-        # on 183 separate nets would mean the tie never landed.
+        # above, and now a dummy reaching *no* net is caught too -- 149 plates
+        # on 149 separate nets would mean the tie never landed.
         dummy_nets = {
             probe("m3", unit.x + sky130.mim_side() / 2, unit.y + sky130.mim_side() / 2)
             for unit in units

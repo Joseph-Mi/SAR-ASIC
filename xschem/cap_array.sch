@@ -78,10 +78,10 @@ C {sky130_fd_pr/cap_mim_m3_1.sym} 1440 0 0 0 {name=u9 model=cap_mim_m3_1 W=2 L=2
 C {iopin.sym} 1440 140 0 0 {name=p9 lab=b9}
 C {sky130_fd_pr/cap_mim_m3_1.sym} 1720 0 0 0 {name=ud model=cap_mim_m3_1 W=2 L=2 MF=1 spiceprefix=X format="@spiceprefix@name @pinlist sky130_fd_pr__@model w=@W l=@L mult=@MF m=@MF"}
 C {iopin.sym} 1720 140 0 0 {name=p10 lab=bd}
-C {sky130_fd_pr/cap_mim_m3_1.sym} 1960 0 0 0 {name=udum model=cap_mim_m3_1 W=2 L=2 MF=183 spiceprefix=X format="@spiceprefix@name @pinlist sky130_fd_pr__@model w=@W l=@L mult=@MF m=@MF"}
+C {sky130_fd_pr/cap_mim_m3_1.sym} 1960 0 0 0 {name=udum model=cap_mim_m3_1 W=2 L=2 MF=149 spiceprefix=X format="@spiceprefix@name @pinlist sky130_fd_pr__@model w=@W l=@L mult=@MF m=@MF"}
 N 1960 -30 1960 -80 {}
 C {lab_pin.sym} 1960 -80 0 0 {name=lvss lab=vss}
 N 1960 30 1960 140 {}
 C {iopin.sym} 1960 140 0 0 {name=pvss lab=vss}
 T {tied dummies
-183 units, both plates on vss} 1980 80 0 0 0.25 0.25 {}
+149 units, both plates on vss} 1980 80 0 0 0.25 0.25 {}
