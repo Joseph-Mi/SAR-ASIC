@@ -18,11 +18,17 @@ import pathlib
 import re
 import sys
 
-sys.path.insert(0, "studies")
+sys.path.insert(
+    0,
+    str(
+        next(p for p in pathlib.Path(__file__).resolve().parents if (p / "pyproject.toml").exists())
+        / "studies"
+    ),
+)
 
 import pex_table  # noqa: E402
 
-MAKEFILE = pathlib.Path("Makefile").read_text()
+MAKEFILE = (pex_table.ROOT / "Makefile").read_text()
 
 #: A real target, not a `.PHONY` listing or a `##` help line.
 _TARGET = re.compile(r"^(pex-[a-z0-9-]+):", re.M)

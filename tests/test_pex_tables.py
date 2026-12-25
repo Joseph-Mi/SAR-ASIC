@@ -21,7 +21,13 @@ import sys
 
 import pytest
 
-sys.path.insert(0, "studies")
+sys.path.insert(
+    0,
+    str(
+        next(p for p in pathlib.Path(__file__).resolve().parents if (p / "pyproject.toml").exists())
+        / "studies"
+    ),
+)
 
 import pex_table  # noqa: E402
 
@@ -116,7 +122,33 @@ def test_a_blocks_paths_are_derived_from_its_identity():
     """One fact per block, so a netlist and a table cannot disagree."""
     for block in BLOCKS:
         assert block.netlist.name == f"{block.name}.pex.spice"
-        assert block.baseline == pathlib.Path(f"studies/{block.name}_pex_baseline.txt")
+        assert block.baseline == pex_table.ROOT / f"studies/{block.name}_pex_baseline.txt"
+        assert block.gds == pex_table.ROOT / f"build/layout/{block.name}.gds"
+
+
+def test_every_path_is_absolute_and_does_not_follow_the_working_directory(tmp_path, monkeypatch):
+    """The defect this branch exists to fix.
+
+    The paths were bare and relative, so the registry was a function
+    of where pytest happened to be started. From `tests/` the
+    committed tables were invisible: `COMMITTED` came back empty, the
+    parametrised suites quietly shrank from 32 tests to 16, and
+    `test_every_block_with_a_pex_target_commits_a_table` -- written to
+    notice exactly that -- was the one thing that failed. Reading the
+    Makefile was worse, raising `FileNotFoundError` at import, which
+    pytest reports as a collection error and which interrupts the
+    whole run rather than failing one test. CLAUDE.md names that
+    distinction: a skip turned into a collection error "took the whole
+    target with it".
+    """
+    monkeypatch.chdir(tmp_path)
+    for block in BLOCKS:
+        for path in (block.netlist, block.baseline, block.gds):
+            assert path.is_absolute(), f"{block.name}: {path} is relative"
+            assert pex_table.ROOT in path.parents
+    assert [b.name for b in BLOCKS if b.baseline.exists()] == sorted(pex_table.BLOCKS), (
+        "a committed table went missing merely by changing directory"
+    )
 
 
 @pytest.mark.parametrize(
@@ -187,7 +219,8 @@ def test_the_rails_are_excluded_from_the_pair_and_are_load_on_the_net(tmp_path):
     against 32.016. The module's own prose said the supplies were
     excluded from both, which is true of one of them.
     """
-    netlist = tmp_path / "blk.pex.spice"
+    (tmp_path / "ext").mkdir()
+    netlist = tmp_path / "ext/blk.pex.spice"
     netlist.write_text(
         ".subckt blk vdd vss\n"
         "C0 vdd vss 500f\n"  # the rails: the largest thing here
@@ -196,7 +229,7 @@ def test_the_rails_are_excluded_from_the_pair_and_are_load_on_the_net(tmp_path):
         "C3 phi_top phi_bot 40f\n"
         ".ends\n"
     )
-    block = pex_table.Block("blk", "a fixture", str(tmp_path), "pex-blk")
+    block = pex_table.Block("blk", "a fixture", "ext", "pex-blk", root=tmp_path)
     written = pex_table.table(block)
 
     pair_value, pair_where = _figure_in(written, "worst_pair")
@@ -226,7 +259,6 @@ def test_one_refused_block_does_not_stop_the_others(tmp_path, monkeypatch):
     message and asserted nowhere, which is how the figures in this
     repository's own record went stale.
     """
-    monkeypatch.chdir(tmp_path)
     (tmp_path / "studies").mkdir()
     (tmp_path / "ext").mkdir()
     (tmp_path / "build/layout").mkdir(parents=True)
@@ -244,8 +276,8 @@ def test_one_refused_block_does_not_stop_the_others(tmp_path, monkeypatch):
         pex_table,
         "BLOCKS",
         {
-            "stale": pex_table.Block("stale", "stale", "ext", "pex-stale"),
-            "good": pex_table.Block("good", "good", "ext", "pex-good"),
+            "stale": pex_table.Block("stale", "stale", "ext", "pex-stale", root=tmp_path),
+            "good": pex_table.Block("good", "good", "ext", "pex-good", root=tmp_path),
         },
     )
 
@@ -319,4 +351,52 @@ def test_an_extraction_implies_the_layout_it_is_guarded_against(block):
         f"{block.name} has an extraction at {block.netlist} but no layout at "
         f"{block.gds}, so fresh() checks nothing for it -- either the layout "
         "target writes somewhere else now, or the extraction outlived its GDS"
+    )
+
+
+def test_a_block_with_only_rail_capacitance_is_refused_by_name(tmp_path):
+    """Both figures are undefined there, and `nets[0]` would crash.
+
+    An `IndexError` out of a table writer names neither the block nor
+    the reason, and this repository's rule is that a bounded search
+    refuses at its bound rather than returning whatever it was holding.
+    The same applies to a figure that does not exist.
+    """
+    (tmp_path / "ext").mkdir()
+    (tmp_path / "ext/blk.pex.spice").write_text(
+        ".subckt blk vdd vss\nC0 vdd vss 10f\nC1 vdd 0 5f\n.ends\n"
+    )
+    block = pex_table.Block("blk", "rails only", "ext", "pex-blk", root=tmp_path)
+    with pytest.raises(SystemExit, match="no signal-to-signal capacitance"):
+        pex_table.table(block)
+
+
+@pytest.mark.parametrize("block", BLOCKS, ids=lambda b: b.name)
+def test_a_committed_table_is_reproducible_from_its_extraction(block):
+    """The gate the per-block tests above cannot be.
+
+    Everything else here reads the committed text, so a reader that
+    can no longer *produce* that text ships green. That is what
+    happened: `.subckt` had been matched as a prefix, which was
+    load-bearing for exactly one block -- the array is flattened
+    before extraction and lands in `cap_array_flat` -- so tightening
+    the match to an exact token refused the array outright and
+    `make pex-tables` exited 1 for it, permanently. Every committed
+    table still agreed with itself, because a refused block writes
+    nothing: the refusal and the check cancelled, and even a manual
+    `git diff` over the five tables came back clean *because* of the
+    bug.
+
+    So this regenerates and compares. Where an extraction is present
+    the committed artifact must come back out of it byte for byte,
+    which fails both if the reader breaks and if the circuit moves
+    under the table -- the second being the whole reason the tables
+    are committed.
+    """
+    if not block.netlist.exists():
+        pytest.skip(f"{block.name} is not extracted here: run `make {block.target}`")
+    assert block.baseline.read_text() == pex_table.table(block), (
+        f"{block.name}'s committed table is not what its extraction now "
+        f"produces. Either the reader changed, or the layout did -- run "
+        f"`make {block.target} pex-tables` and read the diff before committing it"
     )

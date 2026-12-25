@@ -40,15 +40,6 @@ sys.path.insert(0, "studies")
 sys.path.insert(0, "sim")
 sys.path.insert(0, "sim/tests")
 
-#: The extraction this reads its loads from, written by
-#: `make pex-phase-gen`. Required by the guard and not merely assumed:
-#: without it `pex_table.body` raises, so the test would ERROR
-#: where it should skip, which is how an absent prerequisite comes to
-#: look like a defect.
-import sys
-
-sys.path.insert(0, "studies")
-
 import pex_table  # noqa: E402
 
 BLOCK = pex_table.BLOCKS["phase_gen"]
