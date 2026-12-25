@@ -176,7 +176,7 @@ def _clears(candidate: float, x: float, owner: str, net: str, pitch: float) -> b
     return owner == net and apart <= RISER_WIDTH - 1e-9
 
 
-def assign_columns(spans, pitch: float = RISER_PITCH) -> dict:
+def assign_columns(spans, pitch: float = RISER_PITCH, reserved=()) -> dict:
     """Give everything that climbs to a lane a metal3 column of its own.
 
     `spans` is `{key: (lo, hi, net)}`: where that riser may sit and what
@@ -213,8 +213,21 @@ def assign_columns(spans, pitch: float = RISER_PITCH) -> dict:
 
     Raises rather than overlapping, because a riser dropped on another's
     column is a short that every DRC deck calls clean.
+
+    **`reserved` is metal3 that is already somewhere else's, as
+    `[(x, net)]`, and the DAC's ladder is what needed it.** That block's
+    risers climb past four rows of logic whose own metal3 pads are at a
+    fixed x -- the pad is the device's, so it has no freedom and the riser
+    has all of it. Resolved without them, 60 of the ladder's risers landed
+    *on* a logic pad and 50 more came closer than `met3.2` allows, and the
+    60 are shorts that no deck reports. A pad centre is the right thing to
+    seed `taken` with rather than its box, because the pitch is exactly
+    what clears one: half a pad plus half a riser plus the spacing is
+    0.670 um against a 0.680 um pitch. A reserved column carries its own
+    net, so a riser of that net may still merge with it -- which is the
+    seam the DAC's gate nets are joined by.
     """
-    taken: list[tuple[float, str]] = []
+    taken: list[tuple[float, str]] = [(float(x), net) for x, net in reserved]
     columns = {}
     for key in sorted(spans, key=lambda k: (spans[k][1] - spans[k][0], spans[k][0], str(k))):
         lo, hi, net = spans[key]
@@ -230,7 +243,8 @@ def assign_columns(spans, pitch: float = RISER_PITCH) -> dict:
         else:
             raise ValueError(
                 f"{key} has no free metal3 column in {lo:.2f}..{hi:.2f}: "
-                f"{len(taken)} are taken and they need {pitch:.2f} um apart"
+                f"{len(taken)} are taken ({len(reserved)} of them reserved by "
+                f"metal3 that is already drawn) and they need {pitch:.2f} um apart"
             )
     return columns
 
