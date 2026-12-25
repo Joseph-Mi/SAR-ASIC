@@ -60,6 +60,18 @@ import re
 RAILS = frozenset({"vdd", "vss", "0", "VPWR", "VGND", "vdda", "vssa"})
 
 
+#: The repository root, found the way `tests/test_layers.py` finds it.
+#: Every path below hangs off this rather than off the current
+#: directory, because the first version used bare relative paths and
+#: that made the whole registry a function of where pytest was
+#: started: from `tests/` the committed tables were invisible, which
+#: emptied the parametrised suites, and reading the Makefile raised a
+#: `FileNotFoundError` at import -- a collection error, which takes
+#: the entire run with it rather than failing one test. This file's
+#: own notes name that failure as one the repository has had before.
+ROOT = next(p for p in pathlib.Path(__file__).resolve().parents if (p / "pyproject.toml").exists())
+
+
 @dataclasses.dataclass(frozen=True)
 class Block:
     """A block that extracts, and where its extraction and table live."""
@@ -68,14 +80,40 @@ class Block:
     title: str
     out: str
     target: str
+    #: The subcircuit the extraction actually lands in, when it is not
+    #: the block's own name. `scripts/array-pex.sh` flattens the array
+    #: first, so its netlist holds `cap_array_flat` and nothing else.
+    #: This was invisible while `.subckt` was matched as a *prefix*:
+    #: that bug was load-bearing for exactly one block, so fixing it
+    #: refused the array outright. Stated per block now rather than
+    #: guessed from the name.
+    subckt: str | None = None
+    #: Where this block's tree is rooted. The default is the
+    #: repository; a test points it at a temporary directory so that
+    #: exercising `main()` cannot write over the committed tables.
+    root: pathlib.Path | None = None
+
+    @property
+    def cell(self) -> str:
+        """The subcircuit to read: the override, or the block's name."""
+        return self.subckt or self.name
+
+    @property
+    def base(self) -> pathlib.Path:
+        return ROOT if self.root is None else pathlib.Path(self.root)
+
+    def _at(self, path) -> pathlib.Path:
+        """Resolve against this block's base, leaving absolutes alone."""
+        here = pathlib.Path(path)
+        return here if here.is_absolute() else self.base / here
 
     @property
     def netlist(self) -> pathlib.Path:
-        return pathlib.Path(self.out) / f"{self.name}.pex.spice"
+        return self._at(self.out) / f"{self.name}.pex.spice"
 
     @property
     def baseline(self) -> pathlib.Path:
-        return pathlib.Path("studies") / f"{self.name}_pex_baseline.txt"
+        return self.base / "studies" / f"{self.name}_pex_baseline.txt"
 
     @property
     def gds(self) -> pathlib.Path:
@@ -84,7 +122,7 @@ class Block:
         Every `pex-*` target passes or defaults to this path, so it is
         derived here rather than stored, like the other two.
         """
-        return pathlib.Path("build/layout") / f"{self.name}.gds"
+        return self.base / "build/layout" / f"{self.name}.gds"
 
 
 #: Every block with a `pex-*` target, and the subcircuit each extracts
@@ -93,7 +131,13 @@ class Block:
 BLOCKS = {
     block.name: block
     for block in (
-        Block("cap_array", "capacitor array", "build/array/pex", "pex-array"),
+        Block(
+            "cap_array",
+            "capacitor array",
+            "build/array/pex",
+            "pex-array",
+            subckt="cap_array_flat",
+        ),
         Block("strongarm", "comparator", "build/cmp/pex", "pex-comparator"),
         Block("top_switch", "top switch", "build/topsw/pex", "pex-top-switch"),
         Block("input_switches", "input switches", "build/insw/pex", "pex-input-switch"),
@@ -223,9 +267,21 @@ def fresh(netlist: pathlib.Path, gds: pathlib.Path, target: str) -> None:
 
 def table(block: Block) -> str:
     fresh(block.netlist, block.gds, block.target)
-    lines = body(block.netlist, block.name)
+    lines = body(block.netlist, block.cell)
     per_net, per_pair = capacitances(lines)
     nets, pairs = signals(per_net), signals(per_pair)
+    if not nets or not pairs:
+        # Reached by a block whose every capacitor touches a rail.
+        # Both figures of merit are then undefined, and the honest
+        # answer is to say so: indexing an empty list here would
+        # crash with an IndexError that names neither the block nor
+        # the reason.
+        raise SystemExit(
+            f"{block.name} has no signal-to-signal capacitance at all, so "
+            "neither worst_net nor worst_pair exists. Either the extraction "
+            "kept only the rails, or every net in it is named as one: "
+            f"{sorted(RAILS)}"
+        )
     total = sum(per_pair.values())
     excluded = control(per_pair)
 
