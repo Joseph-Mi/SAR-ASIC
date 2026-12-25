@@ -1,44 +1,49 @@
 #!/bin/sh
-# Device LVS on the phase generator: Magic extracts the layout, xschem
+# Device LVS on the DAC switches: Magic extracts the layout, xschem
 # netlists the sheet, netgen compares them.
 #
-# Structured after `input-switch-lvs.sh`, whose lessons apply unchanged --
-# a stray *.mag beats the GDS, a property error hides behind a topological
-# match, the cell must carry one name on both sides, and `+` continuations
-# are folded on BOTH sides before anything is read off a line. What is
-# particular to this block:
+# Derived from `phase-gen-lvs.sh`, whose structural lessons apply
+# unchanged -- a stray *.mag beats the GDS, a property error hides behind
+# a topological match, the cell must carry one name on both sides, and
+# `+` continuations are folded on BOTH sides before anything is read off
+# a line. What is particular to THIS block:
 #
-#   * The sheet states 54 devices and the extraction hands netgen 54,
-#     because `ext2spice lvs` parallels a gencell's fingers itself --
-#     measured, not assumed, and it is why the count below is reported
-#     as devices rather than as fingers awaiting reduction. The straps
-#     are what make that legal: a finger whose diffusions were not tied
-#     to its neighbours' would be a series chain, and Magic would have
-#     no grounds to parallel it. So this number agreeing is a statement
-#     about the straps, and `test_no_finger_is_in_series_with_another`
-#     is the same claim read off the other extraction.
+#   * It is two circuits in one cell. 21 switch devices form a binary
+#     ladder whose drains are the per-branch nets `b0..b9`/`bd`, and 184
+#     logic devices drive them. Both halves are drawn here, so a count
+#     that agrees is a statement about both, and a defect in either shows
+#     up as the same number.
 #
-#   * The block has no capacitors, drawn or modelled, so nothing is
-#     filtered between the sheet and what netgen is handed. Asserted
-#     rather than assumed, because a sheet that gained one would fail
-#     here as a missing device and read as a layout defect.
+#   * The ladder is folded. Branches 7, 8 and 9 are drawn as 2, 4 and 8
+#     segments, so the layout carries 43 switch cells where the netlist
+#     states 21 devices, and `ext2spice lvs` is what parallels them back.
+#     The straps are what make that legal -- a finger whose diffusions
+#     were not tied to its neighbours' would be a series chain and Magic
+#     would have no grounds to parallel it -- so the switch count
+#     agreeing is a statement about the straps and not only about the
+#     wiring.
 #
-#   * The port order is asserted, and for this block it is the whole
-#     point: netgen matches a top cell's pins by NAME and is blind to
-#     their order, while a SPICE instance wires by POSITION. The
-#     generator draws its labels in `analog.generator_terminals()` order
-#     and the sheet declares that same order; this is where the two are
-#     made to agree in the only place that compares them.
+#   * `vref` is the pfet switches' SOURCE and `vdd` is their BULK, and
+#     they are different nets. The n-well guard ring is the bulk tie, so
+#     a p row carries both, a few micrometres apart, on the same flavour
+#     of implant. Merging them is a short that no DRC deck reports and
+#     that leaves every code converting from the wrong rail -- this is
+#     the one net pair in the block whose separation only the extraction
+#     can confirm.
 #
-# Mutation-checked both ways (`build/phasegen/mutate.py`): bridging two
-# metal4 lanes gives 29 nets against 30, and cutting one via2 under a
-# gate landing gives 31. A third mutation PASSED and is the useful one
-# -- removing a via3 leaves the count at 30, because what it isolates is
-# a riser and a lane fragment carrying no device terminal, and a net
-# with no terminals is not a net netgen can miss. So device LVS does not
-# see every broken wire in this block, which is why
-# `phase_gen_route.shorts` reads the geometry directly and why that
-# check is not redundant with this one.
+#   * The port order is asserted. netgen matches a top cell's pins by
+#     NAME and is blind to their order, while a SPICE instance wires by
+#     POSITION, so `analog.dac_switch_terminals()`' 25 ports are compared
+#     here as a sequence and not as a set.
+#
+# PENDING, and deliberately not stated as a number: the device and net
+# counts this run should produce, and the mutation check that each is
+# load-bearing. The phase generator's header quotes 54 devices and 30
+# nets because those were measured from its own passing run; quoting a
+# figure here before this block has extracted once is how a borrowed
+# constant becomes a believed one, which this repository has recorded
+# three times. Fill both in from the first clean run, with the mutation
+# that moves each.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
