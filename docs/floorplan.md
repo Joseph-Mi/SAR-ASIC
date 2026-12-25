@@ -8,6 +8,19 @@ it grew, by which point the analog layout it has to share a tile with has been
 hand-drawn for weeks. That is the whole reason this is an M2 artifact and not an
 M8 one.
 
+![The tile's area, by half and by block](img/floorplan.png)
+
+Every quantity in that figure is read at draw time from whatever measured it
+-- the die and the pins from the vendored DEF, each analog block's size from
+the bounding box of the GDS that block writes, the digital shares from a
+hardened run -- because this document has twice carried a number that nothing
+could contradict. Two things it deliberately does not claim: the arrangement
+inside the strip is a shelf pack drawn for scale and not a placement, and the
+digital segments are synthesis shares scaled onto the measured placed total,
+which is a proportion and not a footprint. Redraw it with
+`make readme-figures`; `make readme-figures-check` says when it has gone
+stale.
+
 ---
 
 ## What the tile actually is

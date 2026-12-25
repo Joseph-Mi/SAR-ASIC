@@ -76,10 +76,10 @@ class Figure:
         return IMG_DIR / self.name
 
 
-#: The four the README shows, and why each is there rather than one of the
-#: other twelve `make figures` draws. Each answers a different question, which
-#: is the whole reason for four: what does it do, how good is it, why is the
-#: array laid out that way, and why stop at this resolution.
+#: The figures the documents show, and why each is here rather than one of
+#: the others `make figures` draws. Each answers a different question: what
+#: does it do, how good is it, why is the array laid out that way, why stop
+#: at this resolution, and where does the die's area go.
 FIGURES = [
     Figure(
         "conversion.png",
@@ -129,6 +129,26 @@ FIGURES = [
         "limits",
         "build/figures/limits.png",
         ["studies/diagrams.py", *HOUSE, *MODEL],
+    ),
+    # Every quantity this one draws is read at draw time from whatever
+    # measured it, so its inputs are those measurements rather than the
+    # drawing alone: the ledger and the vendored DEF carry the geometry, and
+    # the hardened baseline carries the digital half. `model` arrives through
+    # MODEL, which is where `reference/interface.py` counts the boundary.
+    Figure(
+        "floorplan.png",
+        "studies.floorplan_diagram",
+        "floorplan_figure",
+        "build/figures/floorplan.png",
+        [
+            "studies/floorplan_diagram.py",
+            *HOUSE,
+            *MODEL,
+            "tech/floorplan.py",
+            "tech/template.py",
+            "layout/tt_analog_2x2.def",
+            "hdl/openlane/area_baseline.txt",
+        ],
     ),
 ]
 
