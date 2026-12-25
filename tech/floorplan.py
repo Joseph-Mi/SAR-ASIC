@@ -83,6 +83,27 @@ BLOCKS: tuple[Block, ...] = (
 )
 
 
+#: What the undrawn DAC switch block is estimated to need, micrometres
+#: squared: (per-finger, per-channel-width).
+#:
+#: Declared here because every floorplan question wants it and this layer
+#: cannot compute it -- the figure comes from the drawn input-switch row
+#: against the netlisted DAC block, which lives in `sim/`, two layers up. So
+#: it is stated here and `tests/test_dac_switch_area.py` asserts the pair
+#: against what it measures, which is the arrangement
+#: `plates.TIED_DUMMY_UNITS` already uses: a number stated twice is a number
+#: that drifts, so the second statement is a test rather than prose.
+#:
+#: **It is a range because the two metrics disagree, and that disagreement is
+#: the result.** Both are densities borrowed from a different block, and
+#: `test_no_blocks_density_transfers_to_another_blocks_density` measures that
+#: the two blocks in question differ by more than a factor of two on exactly
+#: this quantity. An estimate built by borrowing one describes the lender. So
+#: the honest reading is "somewhere in here, and nothing says it fits until
+#: it is drawn" -- not the midpoint, and not the lower figure.
+DAC_ESTIMATE_UM2: tuple[float, float] = (10698.788, 16717.682)
+
+
 def strip_area() -> float:
     """The analog half's area at the declared split, micrometres squared."""
     width, height = template.analog_strip()

@@ -270,3 +270,23 @@ def test_the_two_metrics_still_disagree_about_a_tighter_split(dac, insw):
         f"({per_finger:.0f} and {per_width:.0f} um2 against {FREE_AT_110_UM2} free); "
         "if they genuinely agree, the density-transfer finding needs re-examining"
     )
+
+
+def test_the_declared_dac_estimate_is_what_this_file_measures(dac, insw):
+    """`tech/floorplan.py` states the estimate; this is the second statement.
+
+    That layer cannot compute it -- the figure needs the netlisted DAC block,
+    which is two layers above `tech` -- so the constant is declared there and
+    checked here, the way `plates.TIED_DUMMY_UNITS` is checked against the
+    placement. Without this the figure drawn from it would be the only reader,
+    and a figure cannot disagree with its input.
+    """
+    drawn = DRAWN_INPUT_SWITCHES[0] * DRAWN_INPUT_SWITCHES[1]
+    per_finger = drawn / fingers(insw) * fingers(dac)
+    per_width = drawn / channel_width(insw) * channel_width(dac)
+    assert floorplan.DAC_ESTIMATE_UM2 == pytest.approx((per_finger, per_width), abs=0.01), (
+        f"floorplan.DAC_ESTIMATE_UM2 states {floorplan.DAC_ESTIMATE_UM2} and this file "
+        f"measures ({per_finger:.3f}, {per_width:.3f})"
+    )
+    low, high = floorplan.DAC_ESTIMATE_UM2
+    assert high > 2 * low / 1.5, "the two metrics have converged; see the density-transfer test"

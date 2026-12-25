@@ -1,0 +1,19 @@
+# sar_top area, per module. Synthesis area, NOT a footprint -- see
+# hdl/openlane/area_report.py for what each column is and is not.
+
+module                      synth_um2    share
+sar_regfile                  3213.082   38.13%
+sar_fsm                      2078.243   24.66%
+sar_spi                      1645.328   19.52%
+sar_readout                   476.707    5.66%
+sar_tick                      354.090    4.20%
+sar_top                       230.221    2.73%
+sar_start                      78.826    0.94%
+sync2                          50.048    0.59%
+------------------------ ------------ --------
+sar_top (flattened)          8426.832  100.00%
+
+placed_um2 17516.800
+placed_utilisation 0.7338
+placed_over_synth 2.079
+# placed from committed/final/metrics.json

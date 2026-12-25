@@ -397,7 +397,7 @@ schematic:
 	@PYTHONPATH=$(TECH_DIR):$(FIG_DIR):$(REF_DIR):$(MODEL_DIR):$(SIM_DIR) $(PYTHON) $(SIM_DIR)/dac_switches.py $(FORCE)
 
 ## figures: draw every figure the model can produce, into build/
-figures: plots diagrams
+figures: plots diagrams floorplan-figure
 
 ## measured: draw the committed circuit measurements into build/sim/
 ## 	The offset spread and the corner acceptance. Reads the artifacts a run
@@ -416,6 +416,22 @@ phases:
 ## diagrams: pictures of the conversion, the bounds and the physics
 diagrams:
 	@PYTHONPATH=$(TECH_DIR):$(FIG_DIR):$(REF_DIR):$(MODEL_DIR):$(STUDY_DIR) $(PYTHON) $(STUDY_DIR)/diagrams.py
+
+## floorplan-figure: draw the tile's floorplan into build/figures/
+## 	Every number read at draw time from what measured it: the die and pins
+## 	from the vendored DEF, block sizes from each written GDS, the digital
+## 	shares from hdl/openlane/area_baseline.txt
+floorplan-figure:
+	@PYTHONPATH=$(TECH_DIR):$(FIG_DIR):$(REF_DIR):$(MODEL_DIR):$(STUDY_DIR) $(PYTHON) $(STUDY_DIR)/floorplan_diagram.py
+
+## digital-area: measure the digital half per module into a committed baseline
+## 	Needs the PDK, so it runs in the container. Pass a hardened run directory
+## 	to record its placed area alongside: make digital-area RUN=build/lane2/runs/committed
+digital-area: RUN ?=
+digital-area:
+	@$(PYTHON) hdl/openlane/area_report.py $(RUN)
+
+.PHONY: floorplan-figure digital-area
 
 ## plots: draw the committed sweep into build/studies/
 plots:
