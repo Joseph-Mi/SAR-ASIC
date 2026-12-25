@@ -32,12 +32,21 @@ Measured, which is the whole argument:
   everything through phase_gen_place.pack_columns
       1689.08 x 16.78 = 28,343 um2, five times the strip's width
   ladder through input_switch_place.pack, logic through pack_columns
-      312.66 x 73.33 = 22,927 um2
+      312.66 x 61.13 = 19,112.9 um2 placed, 315.175 x 63.785 = 20,103.4 drawn
 ```
+
+The 73.33 um this read until the row cap was swept is the figure at
+`LADDER_ROW_WIDTH` 250, where the ladder takes ten rows; at the committed 280
+it takes eight and the block is 61.13 um. Both are in `dac_switch_place`'s own
+table, and quoting the wrong row of it overstated the block by 20%.
 
 The difference is `GATE_GAP`. A logic gate must be reachable, so the phase
 generator's placer leaves a routing gap beside every gate; a switch finger
-must only be *parallel*, so the input switches' placer abuts them.
+must only be *parallel*, so the input switches' placer spaces them at the
+device pitch -- 0.270 um between nfets, 1.270 between pfets where `nwell.2a`
+governs. Not abutted, which this said first and is worth correcting rather
+than softening: the ladder's rows have real gaps, and that they do is what
+made the twenty-one gate nets routable at all.
 Gate-gapping 2,047 switch fingers spends that gap on devices with one gate net
 between them, and abutting logic gates makes them unroutable. So the kind of
 device picks the placer and `layout/dac_switch_place.py` is the seam.
@@ -71,9 +80,17 @@ to improve a block that is not it.
 
 ```
   free in the strip at the 70 um digital split   19,894.1 um2
-  packed                                         22,927.4 um2    1.15x over
-  device cells inside that                        2,853.1 um2    12.4% density
+  packed                                         19,112.9 um2    0.96x, inside
+  drawn, before any routing                      20,103.4 um2    1.01x
+  device cells inside that                        2,853.1 um2    14.9% density
 ```
+
+**That the placed block fits this budget is not the floorplan question**, and
+reading it as one is the error this document made at 73.33. The budget above
+is *area* in the strip; what the DAC is actually short of is **height in the
+array's y-complement**, where it has 39.230 um and eight guard-ringed rows
+need 55.600. Area and height are not the same constraint and the block passes
+one while failing the other.
 
 **The logic half is the overrun and the switch half is not**, which is two
 routes to one number. The DAC's switch cells come to 1,729.1 um2 against the
