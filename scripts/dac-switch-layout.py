@@ -299,16 +299,77 @@ def main() -> int:
     taps = sum(v["taps"] for v in rung.values())
     print(f"  rings: {len(rung)} rows, {taps} tap contacts")
 
-    # --- the ladder's nets -------------------------------------------------
+    # --- the logic's pads --------------------------------------------------
     #
-    # Drawn before the logic's, because the ladder is the half whose router
-    # already exists: a row of one flavour at one finger width presents its
-    # rails at one height, which is the fact `input_switch_route` is built on
-    # and the fact the logic's rows do not have.
+    # The other half of the block is a logic sheet, so it is routed the way the
+    # phase generator's is: every gate out to its own metal3 landing in the gap
+    # beside its cell, every supply terminal dropped onto its row's ring, every
+    # signal rail raised to metal3, and then the nets joined -- local ones in
+    # place, global ones on a lane. Measured on this block, 66 of its nets join
+    # in place and 37 want a lane.
+    #
+    # **Its pads are drawn before the ladder's risers and not after, because
+    # the pad has no freedom and the riser has all of it.** A pad sits beside
+    # the device whose gate or rail it carries, so its x is the placement's;
+    # a ladder riser may take any column in its window. Resolved the other way
+    # round -- which is the order this script ran in until the two halves were
+    # measured against each other -- the ladder put 60 risers *on* a logic pad
+    # and 50 more inside `met3.2`, and the 60 are shorts that no deck reports.
+    # So the pads go down first and go into `assign_columns` as reserved
+    # columns.
+    import json as _json
+
     import dac_switch_route
     import input_switch_route
+    import phase_gen_place
+    import phase_gen_route
     import sky130
 
+    logic_cells = dac_switch_route.logic_placed(placed)
+    logic_lines = dac_switch_place.logic_lines(found)
+    columns5 = dac_switch_route.as_columns(logic_cells, sizes)
+
+    logic_gates = phase_gen_route.reach_gates(
+        written,
+        columns5,
+        arrived,
+        sizes,
+        library,
+        strapped,
+        phase_gen_place.GATE_GAP,
+        array_bottom.rectangle,
+        limits=dac_switch_route.ring_limits(
+            rung, logic_cells and {v[0] for v in logic_cells.values()}
+        ),
+    )
+    print(f"  logic gates: {len(logic_gates)} brought out to metal3")
+
+    carried = phase_gen_route.supply_rails(logic_lines, logic_cells)
+    tied = phase_gen_route.tie_supplies(
+        written, logic_cells, strapped, rung, carried, array_bottom.rectangle
+    )
+    print(f"  logic supplies: {len(tied)} rails dropped onto a ring")
+
+    signals = phase_gen_route.signal_rails(logic_lines, logic_cells)
+    risen = phase_gen_route.reach_rails(
+        written, logic_cells, strapped, signals, array_bottom.rectangle
+    )
+    print(f"  logic signals: {len(risen)} rails raised to metal3")
+
+    boxes = phase_gen_route.pad_boxes(logic_gates, risen, logic_lines)
+    (WORK / "boxes.json").write_text(_json.dumps([list(b) for b in boxes]))
+    # A pad centre and its net, which is what `assign_columns` wants: the
+    # pitch is exactly what clears a pad, and carrying the net is what lets a
+    # ladder gate riser still merge with the logic pad of the same net.
+    reserved = [((box[1] + box[2]) / 2, box[0]) for box in boxes]
+    print(f"  logic pads: {len(boxes)} metal3, their columns reserved against the ladder")
+
+    # --- the ladder's nets -------------------------------------------------
+    #
+    # The ladder is the half whose router already exists: a row of one flavour
+    # at one finger width presents its rails at one height, which is the fact
+    # `input_switch_route` is built on and the fact the logic's rows do not
+    # have.
     ladder_cells = dac_switch_route.ladder_placed(placed)
     switches, _ = dac_switch_place.split(found)
     folded = input_switch_place.fold(switches)
@@ -338,12 +399,10 @@ def main() -> int:
     # conflict -- every riser climbs the whole height, so the one that cannot
     # be placed is rarely the one at fault -- and the spans are what say which
     # windows were competing.
-    import json as _json
-
     (WORK / "spans.json").write_text(
         _json.dumps({"|".join(map(str, k)): v for k, v in spans.items()}, indent=1)
     )
-    columns = input_switch_route.assign_columns(spans)
+    columns = input_switch_route.assign_columns(spans, reserved=reserved)
     lanes = input_switch_route.bus_heights(
         set(drains.values())
         | set(dac_switch_route.BULK_NETS.values())
@@ -365,6 +424,66 @@ def main() -> int:
         written, ladder_cells, arrived, sizes, library, gates, columns, lanes
     )
     print(f"  ladder gates: {len(gated)} nets, {sum(len(v) for v in gated.values())} risers")
+
+    # The seam. Each of those risers crosses every one of the logic's
+    # channels on its way to the bus above the block, and the logic has the
+    # same net on a driver drain sixty micrometres higher. The lane the
+    # logic gives that net lands a via3 on this riser instead of growing one
+    # of its own -- `dac_switch_route.gate_anchors` has what the alternative
+    # was measured to cost.
+    anchors = dac_switch_route.gate_anchors(gated)
+
+    # `join_on_lanes` is what the phase generator uses and it cannot route
+    # this: every lane goes above the block, so every riser crosses every
+    # row, and on four rows and 388 pads the 0.68 um column grid saturates
+    # -- `cnv_n` had no column at all. The lanes go in the channels between
+    # the rows instead; `dac_switch_route.join_in_channels` says why that
+    # costs nothing and what it buys.
+    #
+    # The bands are the whole block's, ladder included, because a channel
+    # index has to mean the same thing to both halves. And the ladder's own
+    # metal3 is passed in as an obstacle: its risers climb from the bottom
+    # row to buses above the block, straight through the logic, and a logic
+    # via3 landing on one of them joins a branch to a logic net -- a short
+    # that no deck reports, since the two shapes never touch.
+    bands = dac_switch_route.row_bands(placed, arrived, sizes)
+    foreign = dac_switch_route.foreign_metal3(written, boxes, anchors)
+    # Dumped beside the pads for the same reason `spans.json` is: a column
+    # search that fails is a *global* conflict, and the shape that took the
+    # column is rarely the one the message names. The ladder's risers are
+    # half of what is in the way here and they are not in `boxes.json`.
+    (WORK / "foreign.json").write_text(_json.dumps([[b[0], *b[1:]] for b in foreign]))
+    (WORK / "anchors.json").write_text(_json.dumps({k: list(v) for k, v in anchors.items()}))
+    # The gap above the top band is a channel too, and the cheapest one in
+    # the block: the ladder's lowest metal4 bus is the first thing above the
+    # logic, so everything under it is free metal4 already inside the
+    # bounding box. Thirteen tracks at no height -- and without them no
+    # assignment of these nets to these channels exists at all, which is
+    # measured in `dac_switch_route.channels`.
+    ceiling = min(span[2] for span in anchors.values()) - sky130.METAL4_SPACING
+    rails = dac_switch_route.channels(bands, ceiling)
+    print(
+        f"  channels: {len(bands)} bands, "
+        + ", ".join(f"{dac_switch_route.channel_capacity(c)}" for c in rails)
+        + f" metal4 tracks (the last above the top row, up to y {ceiling:.2f}); "
+        + f"{len(foreign)} metal3 shapes already drawn to clear, "
+        + f"{len(anchors)} of them the seam's own"
+    )
+    joined = dac_switch_route.join_in_channels(
+        written, boxes, bands, foreign, anchors, ceiling, array_bottom.rectangle
+    )
+    per_channel = {}
+    for (_net, channel), row in sorted(joined.items()):
+        per_channel.setdefault(channel, set()).add(round(row[0], 4))
+    print(
+        f"  logic nets: {len({key[0] for key in joined})} joined on "
+        f"{len(joined)} metal4 lanes, "
+        f"{sum(row[1] for row in joined.values())} via3 landings, "
+        + ", ".join(
+            f"channel {c}: {len(t)} of {dac_switch_route.channel_capacity(rails[c])}"
+            for c, t in sorted(per_channel.items())
+        )
+    )
 
     library.write_gds(str(OUT))
     (lo, hi) = written.get_bounding_box()
