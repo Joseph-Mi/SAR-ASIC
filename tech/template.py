@@ -12,11 +12,27 @@ die the floorplan budget divides, the width of the analog group and the pitch
 the analog pins sit on are four facts that are otherwise copied by hand into
 four places, at the one boundary that cannot be corrected after submission.
 
-What is deliberately *not* here: the power nets. The template carries `VPWR`
-and `VGND` as special nets, while the shuttle's Verilog template names the
-supplies `VGND` and `VDPWR`, and the two disagree. A reader that picked one
-would be making a submission decision in a parser, so the supplies are left
-to the tile top and the discrepancy to `docs/floorplan.md`.
+The power nets are read but deliberately not *named* here, and the reason is
+the resolution of what used to be an open question. This file declares two
+special nets, `VGND` and `VPWR`, while the platform's specification and its
+Verilog template call the 1.8 V supply `VDPWR` -- so for a while the two
+looked like two upstream repositories contradicting each other, with no way
+to tell which the submission had to follow.
+
+They are not in contradiction, because this file does not place power at all.
+Its `SPECIALNETS` entries carry **no geometry**, and its `PINS` section
+carries **no supply**: the names are declared and nothing is drawn under
+them. What draws the stripes is the platform's own Magic script, which reads
+this file -- its comment says "Read in the pin positions" -- and then paints
+and labels met4 itself, as `VDPWR` and `VGND`. So `VPWR` never reaches a
+submitted layout, and the names a project must use are the specification's.
+`tech/tinytapeout.py` declares them with the evidence.
+
+Which leaves this module reading the block rather than transcribing it, so
+that the thing the resolution rests on -- that power here is a name without
+geometry -- is checked on every run instead of remembered. A template refresh
+that starts placing supply pins fails `tech/tests/test_template.py` and
+reopens the question, which is the only way this stays answered.
 """
 
 from __future__ import annotations
@@ -175,6 +191,64 @@ def groups() -> dict[str, Group]:
             width = len(bits)
         built[name] = Group(name=name, width=width, direction=found[0].direction)
     return built
+
+
+#: The `SPECIALNETS` section, read whole so that an entry carrying geometry
+#: can be told from one that is only a name. That distinction is the whole
+#: resolution of the supply-naming question, so it is parsed rather than
+#: assumed.
+_SPECIALNETS = re.compile(r"^SPECIALNETS\s+(\d+)\s*;\s*$(.*?)^END SPECIALNETS", re.M | re.S)
+
+#: One entry of it: `- VGND + USE GROUND ;`, up to its terminating semicolon,
+#: which is where any geometry would also sit.
+_SPECIALNET = re.compile(r"-\s+(\S+)\s+(.*?);", re.S)
+
+#: What marks an entry as carrying routing rather than only a name. A DEF
+#: spells placed geometry with one of these inside the entry.
+_GEOMETRY = ("ROUTED", "FIXED", "COVER", "SHAPE", "RECT", "POLYGON", "LAYER")
+
+
+@dataclass(frozen=True)
+class SpecialNet:
+    """One `SPECIALNETS` entry: a power or ground net the template declares.
+
+    `routed` is the load-bearing field. A name with no geometry is a
+    declaration that binds nothing, which is why this file's `VPWR` does not
+    contradict the specification's `VDPWR` -- see the module docstring.
+    """
+
+    name: str
+    use: str
+    routed: bool
+
+
+def special_nets() -> dict[str, SpecialNet]:
+    """The template's power and ground nets, keyed by name.
+
+    The count on the section's own header is checked against the entries
+    found, so a parser that silently matches none of them is refused rather
+    than reporting a template with no supplies -- which is exactly the answer
+    this module would like to be true and must not invent.
+    """
+    found = _SPECIALNETS.search(_text())
+    if not found:
+        raise ValueError(f"{PATH} declares no SPECIALNETS section")
+    declared, body = int(found.group(1)), found.group(2)
+    nets: dict[str, SpecialNet] = {}
+    for name, rest in _SPECIALNET.findall(body):
+        use = re.search(r"USE\s+(\w+)", rest)
+        nets[name] = SpecialNet(
+            name=name,
+            use=use.group(1) if use else "",
+            routed=any(mark in rest for mark in _GEOMETRY),
+        )
+    if len(nets) != declared:
+        raise ValueError(
+            f"{PATH} says SPECIALNETS {declared} and {len(nets)} parsed: "
+            f"{sorted(nets)}. The section's shape has changed, and the supply "
+            "question rests on reading it correctly"
+        )
+    return nets
 
 
 #: The tile size in the template's file name, which is how the platform spells
