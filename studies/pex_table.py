@@ -142,6 +142,7 @@ BLOCKS = {
         Block("top_switch", "top switch", "build/topsw/pex", "pex-top-switch"),
         Block("input_switches", "input switches", "build/insw/pex", "pex-input-switch"),
         Block("phase_gen", "phase generator", "build/phasegen/pex", "pex-phase-gen"),
+        Block("dac_switches", "DAC switches", "build/dacsw/pex", "pex-dac-switch"),
     )
 }
 

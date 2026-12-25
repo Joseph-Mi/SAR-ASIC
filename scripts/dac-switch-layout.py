@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Draw the DAC switches: a binary ladder and the logic that drives it.
+
+The last undrawn block of the analog half. It is the first that is two blocks
+at once -- `layout/dac_switch_place.py` has the measurement that settled why
+it needs both placers -- and this script is the flow around that seam.
+
+It follows `scripts/phase-gen-layout.py` step for step, because the lessons
+that script carries are not about the phase generator:
+
+  * straps before rings, since a ring is sized from a row's extent and the
+    strap rails are part of that extent;
+  * a gencell's `nf` fingers share diffusion, which puts them in SERIES, so
+    every device is strapped or the extraction reads one long device of the
+    unit width -- and no DRC deck can see that, only the net count can;
+  * one ring per row and never per flavour group, because a group ring
+    satisfies `nwell.4` and still leaves a mid-row device 50 um from the
+    nearest tap against `LU.2`;
+  * the output GDS is deleted before building, because a crash leaves a valid
+    file with the metal missing and DRC reports it clean;
+  * `drc style drc(full)`, because the default style omits connectivity rules
+    and once reported 0 on a block carrying 1108 of them.
+
+What is particular to this block is the seam. The ladder's rows are abutted
+and the logic's are gate-gapped, so a router that assumes one spacing is wrong
+about half the block. The gate nets are where that bites: the input switches
+tie a whole row to one phase line with a single bar, and here every branch's
+switch gate is a different net driven by that branch's own taper.
+"""
+
+from __future__ import annotations
+
+import pathlib
+import re
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT / p) for p in ("tech", "reference", "model", "sim", "layout")]
+
+import analog  # noqa: E402
+import comparator_layout  # noqa: E402
+import dac_switch_place  # noqa: E402
+import devices  # noqa: E402
+import template  # noqa: E402
+
+TOP = analog.DAC_SWITCHES_NAME
+OUT = pathlib.Path("build/layout") / f"{TOP}.gds"
+WORK = pathlib.Path("build/dacsw")
+
+#: Join each segment's finger gates on li and metal1. Without it the
+#: extraction reports one gate node per finger and the block would need
+#: thousands of hand-drawn gate connections.
+GENCELL_OPTIONS = "conn_gates 1"
+
+
+def netlist() -> str:
+    """The block, from the same function the benches build it with."""
+    scheme = analog.NonOverlap(devices=devices.Sky130("tt"))
+    body = "\n".join(analog.dac_switch_devices(scheme=scheme))
+    ports = " ".join(analog.dac_switch_terminals())
+    return f".subckt {TOP} {ports}\n{body}\n.ends\n"
+
+
+def _magic(script: pathlib.Path) -> str:
+    import os
+
+    pdk = pathlib.Path(os.environ["PDK_ROOT"]) / os.environ["PDK"]
+    return subprocess.run(
+        [
+            "magic",
+            "-dnull",
+            "-noconsole",
+            "-rcfile",
+            str(pdk / "libs.tech/magic/sky130A.magicrc"),
+            str(script),
+        ],
+        capture_output=True,
+        text=True,
+        cwd=pathlib.Path.cwd(),
+    ).stdout
+
+
+def drc(path: pathlib.Path, top: str) -> tuple[int, list[str]]:
+    """Magic's own DRC on the written file, at the full style.
+
+    `drc style drc(full)` is load-bearing: the default omits connectivity
+    rules. And `drc list count` is not used -- on a dirty cell it returns a
+    list and the count parse finds nothing.
+    """
+    script = WORK / "drc.tcl"
+    script.write_text(
+        "\n".join(
+            [
+                f"gds read {path}",
+                f"load {top}",
+                "select top cell",
+                "drc on",
+                "drc euclidean on",
+                "drc style drc(full)",
+                "drc check",
+                "drc catchup",
+                'puts "DRCTOTAL: [drc list count total]"',
+                "set all [drc listall why]",
+                "foreach {why boxes} $all { puts \"DRCRULE: $why\" }",
+                "quit -noprompt",
+            ]
+        )
+        + "\n"
+    )
+    out = _magic(script)
+    total = re.search(r"^DRCTOTAL: (\d+)$", out, re.M)
+    rules = re.findall(r"^DRCRULE: (.*)$", out, re.M)
+    if total is None:
+        raise SystemExit("magic reported no DRC total; the check did not run")
+    return int(total.group(1)), rules
+
+
+def clear_output() -> None:
+    """Delete the GDS before building.
+
+    A crash partway leaves a valid file with the metal missing, and every DRC
+    deck calls that clean. Deleting it first means a failed run has no output
+    rather than a passing one.
+    """
+    if OUT.exists():
+        OUT.unlink()
+
+
+def main() -> int:
+    import os
+
+    import array_bottom
+    import device_strap
+    import gdspy
+    import input_switch_guard
+
+    found = comparator_layout.devices_from(netlist())
+    switches, logic = dac_switch_place.split(found)
+    print(f"  {len(found)} devices: {len(switches)} switches, {len(logic)} logic")
+
+    needed = dac_switch_place.for_sizing(found)
+    WORK.mkdir(parents=True, exist_ok=True)
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    clear_output()
+
+    sizes = comparator_layout.extents(needed, WORK, options=GENCELL_OPTIONS)
+    print(f"  measured {len(sizes)} device cells")
+
+    placed, baseline = dac_switch_place.place(found, sizes)
+    width, height = dac_switch_place.extent(placed, baseline, sizes)
+    strip_w, strip_h = template.analog_strip()
+    print(f"  {len(baseline)} rows, block {width:.2f} x {height:.2f} um")
+    if width > strip_w or height > strip_h:
+        raise SystemExit(
+            f"the packed block is {width:.2f} x {height:.2f} um and the analog strip "
+            f"is {strip_w:.2f} x {strip_h:.2f}: refusing to draw it"
+        )
+
+    script = WORK / f"{TOP}.tcl"
+    script.write_text(
+        comparator_layout.tcl(
+            needed,
+            placed,
+            sizes,
+            top=TOP,
+            out=OUT,
+            baseline=baseline,
+            options=GENCELL_OPTIONS,
+        )
+    )
+    for stale in WORK.glob("*.mag"):
+        stale.unlink()
+    log = _magic(script)
+
+    arrived = comparator_layout.placements(log)
+    absent = set(placed) - set(arrived)
+    if absent:
+        raise SystemExit(f"{len(absent)} devices did not reach the layout: {sorted(absent)[:6]}")
+    print(f"  placed {len(arrived)} devices")
+
+    library = gdspy.GdsLibrary(infile=str(OUT))
+    written = library.cells[TOP]
+    if len(written.references) != len(placed):
+        raise SystemExit(f"{len(placed)} devices asked for, {len(written.references)} instances")
+
+    strapped = {}
+    for name in placed:
+        strapped[name] = device_strap.strap_outside(
+            written, library.cells[sizes[name][2]], arrived[name], array_bottom.rectangle
+        )
+    bars = sum(r["drain"]["bars"] + r["source"]["bars"] for r in strapped.values() if r)
+    print(f"  straps: {len(strapped)} devices, {bars} diffusion bars tied")
+
+    rung = input_switch_guard.add_rings(written, placed, arrived, sizes, channel=0.0)
+    taps = sum(v["taps"] for v in rung.values())
+    print(f"  rings: {len(rung)} rows, {taps} tap contacts")
+
+    library.write_gds(str(OUT))
+    (lo, hi) = written.get_bounding_box()
+    print(f"  drawn bbox {hi[0] - lo[0]:.2f} x {hi[1] - lo[1]:.2f} um")
+    print(f"  wrote {OUT}")
+
+    count, rules = drc(OUT, TOP)
+    print(f"  drc on the written file: {count}")
+    for rule in list(dict.fromkeys(rules))[:6]:
+        print(f"    {rule}")
+    return 1 if count else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

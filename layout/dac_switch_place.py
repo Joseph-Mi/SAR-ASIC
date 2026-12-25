@@ -1,0 +1,209 @@
+"""Place the DAC switches: a binary ladder and its per-branch logic, in one cell.
+
+This block is the first that is two blocks. The three drawn before it are each
+one kind of thing -- the comparator is a matched pair, the input switches are a
+binary ladder, the phase generator is logic -- and each has a placer that
+assumes it. The DAC switches are a ladder *and* logic, and the measurement that
+settled how to draw them is that **using either placer for the whole block is
+worse than using both**:
+
+    switch ladder + logic through `phase_gen_place.pack_columns`
+        1689.08 x 16.78 = 28,343 um2, five times the strip's width
+    switch ladder through `input_switch_place.pack`, logic through
+    `pack_columns`
+        ~6,150 + ~10,520 = ~16,670 um2
+
+The difference is `GATE_GAP`. A logic gate must be reachable, so the phase
+generator's placer leaves a routing gap between every gate; a switch finger
+must only be *parallel*, so the input switches' placer abuts them. Gate-gapping
+2,047 switch fingers spends the gap 2,047 times on devices that have one gate
+net between them. Abutting logic gates makes them unroutable. So the kind of
+device decides the placer, and this module is the seam.
+
+**What it does not do is choose where the block sits.** DD-13 asks for the
+switches at the array edge, and the reason that was thought to matter --
+keeping each branch's wire short -- does not survive the arithmetic: the
+bottom-plate node is driven at all times, so wire capacitance on it never
+enters the top plate's charge-conservation sum and cannot move a threshold.
+It lands on settling instead, where the term divides by `2**k` and so vanishes
+exactly where settling binds (branch 9, 166 ns against a 225 ns clock). The
+block is therefore shaped for area and for fit, and `docs/dac-switch-layout.md`
+records the derivation rather than this module repeating it.
+"""
+
+from __future__ import annotations
+
+import re
+
+import input_switch_place as ladder
+import phase_gen_place as logic
+
+#: Which devices are the switches themselves. `analog.dac_switch_devices`
+#: names them `dp<k>` (to the reference) and `dn<k>` (to ground), plus `dnd`
+#: for the terminating branch; everything else is a NOR, an inverter or a
+#: taper stage. Matched on the name because that is what the netlist states --
+#: a width threshold would have put the MSB's taper stages, which are wider
+#: than the lighter branches' switches, on the wrong side of the seam.
+SWITCH = re.compile(r"^d[pn]")
+
+#: How wide a logic row may get before the next gate starts a new pair. The
+#: whole block in two rows is 1689 um against a 334.88 um strip, so the logic
+#: has to wrap whatever else is true. Narrower than the strip because the
+#: block has to leave room beside it for the array it serves.
+LOGIC_ROW_WIDTH = 160.0
+
+#: How wide a ladder row may get. Not `input_switch_place.ROW_WIDTH`, which
+#: is 120 and tuned for a block that sits beside the array: every row pair
+#: costs two guard-ring allowances and a row gap, about 7 um of height, so
+#: 43 segments at 120 um is twelve rows and 84 um of pure overhead. Passed
+#: explicitly rather than by patching that module, because its default is
+#: bound at definition time and assigning the attribute does nothing -- a
+#: sweep that "varied" it reported four identical rows before this was found.
+LADDER_ROW_WIDTH = 120.0
+
+def group_gap() -> float:
+    """What must separate one group of rows from the next.
+
+    Not a constant, and the constant it replaces is why. This was 2.0 um --
+    "one more row gap and nothing cleverer" -- against rows that each carry
+    their own guard ring and n-well. The written block reported **6,526** DRC
+    errors, led by `nwell.2a` (spacing under 1.27), `nwell.1` (width under
+    0.84) and `diff/tap.11`: two rings standing on each other.
+
+    The right figure is the one both existing placers already compute, and it
+    is derived rather than measured -- a ring allowance below the upper row, a
+    ring allowance above the lower one, and whichever of the two flavours'
+    row gaps is larger between them. `input_switch_place.pack` spaces its
+    twelve rows this way and `phase_gen_place.pack_columns` spaces its two the
+    same; this is the same arithmetic at the seam between groups, reused
+    rather than restated.
+    """
+    import input_switch_guard as guard
+
+    return (
+        guard.ring_allowance("n")
+        + guard.ring_allowance("p")
+        + max(guard.row_gap("n"), guard.row_gap("p"))
+    )
+
+
+def is_switch(name: str) -> bool:
+    """Is this device one of the DAC's own switches, rather than its logic?"""
+    return SWITCH.match(name) is not None
+
+
+def split(devices) -> tuple[tuple, tuple]:
+    """Separate the ladder from the logic, preserving each one's order."""
+    switches = tuple(d for d in devices if is_switch(d.name))
+    gates = tuple(d for d in devices if not is_switch(d.name))
+    if not switches:
+        raise ValueError("no DAC switches in the netlist: the seam matched nothing")
+    if not gates:
+        raise ValueError("no logic in the netlist: this block drives its switches")
+    return switches, gates
+
+
+def wrap(body, order, sizes, row_width: float = LOGIC_ROW_WIDTH) -> list[list[str]]:
+    """Cut the annealed gate order into row pairs no wider than `row_width`.
+
+    `pack_columns` places every gate in one pair of rows, which is right for a
+    block that fits in one and is what makes this block 1689 um wide. Cutting
+    the order rather than re-annealing keeps the ordering the anneal bought:
+    gates that wanted to be neighbours still are, except across the few cuts.
+    """
+    widths = logic.measured_widths(body, sizes)
+    rows, current, used = [], [], 0.0
+    for gate in order:
+        width = widths[gate]
+        if current and used + width > row_width:
+            rows.append(current)
+            current, used = [], 0.0
+        current.append(gate)
+        used += width + logic.GATE_GAP
+    if current:
+        rows.append(current)
+    if not rows:
+        raise ValueError("the gate order is empty, so the logic has no rows")
+    return rows
+
+
+def for_sizing(devices) -> tuple:
+    """Every device Magic must measure: the ladder folded, the logic as it is.
+
+    The caller needs this before `place`, because `place` wants `sizes` and
+    `sizes` is keyed by the names the fold invents. Folding twice is safe --
+    `fold` is a pure function of the netlist -- and the alternative, threading
+    the folded list back out of `place`, makes the caller hold two lists whose
+    agreement nothing checks.
+    """
+    switches, gates = split(devices)
+    return tuple(ladder.fold(switches)) + tuple(gates)
+
+
+def place(
+    devices,
+    sizes,
+    row_width: float = LOGIC_ROW_WIDTH,
+    ladder_width: float = LADDER_ROW_WIDTH,
+) -> tuple[dict, dict]:
+    """Place the whole block, returning what `comparator_layout.tcl` wants.
+
+    `placed[name] = (row_key, x)` and `baseline[row_key] = y`, the contract
+    both existing placers already converge on. Row keys keep `n`/`p` as their
+    first character because `input_switch_guard.flavour_of` reads that one
+    character to decide which implant a row's ring is drawn in, and a row
+    ringed in the wrong implant is a short that no DRC deck reports.
+    """
+    switches, gates = split(devices)
+
+    folded = ladder.fold(switches)
+    placed, baseline = ladder.pack(folded, sizes, row_width=ladder_width)
+    placed = dict(placed)
+    baseline = dict(baseline)
+
+    tops = [baseline[key] + sizes[name][1] for name, (key, _) in placed.items()]
+    lift = max(tops) + group_gap()
+
+    body = [_line_of(d) for d in gates]
+    order, _ = logic.annealed_order(body, logic.measured_widths(body, sizes))
+    for index, chunk in enumerate(wrap(body, order, sizes, row_width)):
+        # `gate_of` takes the raw first field -- it strips the SPICE letter
+        # and the half suffix in one slice -- so passing `device_name`'s
+        # output here strips one character too many and loses the gate.
+        wanted = set(chunk)
+        part = [line for line in body if logic.gate_of(line.split()[0]) in wanted]
+        sub, bases = logic.pack_columns(part, chunk, sizes)
+        height = 0.0
+        for name, (row, x, _, tall, _) in sub.items():
+            key = f"{row}l{index}"
+            placed[name] = (key, x)
+            baseline[key] = lift + bases[row]
+            height = max(height, bases[row] + tall)
+        lift += height + group_gap()
+
+    missing = {key for key, _ in placed.values()} - set(baseline)
+    if missing:
+        raise ValueError(f"rows {sorted(missing)} hold devices but have no baseline")
+    return placed, baseline
+
+
+def _line_of(device) -> str:
+    """Rebuild the netlist line a `Device` was parsed from.
+
+    `phase_gen_place` reads lines and `comparator_layout.Device` is what the
+    ladder's side wants, so one of the two has to be reconstructed. This
+    direction is the safe one: every field it writes is a field the parser
+    read, so a round trip that loses something fails the gate-name lookup
+    immediately rather than placing a device the netlist does not have.
+    """
+    params = f"L={device.length} W={device.w} nf={device.nf}"
+    if device.m != 1:
+        params += f" m={device.m} mult={device.m}"
+    return f"X{device.name} {' '.join(device.nets)} {device.model} {params}"
+
+
+def extent(placed, baseline, sizes) -> tuple[float, float]:
+    """The block's width and height, from the map rather than from the GDS."""
+    right = max(x + sizes[name][0] for name, (_, x) in placed.items())
+    top = max(baseline[key] + sizes[name][1] for name, (key, _) in placed.items())
+    return right, top
