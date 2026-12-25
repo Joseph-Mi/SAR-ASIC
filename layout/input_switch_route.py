@@ -330,16 +330,32 @@ def _candidates(lo: float, hi: float, pitch: float):
     edges are where a neighbouring branch's narrow rail has no choice,
     and a narrow rail that finds nothing free is a failure rather than a
     longer wire.
+
+    The last offer is the window's own edge, and it has to be made
+    explicitly: the walk advances half a pitch at a time, so a window
+    narrower than a pitch would otherwise be tried at its middle alone and
+    refused while part of it was free.
     """
     middle = (lo + hi) / 2
     step = pitch / 2
     reach = max(0.0, (hi - lo) / 2)
-    offset = 0.0
+    offsets, offset = [], 0.0
     while offset <= reach + 1e-9:
+        offsets.append(offset)
+        offset += step
+    # The walk steps by half a pitch, so a window **narrower than one pitch**
+    # is represented by its middle and nothing else -- its own edges are never
+    # reached. That failed the DAC ladder's `gate_n9`, whose 0.600 um window
+    # sits 0.635 um from a point riser: the middle is 0.045 short of the pitch
+    # and the free quarter of the window to its left was never offered. The
+    # edge is added when the walk falls short of it, which changes nothing for
+    # a window a pitch or more wide.
+    if reach > 1e-9 and offsets[-1] < reach - 1e-9:
+        offsets.append(reach)
+    for offset in offsets:
         yield middle + offset
         if offset:
             yield middle - offset
-        offset += step
 
 
 #: The smallest metal2 a via2 may sit in, and the smallest metal3.
