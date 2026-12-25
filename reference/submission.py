@@ -92,6 +92,17 @@ CLOCK_HZ = 0
 #: The second analog supply, which this design does not use: every device in it
 #: is a 1.8 V core device, and asking for the 3.3 V rail would mean a different
 #: template and a different die.
+#:
+#: **The platform spells this key two ways and it matters only when the answer
+#: is true.** The analog specification says to set `uses_3v3: true`; the
+#: template's own `info.yaml` ships `uses_vapwr`. The template's spelling is
+#: the one emitted here, because it is the file the tooling is shipped beside.
+#: With the rail unused the two are equivalent -- an unrecognised key and a
+#: key set false both read as false -- so nothing is at risk today, and that
+#: equivalence is exactly why this is a comment rather than a decision. A
+#: project that wants the 3.3 V rail must find out which key is read before
+#: trusting either, because the failure is silent in the one direction that
+#: matters: a `true` under the wrong name is a request that never arrives.
 USES_VAPWR = False
 
 #: Where the platform looks for the files below, relative to the submission

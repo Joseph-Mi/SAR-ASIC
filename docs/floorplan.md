@@ -52,6 +52,83 @@ PDN. Signals never reached met5 at that utilisation, so the cost was entirely
 in the power grid -- `PDN_MULTILAYER: false` and `RT_MAX_LAYER: met4` are
 what make a run compliant.
 
+### The permitted minimum width is not a width this project can use
+
+1.2 um is a *drawing* rule: it says what the process will etch, not what a
+wire will survive. Two laws decide the second question and the process states
+both -- in the technology LEF, because **no DRC deck states a current rule at
+all**, so a stripe too narrow for its current is clean on all five decks.
+
+At `max`, met4 is 0.056 ohm/sq and averages 6.8 mA per micrometre of width at
+a junction temperature of 90 C. Against this project's own declared budget --
+`I_PDN_DROP` 20 mA, `V_PDN_DROP` 100 mV:
+
+| | at 1.2 um | width 20 mA needs |
+|---|---|---|
+| electromigration | carries **8.16 mA**, 2.45x over | **2.94 um** |
+| IR drop, fed one end | **192 mV**, 1.92x over | 2.30 um |
+| IR drop, fed both ends, spread load | 24 mV, inside | -- |
+
+**Electromigration binds, and it is the one of the two that no floorplan
+decision can soften:** the whole current passes the narrowest point whatever
+the feed looks like, while the drop figure moves by eight times depending on
+where the platform's grid lands on the tile -- which is not a fact this
+project has. So the stripes are **at least 2.94 um**, or there are three of
+them per net; and bringing 20 mA down from met4 takes **42 via3 cuts**, at
+0.48 mA a cut, which is the usual way a compliant width still fails.
+
+The laws are `model/pdn.py`, their four feed factors checked against a solved
+ladder rather than asserted, and the numbers are read from the process by
+`sky130.conductor()`. The LEF's unit is established rather than assumed: it
+states `RPERSQ 0.056` where Magic states `resist (allm4)/metal4 56`, and the
+two agree across all three corners, which one number alone could not show.
+
+---
+
+### What the supplies are called, which looked like a contradiction
+
+The stripes above carry three names and the platform states them twice,
+differently. The analog specification, the shuttle's Verilog template and the
+Magic script that draws the stripes all say `VGND`, `VDPWR` and -- on the
+3.3 V templates -- `VAPWR`. The vendored DEF says `VGND` and `VPWR`. This was
+recorded as two upstream repositories disagreeing, to be settled against
+whichever shuttle was targeted, and it was treated as an M9 blocker.
+
+It is not a disagreement, because **the DEF does not place power.** All four
+analog templates, 1x2 and 2x2 and both `_3v3` variants, carry the identical
+block
+
+    SPECIALNETS 2 ;
+        - VGND + USE GROUND ;
+        - VPWR + USE POWER ;
+    END SPECIALNETS
+
+with no geometry under either name, and none of the 51 `PINS` is a supply.
+The names are declared and nothing is drawn beneath them, which is the same
+thing this document says one paragraph above: power is not in the template.
+What the platform's Magic script does is read the file for -- its own comment
+-- "the pin positions", and then paint and label met4 itself, from
+
+    set POWER_STRIPES {
+        VDPWR 1um
+        VGND  4um
+    }
+
+with `VAPWR` on a commented line for the 3.3 V templates. So `VPWR` never
+reaches a submitted layout, and there is nothing for a project to choose
+between: the Verilog ports, the specification's pin list and the labels on
+the drawn metal are one set of names.
+
+`VPWR` is the sky130 standard cells' own rail name -- what a digital tile's
+PDN is built out of -- inherited by an analog template that places no PDN. It
+is the error shape this project keeps meeting: a name read out of the
+authoritative-looking file, correct for the layer it came from and wrong for
+the one it was read into, exactly like `capm.11`'s three values and the MiM's
+absent area rule. What makes it stay resolved is that the claim it rests on
+is a reading rather than a memory -- `template.special_nets()` parses the
+block and `tech/tests/test_template.py` asserts both that the entries carry no
+geometry and that a refresh adding geometry would be noticed.
+
 ---
 
 ## The split
