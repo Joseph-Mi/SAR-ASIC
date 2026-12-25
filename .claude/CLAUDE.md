@@ -1672,7 +1672,37 @@ Delete each one when it is fixed.
   and the heights use `ring_allowance`'s **reserved** 3.380 um per row
   against a drawn ring of about 2.640, so the real bound is looser than this.
 
-  **What is open is which way to spend it, and it is Joseph's call.** Either
+  **And the free region is an L, whose notch closes it without touching the
+  digital half.** Measured: with the array bottom-left and the input switches
+  bottom-right, the free area is a full-width band 334.88 x 62.120 above the
+  array *plus* a notch 135.710 x 13.320 above the input switches -- 1,807.7
+  um2 of real silicon that nothing in this design is shaped to use, because
+  the narrowest DAC row is 255.680 um and misses the notch's width by 119.970.
+
+  It is usable by *pieces*. Row `p1` is 259.85 um long and 5.390 drawn, so cut
+  in two it stacks inside the notch -- 2 x 5.390 + 1.630 = 12.410 against
+  13.320 -- and the whole row leaves the band, taking its height and one of
+  the three expensive pfet boundaries with it. **Five bands, 36.950 um against
+  39.230: closes with 2.280 to spare.** Swept over every row, `p1` is the best
+  and `n0`/`n1` also close, by 0.440; the two tall logic rows do not fit the
+  notch twice and change nothing.
+
+  **A bigger lever sits beside it and is untested: the rings need not be
+  rectangles.** `rings.draw` takes one bounding box and draws four rectangles,
+  so every row pays `2 * ring_allowance` = 3.380 um of its own. Nothing in the
+  process requires that shape -- `nwell.4`, `LU.2`/`LU.3` and the implant
+  rules are satisfied by any rectilinear closed loop -- and two stacked
+  same-flavour rows under one ring would pay it once: `n0 + n1` at 6.60 um
+  against 9.98. At three pairs that is about 10 um, several times the notch.
+  `input_switch_guard` gives a reason for one ring per row -- "a group ring
+  ... leaves a mid-row device 50 um from the nearest tap against LU.2" -- and
+  that reason does not obviously transfer to rows stacked rather than spread,
+  where the shared ring's long edges run within about 1.6 um of every device.
+  It is a measurement nobody has taken, not a rule.
+
+  **What is open is which way to spend it, and it is Joseph's call.** The L
+  closes it with no change to the digital half, so the options below are no
+  longer forced. Either
   the digital half comes down to 66.5 um -- it hardened at 80 with ~50 um of
   tile height in reserve, so this is not obviously dear -- or DAC rows go
   under the array, where 98.7% of the silicon is FEOL-free (239 um2 of union,
