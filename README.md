@@ -216,30 +216,58 @@ percentages in it is the first thing to go stale without anyone noticing.
 
 | Block | Circuit | Schematic | Layout | DRC | LVS | PEX |
 |---|---|---|---|---|---|---|
-| Capacitor array | yes | yes | yes | yes | **yes** | no |
-| Comparator | yes | yes | in progress | pads only | in progress | no |
-| Phase generator | yes | yes | no | - | no | no |
-| Top switch | yes | yes | no | - | no | no |
-| Input switches | yes | yes | no | - | no | no |
-| DAC switches + drivers | yes | yes | no | - | no | no |
+| Capacitor array | yes | yes | yes | yes | yes | yes |
+| Comparator | yes | yes | yes | yes | yes | yes |
+| Phase generator | yes | yes | yes | yes | yes | yes |
+| Top switch | yes | yes | yes | yes | yes | yes |
+| Input switches | yes | yes | yes | yes | yes | yes |
+| DAC switches + drivers | yes | yes | placed, not routed | yes | no | - |
+
+What each column has to mean, because a bare `yes` is where this table would
+rot first. DRC is **all five decks** -- Magic plus KLayout's four -- because
+they disagree about what is clean and this project has drawn geometry that
+four of them passed. LVS is netgen matching uniquely with no property errors,
+from a sheet the editor netlists rather than from the generator's own idea of
+the circuit. PEX is a committed per-net and per-pair capacitance table under
+`studies/`, written by one reader for every block so that two of them cannot
+disagree about which block they describe.
+
+The DAC switches are the row to read carefully, and `placed, not routed` is
+the whole of it: their devices sit where they belong and the five decks pass,
+but no wire is drawn between them. A clean DRC on an unrouted block says only
+that the geometry is drawable -- a short in this process is not a DRC error
+at all, it is two polygons merging into one -- and there is nothing yet for
+LVS to compare, so `scripts/dac-switch-lvs.sh` refuses the block rather than
+passing it: the extraction has no ports, because a label without routing is
+not a pin.
 
 The sheet that integrates them, `xschem/sar_analog.sch`, keeps its own live
 inventory: `test_nothing_floats_but_the_switches_that_are_not_drawn_yet` names
 every net still reaching one thing, and a net leaves that list the moment a
-block arrives to drive it.
+block arrives to drive it. Its name is now behind the design: every switch
+block is on the sheet, and what is left floating is the forced-input
+multiplexer's node alone.
 
-Everything measured so far is level 2 of the fidelity ladder in
-[.claude/MATH.md](.claude/MATH.md) -- devices simulated, no extracted
-parasitics. Level 3 arrives with the layout, and the gap between the two is
-routing.
+Five of the six blocks are extracted, so what they carry is level 3 of the
+fidelity ladder in [.claude/MATH.md](.claude/MATH.md) -- the drawn
+interconnect, and not only what the device models already know. That step is
+not a formality: the array's first extraction came back with codes missing,
+which no schematic-level run of it could have seen, and it is what sent the
+placement above back for the chunked interleave. What is still level 2 is the
+converter as a whole, because each block is extracted on its own and the tile
+is not assembled.
 
 The digital half is complete and verified: cocotb benches, SymbiYosys proofs
-mutation-checked against four known defects, and coverage. It has been
-hardened by LibreLane once, into 334.88 x 80 um with no DRC, LVS, XOR or
-antenna violations. **That run is recorded but not reproducible** -- its
-configuration and constraints were never committed, which by this project's
-own rule leaves the numbers in the weakest form available, a paragraph. A
-committed config beside a committed baseline is the open finding that fixes it.
+mutation-checked against four known defects, and coverage. It hardens by
+LibreLane into the committed 334.88 x 70 um with nothing on any of the six
+signoff gates and positive setup and hold, and the run is reproducible now
+rather than recounted -- `make harden` against a committed config, a committed
+pin template and the project's own constraints, with
+`hdl/openlane/height_baseline.txt` carrying every height that closes and the
+row quantum that decides where the floor is. What that baseline is for is the
+row it ends on: the honest output loads cost fifteen nanoseconds of setup
+slack against the flow's blanket fallback, so most of the margin this half was
+once credited with was margin the constraints invented.
 
 ## Design for test
 
