@@ -15,7 +15,11 @@ no LVS and no PEX.** What that means and what is left is at the bottom.
 | `make dac-switch-layout` | draw it -- `build/layout/dac_switches.gds` |
 | `make drc-dac-switch` | all five decks |
 | `make lvs-dac-switch` | device LVS (needs routing; does not pass yet) |
-| `make pex-dac-switch` | parasitics (needs LVS) |
+
+There is no `pex-dac-switch` yet: `tests/test_pex_registry.py` holds the
+Makefile and `studies/pex_table.BLOCKS` to one set of blocks, and a registry
+row asserts a committed baseline, which needs LVS first. The target, the row
+and the table land together.
 
 The output name is `dac_switches.gds` and not something tidier because
 `sak-drc.sh` refuses a layout whose file name and top cell disagree.

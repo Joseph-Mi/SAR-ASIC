@@ -694,10 +694,12 @@ drc-dac-switch: dac-switch-layout
 lvs-dac-switch: dac-switch-layout
 	@OUT=$(BUILD_DIR)/dacsw/lvs GDS=$(BUILD_DIR)/layout/dac_switches.gds PYTHON=$(PYTHON) sh scripts/dac-switch-lvs.sh
 
-## pex-dac-switch: extract the DAC switches' parasitics -- PEX_R=1 adds R
-pex-dac-switch: dac-switch-layout
-	@BLOCK=dac_switches GDS=$(BUILD_DIR)/layout/dac_switches.gds \
-	 OUT=$(BUILD_DIR)/dacsw/pex sh scripts/comparator-pex.sh
+# No `pex-dac-switch` target yet, deliberately. `tests/test_pex_registry.py`
+# holds the Makefile and `studies/pex_table.BLOCKS` to the same set of blocks,
+# and a registry row asserts a committed baseline -- which this block cannot
+# have until it routes and passes LVS. So the target and the row land
+# together, with the table, in one commit. The recipe is a one-liner on the
+# pattern of `pex-phase-gen` when that happens.
 
 ## top-switch-layout: draw the sampling top switch as one 8 um finger
 top-switch-layout:
@@ -714,7 +716,7 @@ lvs-top-switch: top-switch-layout
 .PHONY: array-layout verify-layout drc-array lvs-array comparator-layout phase-gen-layout drc-phase-gen lvs-phase-gen lvs-input-switch
 .PHONY: drc-comparator lvs-comparator pex-comparator pex-array pex-top-switch pex-phase-gen phase-gen-pex-table pex-tables pex-input-switch
 .PHONY: top-switch-layout drc-top-switch lvs-top-switch
-.PHONY: dac-switch-layout drc-dac-switch lvs-dac-switch pex-dac-switch
+.PHONY: dac-switch-layout drc-dac-switch lvs-dac-switch
 
 
 ## harden: place and route the digital macro at the committed die height
