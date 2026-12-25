@@ -17,22 +17,29 @@ The chain, each step arithmetic on a drawn block:
 so the DAC has `strip height - array - phase_gen` = 39.230 um, and eight
 guard-ringed rows standing alone need 55.600.
 
-**Two levers together close it and neither does alone.** Splitting the block
-into separate ringed rows recovers area and not height. Packing the logic into
-one row-pair instead of two (`test_dac_logic_gap`) removes `nl1` and `pl1`,
-18.530 um, and takes the requirement to 37.070 -- inside 39.230 with 2.160 to
-spare.
+**Two levers help a great deal and still do not close it.** Splitting the
+block into separately ringed rows recovers area and not height. Packing the
+logic into one row-pair instead of two (`test_dac_logic_gap`) removes `nl1`
+and `pl1`, 18.530 um of row. Together they take the requirement from 63.260
+to 42.720 um -- against 39.230 available, **over by 3.490**.
 
-**What is deliberately not asserted here is the verdict.** The 2.160 um has to
-absorb the spacing between six separately ringed pieces, and that rule is not
-pinned: `IMPLANT_SPACING` is 0.38 um and governs two rings of the *same*
-flavour, which is four of the five boundaries; what separates a psdm ring from
-an nsdm one has not been measured, and at five boundaries the answer is worth
-more than the margin. So this file holds the two requirements and the budget,
-and records the gap in the evidence rather than closing it with a guess. The
-figures also use `ring_allowance`'s **reserved** 3.380 um per row where the
-drawn ring measures about 2.640, so the pessimistic accounting is the one that
-fits.
+**The stacking cost is why, and it was the thing left unmeasured.** Six pieces
+have five boundaries and `input_switch_guard.row_gap` is exactly "clearance
+between this row's ring and the next row's": 0.380 for an n-flavour row, but
+**1.630** for a p-flavour one, which owes `nwell.2a` plus the well reaching
+past its own ring at each side. Three of the six rows are pfet rows, so no
+ordering avoids three expensive boundaries: the best order costs 5.650 um and
+the worst 8.150, and ordering is therefore worth 2.500 um rather than the
+margin. An earlier reading of this charged `IMPLANT_SPACING`'s 0.38 at every
+boundary and concluded the block fits with 2.160 to spare; that constant is
+one *term* of `row_gap` and the maximum is what applies.
+
+**So the result is a bound on the digital half, not a pass.** Six rows need
+42.720 um, so `DIGITAL_HEIGHT` must be **<= 66.510** -- against 59.551 for
+the block as drawn today, which is what the two levers buy. The figures use
+`ring_allowance`'s **reserved** 3.380 um per row where the drawn ring measures
+about 2.640, so this is the pessimistic accounting and the real bound is
+looser.
 """
 
 from __future__ import annotations
@@ -123,55 +130,95 @@ def test_every_dac_row_is_forced_into_the_arrays_y_complement():
 
 
 @needs_pdk
-def test_eight_ringed_rows_do_not_fit_and_six_do():
-    heights = _standalone_heights()
-    assert set(DROPPED) <= set(heights)
-    eight = sum(heights.values())
-    six = sum(h for row, h in heights.items() if row not in DROPPED)
-    available = _available()
+def test_neither_lever_alone_nor_both_together_close_the_band():
+    """What each lever is worth, and that the pair still misses."""
+    import itertools
 
-    assert available == pytest.approx(39.230, abs=0.01)
-    assert eight > available, (
-        f"eight ringed rows come to {eight:.3f} um against {available:.3f} "
-        "available, so the overflow this rests on is gone"
-    )
-    assert six < available, (
-        f"six ringed rows come to {six:.3f} um against {available:.3f} "
-        "available, so one logic row-pair no longer closes it"
-    )
-    # Both levers are needed: dropping the two rows alone is not what closes
-    # it, the split is too -- a monolith of six rows still carries its
-    # inter-row channels and is taller than the sum of the standalone rows.
-    assert eight - six == pytest.approx(18.530, abs=0.05)
-
-
-@needs_pdk
-def test_the_margin_is_thinner_than_the_spacing_nobody_has_measured():
-    """The honest limit of the result above, asserted rather than written.
-
-    Five boundaries separate six stacked pieces. Four are same-flavour and
-    `IMPLANT_SPACING` gives 0.38; the fifth is a psdm ring against an nsdm one
-    and no constant here states it. If that one rule exceeds the slack, the
-    verdict flips -- so the test records that the margin cannot absorb an
-    arbitrary answer, which is what makes measuring it the next step.
-    """
     import input_switch_guard
 
     heights = _standalone_heights()
-    six = sum(h for row, h in heights.items() if row not in DROPPED)
-    slack = _available() - six
-    same = input_switch_guard.IMPLANT_SPACING
-    assert set(same.values()) == {0.38}, (
-        "IMPLANT_SPACING now differs by flavour, so the four same-flavour "
-        "boundaries are no longer one number and this accounting must change"
+    assert set(DROPPED) <= set(heights)
+    available = _available()
+    assert available == pytest.approx(39.230, abs=0.01)
+
+    def cost(order):
+        rows = sum(heights[row] for row in order)
+        gaps = sum(
+            max(input_switch_guard.row_gap(a), input_switch_guard.row_gap(b))
+            for a, b in zip(order, order[1:], strict=False)
+        )
+        return rows + gaps
+
+    eight = min(cost(o) for o in itertools.permutations(sorted(heights)))
+    six_rows = [row for row in sorted(heights) if row not in DROPPED]
+    six = min(cost(o) for o in itertools.permutations(six_rows))
+
+    assert eight == pytest.approx(63.260, abs=0.05)
+    assert six == pytest.approx(42.720, abs=0.05)
+    assert eight > available and six > available, (
+        f"six rows now come to {six:.3f} um against {available:.3f} available, "
+        "so the band closes and this finding should be withdrawn"
     )
-    four_same = 4 * 0.38
-    assert slack > four_same, (
-        f"{slack:.3f} um of slack cannot even carry the four same-flavour "
-        f"boundaries at {four_same:.3f}"
+    # The lever is large and is not enough, which is the whole result.
+    assert eight - six > 18.0
+
+
+@needs_pdk
+def test_the_stacking_cost_is_the_pfet_rows_and_ordering_cannot_avoid_it():
+    """Three pfet rows mean three expensive boundaries whatever the order."""
+    import itertools
+
+    import input_switch_guard
+
+    heights = _standalone_heights()
+    six = [row for row in sorted(heights) if row not in DROPPED]
+
+    def gaps(order):
+        return sum(
+            max(input_switch_guard.row_gap(a), input_switch_guard.row_gap(b))
+            for a, b in zip(order, order[1:], strict=False)
+        )
+
+    best = min(gaps(o) for o in itertools.permutations(six))
+    worst = max(gaps(o) for o in itertools.permutations(six))
+    assert best == pytest.approx(5.650, abs=0.01)
+    assert worst == pytest.approx(8.150, abs=0.01)
+    # The control: ordering matters, but far less than the shortfall, so it
+    # is not the lever. If this ever inverts, ordering becomes the answer.
+    shortfall = (
+        min(sum(heights[r] for r in o) + gaps(o) for o in itertools.permutations(six))
+        - _available()
     )
-    # And the control: it cannot carry an unbounded fifth.
-    assert slack - four_same < 1.0, (
-        "the slack now absorbs any plausible cross-flavour ring spacing, so "
-        "this caveat is closed and the finding should say the floorplan fits"
+    assert worst - best < shortfall + 1.0, (
+        "ordering now swings more than the shortfall, so choosing the order "
+        "could close the band on its own and this test has the wrong subject"
+    )
+    # And that the expensive boundary really is the pfet rule, not implant.
+    assert input_switch_guard.row_gap("p0") > input_switch_guard.row_gap("n0")
+    assert set(input_switch_guard.IMPLANT_SPACING.values()) == {0.38}
+
+
+@needs_pdk
+def test_the_result_is_a_bound_on_the_digital_half():
+    """What the two levers actually buy, stated as the number that decides."""
+    import itertools
+
+    import input_switch_guard
+    import template
+
+    heights = _standalone_heights()
+    six = [row for row in sorted(heights) if row not in DROPPED]
+    need = min(
+        sum(heights[r] for r in o)
+        + sum(
+            max(input_switch_guard.row_gap(a), input_switch_guard.row_gap(b))
+            for a, b in zip(o, o[1:], strict=False)
+        )
+        for o in itertools.permutations(six)
+    )
+    bound = template.DIGITAL_HEIGHT - (need - _available())
+    assert bound == pytest.approx(66.510, abs=0.05)
+    assert bound < template.DIGITAL_HEIGHT, (
+        "the bound now reaches the declared digital height, so the floorplan "
+        "closes as declared and this file should say so"
     )
