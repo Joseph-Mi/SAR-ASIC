@@ -102,7 +102,7 @@ def drc(path: pathlib.Path, top: str) -> tuple[int, list[str]]:
                 "drc catchup",
                 'puts "DRCTOTAL: [drc list count total]"',
                 "set all [drc listall why]",
-                "foreach {why boxes} $all { puts \"DRCRULE: $why\" }",
+                'foreach {why boxes} $all { puts "DRCRULE: $why" }',
                 "quit -noprompt",
             ]
         )
@@ -128,11 +128,11 @@ def clear_output() -> None:
 
 
 def main() -> int:
-    import os
+
+    import gdspy
 
     import array_bottom
     import device_strap
-    import gdspy
     import input_switch_guard
 
     found = comparator_layout.devices_from(netlist())
@@ -174,6 +174,29 @@ def main() -> int:
             f"({width * height / free:.2f}x what is left). Drawing it anyway: a measured "
             "size is what the floorplan needs, and the ledger's estimate was extrapolated."
         )
+
+    # The ladder must not be what sets the block's width. The block is as wide
+    # as the widest row either group produces, so a ladder capped below the
+    # logic's own width pays guard-ringed row pairs for width it is not using
+    # -- measured at 3,814.5 um2 between a 250 um ladder and a 280 um one,
+    # with the width identical at 312.66 either way. A ladder allowed the full
+    # width is worse again, because the packer fills greedily to its cap and
+    # then sets the width itself.
+    #
+    # Checked here and not in `layout/tests/` because it is a statement about
+    # this block's real proportions: on a fabricated fixture the logic spans
+    # 37 um against 92 gates' 312, so the assertion would hold or fail on the
+    # fixture's shape rather than the block's.
+    starved, starved_base = dac_switch_place.place(found, sizes, ladder_width=1.0)
+    logic_width, _ = dac_switch_place.extent(starved, starved_base, sizes)
+    if width > logic_width + 1e-6:
+        raise SystemExit(
+            f"the ladder sets the block's width -- {width:.2f} um against the "
+            f"{logic_width:.2f} um the logic alone needs -- so LADDER_ROW_WIDTH "
+            f"({dac_switch_place.LADDER_ROW_WIDTH}) is too large and is buying rows "
+            "at the cost of width"
+        )
+    print(f"  ladder stays inside the logic's {logic_width:.2f} um width")
 
     script = WORK / f"{TOP}.tcl"
     script.write_text(

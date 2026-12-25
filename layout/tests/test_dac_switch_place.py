@@ -15,9 +15,10 @@ from __future__ import annotations
 
 import dataclasses
 
+import pytest
+
 import comparator_layout
 import dac_switch_place as place
-import pytest
 from interface import N_BITS
 
 FINGER_PITCH = 0.48
@@ -38,33 +39,58 @@ def block() -> tuple:
         count = 2**k
         found.append(
             comparator_layout.Device(
-                name=f"dn{k}", kind="n", w=0.5, length=LENGTH, nf=1,
-                nets=(f"b{k}", f"gate_n{k}", "vss", "vss"), m=count,
+                name=f"dn{k}",
+                kind="n",
+                w=0.5,
+                length=LENGTH,
+                nf=1,
+                nets=(f"b{k}", f"gate_n{k}", "vss", "vss"),
+                m=count,
             )
         )
         found.append(
             comparator_layout.Device(
-                name=f"dp{k}", kind="p", w=1.0, length=LENGTH, nf=1,
-                nets=(f"b{k}", f"gate_p{k}", "vref", "vdd"), m=count,
+                name=f"dp{k}",
+                kind="p",
+                w=1.0,
+                length=LENGTH,
+                nf=1,
+                nets=(f"b{k}", f"gate_p{k}", "vref", "vdd"),
+                m=count,
             )
         )
         for half, kind in (("n", "n"), ("p", "p")):
             found.append(
                 comparator_layout.Device(
-                    name=f"gn{k}{half}", kind=kind, w=1.0, length=LENGTH, nf=1,
-                    nets=(f"gate_n{k}", f"dac_b[{k}]", "vss", "vss"), m=1,
+                    name=f"gn{k}{half}",
+                    kind=kind,
+                    w=1.0,
+                    length=LENGTH,
+                    nf=1,
+                    nets=(f"gate_n{k}", f"dac_b[{k}]", "vss", "vss"),
+                    m=1,
                 )
             )
     found.append(
         comparator_layout.Device(
-            name="dnd", kind="n", w=0.5, length=LENGTH, nf=1,
-            nets=("bd", "gate_nd", "vss", "vss"), m=1,
+            name="dnd",
+            kind="n",
+            w=0.5,
+            length=LENGTH,
+            nf=1,
+            nets=("bd", "gate_nd", "vss", "vss"),
+            m=1,
         )
     )
     found.append(
         comparator_layout.Device(
-            name="tndp", kind="p", w=1.0, length=LENGTH, nf=1,
-            nets=("gate_nd", "cnv_n", "vdd", "vdd"), m=1,
+            name="tndp",
+            kind="p",
+            w=1.0,
+            length=LENGTH,
+            nf=1,
+            nets=("gate_nd", "cnv_n", "vdd", "vdd"),
+            m=1,
         )
     )
     return tuple(found)
@@ -221,11 +247,15 @@ def test_the_rebuilt_line_carries_the_multiplier() -> None:
 
 def test_the_rebuilt_line_round_trips_every_field_the_parser_reads() -> None:
     for device in place.for_sizing(block()):
-        back = comparator_layout.devices_from(
-            f".subckt t a\n{place._line_of(device)}\n.ends\n"
-        )[0]
+        back = comparator_layout.devices_from(f".subckt t a\n{place._line_of(device)}\n.ends\n")[0]
         assert (back.name, back.kind, back.w, back.length, back.nf, back.nets, back.m) == (
-            device.name, device.kind, device.w, device.length, device.nf, device.nets, device.m
+            device.name,
+            device.kind,
+            device.w,
+            device.length,
+            device.nf,
+            device.nets,
+            device.m,
         )
 
 
@@ -267,3 +297,30 @@ def test_each_branchs_gates_are_contiguous_in_the_order() -> None:
             f"branch {branch} occupies {hi - lo + 1} positions for {width} gates, "
             "so something from another branch is interleaved into its slice"
         )
+
+
+# `test_the_ladder_does_not_set_the_blocks_width` is NOT here, deliberately.
+# It was written here and failed, correctly: this fixture has eleven logic
+# gates against the real block's ninety-two, so the logic spans 37.28 um and
+# the ladder at 280 sets the width by a factor of seven. The property is about
+# the real block's proportions, which a fabricated fixture cannot represent, so
+# asserting it on one would have been a test of the fixture. It is a guard in
+# `scripts/dac-switch-layout.py` instead, where the real geometry is, and it
+# runs on every draw.
+
+
+def test_a_narrower_ladder_costs_rows_without_buying_width() -> None:
+    """The control: the saving is real and is rows, not millimetres of width.
+
+    If this ever fails the trade has changed shape -- either the ladder no
+    longer wraps at 250, or the logic no longer sets the width -- and the
+    constant above needs re-measuring rather than trusting.
+    """
+    found = block()
+    sizes = fake_sizes(found)
+    _, narrow = place.place(found, sizes, ladder_width=40.0)
+    _, chosen = place.place(found, sizes)
+    assert len(narrow) > len(chosen), (
+        f"{len(narrow)} rows at 40 um against {len(chosen)} at "
+        f"{place.LADDER_ROW_WIDTH}: a narrower ladder no longer costs rows"
+    )

@@ -65,7 +65,26 @@ LOGIC_ROW_WIDTH = 320.0
 #: explicitly rather than by patching that module, because its default is
 #: bound at definition time and assigning the attribute does nothing -- a
 #: sweep that "varied" it reported four identical rows before this was found.
-LADDER_ROW_WIDTH = 250.0
+#:
+#: **280 and not 250, because the ladder was being wrapped narrower than the
+#: block it lives in.** The block's width is the widest row either group
+#: produces, and `LOGIC_ROW_WIDTH` already sets 312.66, so every ladder row
+#: capped below that bought nothing and cost row pairs. Measured, 43 segments
+#: need six rows at 250 and four at 280, and the two pairs removed are
+#: 3,814.5 um2 -- the width identical at 312.66 either way:
+#:
+#:     250  10 rows  312.66 x 73.33 = 22,927.4
+#:     280   8 rows  312.66 x 61.13 = 19,112.9
+#:     300   8 rows  312.66 x 61.13 = 19,112.9   same
+#:     320   8 rows  318.56 x 61.13 = 19,473.6   worse
+#:
+#: Note 320 is *worse* rather than free, so deriving this from `row_width` is
+#: wrong: the packer fills greedily to its cap, so a ladder allowed the full
+#: width sets the block's width itself. The value wanted is the largest that
+#: still lets the logic set the width, which is what the test asserts rather
+#: than this constant claiming it.
+LADDER_ROW_WIDTH = 280.0
+
 
 def group_gap() -> float:
     """What must separate one group of rows from the next.

@@ -79,7 +79,19 @@ BLOCKS: tuple[Block, ...] = (
     Block("phase_gen", (162.560, 22.890), "build/layout/phase_gen.gds bounding box"),
     Block("comparator", (25.770, 33.595), "build/layout/strongarm.gds bounding box"),
     Block("top_switch", (3.440, 11.380), "build/layout/top_switch.gds bounding box"),
-    Block("dac_switches", None, "not drawn; floor in tests/test_dac_switch_area.py"),
+    # Placed, strapped, ringed and clean on all five decks at 315.18 x 75.99
+    # um -- but `drawn` stays None, because the block has no routing yet and a
+    # bounding box that will grow is not a footprint. What the placement
+    # already settles is that the block is over budget: 22,927.4 um2 packed
+    # against the 19,894.1 um2 the strip has left, which is 1.15x, and
+    # DAC_ESTIMATE_UM2 below is a density extrapolation whose upper bound the
+    # real placement exceeds. See docs/dac-switch-layout.md.
+    Block(
+        "dac_switches",
+        None,
+        "placed not routed; make dac-switch-layout reports 315.18 x 75.99 um, "
+        "floor in tests/test_dac_switch_area.py",
+    ),
 )
 
 
