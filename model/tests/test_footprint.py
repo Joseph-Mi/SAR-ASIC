@@ -73,32 +73,50 @@ def laid_to_the_strip(shared: bool) -> tuple[int, int]:
     return rows, -(-UNITS // rows)
 
 
-def test_the_square_array_does_not_fit_the_strip():
-    """The open finding, measured, and the reason the array is not square.
+def test_the_square_array_fits_the_strip_at_the_committed_split():
+    """It did not, and the strip is what changed rather than the array.
 
-    Both placements miss, and the compact one is a bound rather than a layout,
-    so this is not a choice between them: it is the shape that has to go. When
-    this fails -- a larger split, a smaller unit, a rule relaxed -- the array
-    can be square again, and the paragraphs above about a gradient's symmetry
-    and about bounds come out with it.
+    This test ran the other way for months, as "the square array does not fit
+    the strip", and its own failure message said what to do when it stopped
+    being true. It has stopped. The array is unchanged -- 99.68 um on a side
+    at the compact bound with its ring -- and the strip went from 95.76 um to
+    155.76 when the digital half came down from an unmeasured 130 um to a
+    measured 70. So a square array now fits with about 56 um to spare, at
+    both placements.
+
+    **It is still not drawn square**, and the reason is no longer geometry.
+    `template.ARRAY_HEIGHT_BUDGET` holds the array at the shape its DRC,
+    conductor extraction and PEX were taken at; redrawing it square would
+    re-open all three to buy gradient symmetry that DD-17's own amendment
+    found was not what bound -- routing was. So this is now a *capability*
+    rather than a constraint: it says the shape is available if a later
+    measurement wants it, which is the opposite of what it used to say.
     """
     _, height = template.analog_strip()
     for shared in (True, False):
-        assert square(shared) > height, (
-            f"a square array now fits the {height:.2f} um strip with "
-            f"{height - square(shared):.2f} um to spare: it can be drawn square"
+        assert square(shared) < height, (
+            f"a square array no longer fits the {height:.2f} um strip: it is "
+            f"{square(shared):.2f} um on a side. The shape argument comes back."
         )
 
 
-def test_the_ring_is_what_costs_the_square_array_its_fit():
-    """At the compact bound, where it is the whole of the overrun. It holds no
-    charge, is drawn, and is paid for in area, which makes it the part of a
-    budget most easily left out of one -- and it is charged at the wider pitch
-    on top of that, being a net of its own."""
-    _, height = template.analog_strip()
-    assert square(shared=True, ring=0) < height
-    assert square(shared=True, ring=RING) > height
-    assert square(shared=True, ring=RING) - height < sky130.mim_ring_step(sky130.mim_side(), RING)
+def test_the_square_array_would_not_have_fitted_the_old_split():
+    """The control, so the claim above is about the strip and not the array.
+
+    Without this, "a square array fits" reads as though the array got smaller.
+    It did not: at the 95.76 um strip the 130 um split left, the same compact
+    bound misses, and the ring is the whole of the overrun -- it holds no
+    charge, is drawn, is paid for in area, and is charged at the wider pitch
+    on top of that, being a net of its own. That is the part of a budget most
+    easily left out of one, and leaving it out is what made this document's
+    first estimate wrong by twenty-three micrometres.
+    """
+    old_strip = 95.76
+    assert square(shared=True) > old_strip
+    assert square(shared=True, ring=0) < old_strip
+    assert square(shared=True, ring=RING) - old_strip < sky130.mim_ring_step(
+        sky130.mim_side(), RING
+    )
 
 
 @pytest.mark.parametrize("shared", (True, False))

@@ -9,12 +9,12 @@ Running device LVS for the first time (`sak-lvs.sh -m`) reported the circuit
 correct and the comparison unclean:
 
 ```
-sky130_fd_pr__cap_mim_m3_1 (1207->12)  |  sky130_fd_pr__cap_mim_m3_1 (1024->11)
+sky130_fd_pr__cap_mim_m3_1 (1173->12)  |  sky130_fd_pr__cap_mim_m3_1 (1024->11)
 Device classes cap_array and cap_array are equivalent.
 Final result: Top level cell failed pin matching.
 ```
 
-The 183 perimeter and filler dummies extract as real capacitors on nets the
+The 149 perimeter and filler dummies extract as real capacitors on nets the
 schematic does not have. They are not stubs: a `dummy` cell carries the same
 seven polygons as `branch_0`, capm and both contacts included, so each one is
 a fully formed MiM that is simply not routed anywhere.
@@ -44,7 +44,7 @@ sides agree that they exist and are connected to nothing.
   deliberately does, rather than changing the design to suit the checker.
 * Cheapest by a wide margin, and the only option that does not touch the
   frozen boundary.
-* Leaves 183 floating plates. For a MiM that is less alarming than it sounds
+* Leaves 149 floating plates. For a MiM that is less alarming than it sounds
   -- there is no gate to damage, so the antenna argument that forces ties on
   transistors does not apply -- but floating metal is still the thing a
   reviewer asks about, and it cannot be measured by anything here.
@@ -68,7 +68,7 @@ Via-stack each dummy's upper plate to its own bottom plate, no external net.
 * No new port, and the device becomes a capacitor whose terminals are one
   node, so it contributes nothing electrically.
 * Does not actually fix the LVS mismatch: the shorted pair is still a net the
-  schematic has never heard of. It converts 183 two-node mismatches into 183
+  schematic has never heard of. It converts 149 two-node mismatches into 149
   one-node mismatches. Rejected unless netgen is also told to drop shorted
   devices, at which point option D is the honest version of it.
 
@@ -85,7 +85,7 @@ Exclude the dummy device class in the netgen setup.
 ### E -- tie the dummies to `top`
 They already sit beside the met4 spine, so this needs no new port.
 
-* Rejected on DD-13. It hangs 183 plate-to-substrate parasitics on the
+* Rejected on DD-13. It hangs 149 plate-to-substrate parasitics on the
   floating node the whole shielding argument is about, which is the one node
   in this design that cannot afford them.
 
@@ -105,7 +105,7 @@ out of the 3.720 um of height this tie deliberately does not spend.
 **And the twelfth trunk would have shorted every dummy to the LSB.** The
 replacement proposal was one more trunk at one more lane index. The row pitch
 is exactly `n_bits + 1` track pitches, so a twelfth lane lands *on the next
-row's lane zero* -- same layer, same y, no gap -- which ties all 183 dummies
+row's lane zero* -- same layer, same y, no gap -- which ties all 149 dummies
 to branch 0, the single-unit LSB, the most destructive target available. It
 is DRC-clean in Magic and all four KLayout decks, because two metal1 wires of
 equal width at one y merge rather than violate a spacing. Only
@@ -121,26 +121,26 @@ no pitch changes.
 * Each dummy's two plates **shorted to each other** on metal4 --
   `add_dummy_short`. There is no via3 down from capm, so a second via3 lands
   on the bottom plate's own metal3 and a strap carries it to the upper pad.
-* All 183 brought to one net as a **ring** -- `route_dummy_tie`: two metal2
+* All 149 brought to one net as a **ring** -- `route_dummy_tie`: two metal2
   spines on the dummy columns' own contacts, one metal1 track along each
   all-dummy row, one segment per row of interior fillers. 586 um of metal
   under the plates against 4627 um for a track per row.
 * `vss` appended **last** to `plates.terminals()`, so every existing terminal
   keeps its index.
-* One element on the sheet, `m=183`, both plates on `vss`
+* One element on the sheet, `m=149`, both plates on `vss`
   (`analog.dummy_tie_capacitor`).
 
 ### What it measures
 
 ```
   DRC          Magic, KLayout FEOL/BEOL/pincheck/zeroarea   all clean
-  LVS          1207->12 | 1207->12, 13 nets | 13 nets       match uniquely
-  area         272.570 x 92.040 um in 334.880 x 95.760       +0.510 x +0.000
+  LVS          1173->12 | 1173->12, 13 nets | 13 nets       match uniquely
+  area         199.170 x 93.640 um in 334.880 x 155.760
   extraction   dummies 1 net, electrical 11, disjoint
-               183 of 183 shorted, 0 electrical shorted
+               149 of 149 shorted, 0 electrical shorted
 ```
 
-Before this work LVS read `1207->12 | 1024->11`.
+Before this work LVS read `1173->12 | 1024->11`.
 
 ### Two defects it introduced and the checks that caught them
 

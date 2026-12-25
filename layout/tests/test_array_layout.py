@@ -61,15 +61,25 @@ def test_the_ring_and_unused_sites_are_filled_with_dummies():
 
 
 def test_drawn_geometry_and_keepaway_fit_the_strip():
+    """Keep-away against the strip, packing against the array's own budget.
+
+    Those are two different heights since the digital half came down to 70 um:
+    the array is budgeted `template.ARRAY_HEIGHT_BUDGET` and the strip is
+    taller than that, so "one more row would not fit" is a statement about the
+    budget. Checking it against the strip asserted that the array fills
+    whatever the split leaves it, which is the behaviour that budget exists to
+    stop.
+    """
     drawn = placement()
-    width, height = template.analog_strip()
+    width, strip_height = template.analog_strip()
+    height = min(strip_height, template.ARRAY_HEIGHT_BUDGET)
     assert drawn.pitch_x >= sky130.mim_pitch(drawn.side)
     assert drawn.pitch_y >= sky130.mim_pitch(drawn.side)
     for unit in drawn.units:
         assert unit.x - contact_reach() >= sky130.MIM_METAL_SPACING
         assert unit.y >= sky130.MIM_METAL_SPACING
         assert unit.x + drawn.side + sky130.MIM_METAL_SPACING + output_margin(N_BITS) <= width
-        assert unit.y + drawn.side + sky130.MIM_METAL_SPACING <= height
+        assert unit.y + drawn.side + sky130.MIM_METAL_SPACING <= strip_height
     assert (
         max(u.y for u in drawn.units) + drawn.side + sky130.MIM_METAL_SPACING + drawn.pitch_y
         > height

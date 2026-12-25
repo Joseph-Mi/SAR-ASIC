@@ -52,8 +52,41 @@ def pitch_x(side: float) -> float:
     )
 
 
-def pitch_y(n_bits: int, side: float) -> float:
-    return on_grid(max(sky130.mim_pitch(side), (n_bits + 1) * track_pitch()))
+#: Metal1 lanes reserved in every row's pitch.
+#:
+#: This is the quantity the row pitch is made of, and it used to be
+#: `n_bits + 1` -- one lane per *electrical owner*, the ten weighted branches
+#: plus the terminating capacitor, handed to every row whether or not that row
+#: holds a unit of that branch. At ten bits that is eleven lanes, and measured
+#: over the committed `PLACEMENT_BLOCK` = 16 placement the busiest row holds
+#: **eight** distinct branches (0,1,2,3,4,7,8,9 -- the whole LSB chunk lands in
+#: one row) while most hold three or four. So three lanes a row were reserved
+#: and never used, and since `pitch_y` is routing-bound rather than
+#: plate-bound -- `max(mim_pitch(side), lanes * track_pitch())`, where the
+#: capacitor term loses at every drawable unit size -- those three lanes were
+#: 18% of the array's height.
+#:
+#: Eight is a fixed point and not a free parameter. Shrinking the pitch gives
+#: more rows, which gives fewer columns per row, which changes how many
+#: branches land in a row: 11 -> 8 lanes takes the field from 17 rows x 71
+#: columns to 23 x 51, and at 51 columns a row the busiest still needs 8 (7
+#: branches plus the dummy tie's lane, which `route_dummy_tie` borrows rather
+#: than adding). Seven also closes DRC and is 2,197 um2 smaller, and is not
+#: taken: at seven the demand is *exactly* seven, so row 1 has no spare lane
+#: at all, and two MiM spacing rules come to 0.09 um of margin. Eight keeps a
+#: lane in hand. `test_array_lanes.py` pins the fixed point and fails if the
+#: demand ever exceeds what is reserved.
+ROW_LANES = 8
+
+
+def pitch_y(lanes: int, side: float) -> float:
+    """Row pitch for `lanes` reserved metal1 tracks under a `side` plate.
+
+    Takes a lane count rather than a resolution because the two stopped being
+    the same number: a row reserves what its own branches need, not one track
+    per branch in the array.
+    """
+    return on_grid(max(sky130.mim_pitch(side), lanes * track_pitch()))
 
 
 def output_margin(n_bits: int) -> float:

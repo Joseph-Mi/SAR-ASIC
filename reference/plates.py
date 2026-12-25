@@ -73,7 +73,7 @@ def branch_label(branch: int, n_bits: int = N_BITS) -> str:
 #: and each was measured rather than assumed.
 #:
 #: *Tied at all*, because a dummy is a complete MiM -- the cell carries the
-#: same seven polygons as a live unit -- so Magic extracts 183 real devices
+#: same seven polygons as a live unit -- so Magic extracts 149 real devices
 #: and LVS has no notion of a decorative one.
 #:
 #: *Shorted*, because the hazard is asymmetry and not floating. Wang et al.,
@@ -102,7 +102,15 @@ DUMMY_TIE = "vss"
 #:
 #: Distinct from `DUMMY_TAG`, which is the *terminating* unit -- one live
 #: capacitor, in a branch, carrying charge. These carry none.
-TIED_DUMMY_UNITS = 183
+#:
+#: It moves when the field's shape moves, and the shape is set by how many
+#: metal1 lanes each row reserves (`ROW_LANES`). At eleven lanes the field was
+#: 17 x 71 = 1,207 sites and 183 of them were dummies; at eight it is
+#: 23 x 51 = 1,173 and 149 are. Fewer sites wasted on an unused permutation
+#: remainder is incidental -- the point of the change was the row pitch -- but
+#: it lands here, which is the arrangement working: the only reason this
+#: number is right is that a test refused the old one.
+TIED_DUMMY_UNITS = 149
 
 
 def terminals(n_bits: int = N_BITS) -> list[str]:

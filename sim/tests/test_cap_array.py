@@ -121,7 +121,7 @@ def test_the_tied_dummies_are_not_in_the_weighting(drawn):
 
     Its two plates are one net, so it stores no charge whatever its
     multiplier; the failure this guards is the opposite one, a tie drawn
-    across the top plate and a bottom, which would add 183 units to a branch
+    across the top plate and a bottom, which would add 149 units to a branch
     and is invisible in a weights list that has already excluded it.
     """
     _, nets, _ = drawn[analog.DUMMY_TIE_ELEMENT]

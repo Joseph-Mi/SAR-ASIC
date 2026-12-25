@@ -878,9 +878,9 @@ def dummy_tie_capacitor(unit: Ideal | Mim | None = None) -> str:
 
     Why it is in the netlist at all, when it conducts nothing: the sheet this
     netlist is compared against is the sheet LVS is handed, and LVS counts
-    devices. The layout draws 183 complete MiM capacitors whose plates are
+    devices. The layout draws 149 complete MiM capacitors whose plates are
     shorted to each other and brought to `vss`, so a schematic that does not
-    say so differs from the layout by 183 devices -- which is exactly the
+    say so differs from the layout by 149 devices -- which is exactly the
     mismatch that opened this work.
 
     Both plates on one net, which is the layout and is also what makes it

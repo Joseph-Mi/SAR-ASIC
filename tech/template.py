@@ -215,7 +215,48 @@ def analog_group() -> Group:
 #: argues it. It is declared here rather than left in that document because
 #: the analog half's own budget is arithmetic on it, and a budget checked
 #: against a number in prose is checked against nothing.
-DIGITAL_HEIGHT = 130.0
+#:
+#: 70.0 since 2026-12-24, down from the 130.0 that was never measured. It is
+#: now a measured decision: ten compliant hardens of `sar_top` at heights from
+#: 80 down to 60 um, every one of them clean on all six signoff gates from 80
+#: to 60.96 and failing global routing at 60. The table and what makes a run
+#: compliant are in `hdl/openlane/height_baseline.txt`; the config that
+#: produces it is beside it, so this number and the `DIE_AREA` the flow is
+#: given cannot drift apart -- `test_the_committed_config_uses_the_declared_
+#: digital_height` fails if they do.
+#:
+#: Why 70 and not the 60.96 floor. That floor is a standard-cell row quantum,
+#: `floor((H - 12) / 2.72)` rows of sky130_fd_sc_hd's site, so 60.96 is the
+#: smallest die holding 18 rows; 70 holds 21 and leaves three rows for the
+#: RTL to grow into. M2's rule is to over-budget this half deliberately, and
+#: at 70 the analog half has room it does not need -- 61.9% of its strip with
+#: every drawn block in it. Going lower buys the analog half area it has no
+#: use for and spends the digital half's only margin to do it.
+DIGITAL_HEIGHT = 70.0
+
+
+#: How much of the analog strip's height the capacitor array is budgeted,
+#: micrometres.
+#:
+#: Declared because `array_place.placement` fills whatever height it is given
+#: -- it maximises rows to minimise columns -- so without a budget the array
+#: is a function of the digital split. When the digital half came down from
+#: 130 um to 70 the array silently went from 199.17 x 93.64 to
+#: 124.17 x 154.84, which is 99.4% of the taller strip and leaves 0.92 um of
+#: vertical margin. DD-13 requires a double guard ring around array and
+#: comparator, so that is not margin, it is a collision.
+#:
+#: The value is the strip height the committed array was verified at, and it
+#: is deliberately conservative. The taller array is arguably *better*
+#: placed -- 124 x 155 is nearly square, and DD-17 says a square array makes a
+#: gradient shortest in both directions -- but that decision is not free:
+#: changing the array's shape re-opens the DRC, the conductor extraction and
+#: the PEX that DD-17's amendment was settled on, to buy gradient margin
+#: nothing has asked for. DD-17's own amendment records that routing bound
+#: and the gradient did not. So the array keeps the shape it was measured
+#: with, and the height the strip gained goes to the blocks that still have
+#: no home.
+ARRAY_HEIGHT_BUDGET = 95.76
 
 
 def analog_strip() -> tuple[float, float]:

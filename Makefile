@@ -397,7 +397,7 @@ schematic:
 	@PYTHONPATH=$(TECH_DIR):$(FIG_DIR):$(REF_DIR):$(MODEL_DIR):$(SIM_DIR) $(PYTHON) $(SIM_DIR)/dac_switches.py $(FORCE)
 
 ## figures: draw every figure the model can produce, into build/
-figures: plots diagrams
+figures: plots diagrams floorplan-figure
 
 ## measured: draw the committed circuit measurements into build/sim/
 ## 	The offset spread and the corner acceptance. Reads the artifacts a run
@@ -416,6 +416,22 @@ phases:
 ## diagrams: pictures of the conversion, the bounds and the physics
 diagrams:
 	@PYTHONPATH=$(TECH_DIR):$(FIG_DIR):$(REF_DIR):$(MODEL_DIR):$(STUDY_DIR) $(PYTHON) $(STUDY_DIR)/diagrams.py
+
+## floorplan-figure: draw the tile's floorplan into build/figures/
+## 	Every number read at draw time from what measured it: the die and pins
+## 	from the vendored DEF, block sizes from each written GDS, the digital
+## 	shares from hdl/openlane/area_baseline.txt
+floorplan-figure:
+	@PYTHONPATH=$(TECH_DIR):$(FIG_DIR):$(REF_DIR):$(MODEL_DIR):$(STUDY_DIR) $(PYTHON) $(STUDY_DIR)/floorplan_diagram.py
+
+## digital-area: measure the digital half per module into a committed baseline
+## 	Needs the PDK, so it runs in the container. Pass a hardened run directory
+## 	to record its placed area alongside: make digital-area RUN=build/lane2/runs/committed
+digital-area: RUN ?=
+digital-area:
+	@$(PYTHON) hdl/openlane/area_report.py $(RUN)
+
+.PHONY: floorplan-figure digital-area
 
 ## plots: draw the committed sweep into build/studies/
 plots:
@@ -680,6 +696,20 @@ lvs-top-switch: top-switch-layout
 .PHONY: drc-comparator lvs-comparator pex-comparator pex-array pex-top-switch pex-phase-gen phase-gen-pex-table pex-tables pex-input-switch
 .PHONY: top-switch-layout drc-top-switch lvs-top-switch
 
+
+## harden: place and route the digital macro at the committed die height
+##
+## Regenerates the pin template before running, so the committed `pins_*.def`
+## can never drift from `make_template.py` without this target saying so.
+## DIGITAL_HEIGHT overrides the committed 70 um; the measured table of what
+## closes at every height is `hdl/openlane/height_baseline.txt`.
+harden: DIGITAL_HEIGHT ?= 70
+harden:
+	@$(PYTHON) hdl/openlane/make_template.py $(DIGITAL_HEIGHT) \
+	    hdl/openlane/pins_$(DIGITAL_HEIGHT).def
+	@cd hdl/openlane && librelane config.json
+
+.PHONY: harden
 
 ## check-layout: validate exactly LAYOUT, without generating or modifying it
 check-layout:

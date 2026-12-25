@@ -140,7 +140,7 @@ threshold: cthresh 0.1, 0.01 and 0.001 fF all read **3701.855 fF over 70
 couplings**, and 0.5 reads 3699.770.
 
 Two checks that the netlist is the array and not something else: the 1024
-units with a plate on `top` are exactly the electrical array, and the 183
+units with a plate on `top` are exactly the electrical array, and the 149
 dummies netlist as `vss vss` -- both plates tied -- so they are isolated,
 as this document's connectivity section claims and as nothing had yet
 confirmed from geometry.
