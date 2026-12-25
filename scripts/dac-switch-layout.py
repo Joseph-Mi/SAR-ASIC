@@ -287,6 +287,51 @@ def main() -> int:
     taps = sum(v["taps"] for v in rung.values())
     print(f"  rings: {len(rung)} rows, {taps} tap contacts")
 
+    # --- the ladder's nets -------------------------------------------------
+    #
+    # Drawn before the logic's, because the ladder is the half whose router
+    # already exists: a row of one flavour at one finger width presents its
+    # rails at one height, which is the fact `input_switch_route` is built on
+    # and the fact the logic's rows do not have.
+    import dac_switch_route
+    import input_switch_route
+    import sky130
+
+    ladder_cells = dac_switch_route.ladder_placed(placed)
+    switches, _ = dac_switch_place.split(found)
+    folded = input_switch_place.fold(switches)
+    sources = dac_switch_route.source_nets(folded)
+
+    left = written.get_bounding_box()[0][0]
+    spines = dac_switch_route.tie_ladder_sources(written, ladder_cells, strapped, sources, left)
+    print(
+        "  ladder sources: "
+        + ", ".join(
+            f"{net} x{len(v['rows'])} at x={v['spine_x']:.2f}" for net, v in sorted(spines.items())
+        )
+    )
+
+    # The eleven branch nets. `branch_of` already names them: a `dn7_0` and a
+    # `dp7_0` both answer `b7`, because the pair shares a bottom plate -- the
+    # same reason it was right for the input switches, reused and not copied.
+    drains = {name: input_switch_route.branch_of(name) for name in ladder_cells}
+    spans = input_switch_route.drain_spans(ladder_cells, strapped, drains)
+    spans.update(input_switch_route.bulk_spans(ladder_cells, rung))
+    columns = input_switch_route.assign_columns(spans)
+    lanes = input_switch_route.bus_heights(
+        set(drains.values()) | set(dac_switch_route.BULK_NETS.values()),
+        written.get_bounding_box()[1][1],
+        sky130.METAL4_SPACING,
+    )
+    runs = input_switch_route.route_drains(written, ladder_cells, strapped, drains, columns, lanes)
+    print(
+        f"  branches: {len(runs)} lanes, {sum(len(v) for v in runs.values())} risers, "
+        f"{len(set(round(x, 4) for v in runs.values() for x in v))} columns"
+    )
+
+    bulk = input_switch_route.tie_bulk(written, ladder_cells, rung, columns, lanes)
+    print(f"  ladder bulk: {', '.join(f'{k} x{len(v)}' for k, v in sorted(bulk.items()))}")
+
     library.write_gds(str(OUT))
     (lo, hi) = written.get_bounding_box()
     print(f"  drawn bbox {hi[0] - lo[0]:.2f} x {hi[1] - lo[1]:.2f} um")
