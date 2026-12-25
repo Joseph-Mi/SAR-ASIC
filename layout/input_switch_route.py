@@ -160,6 +160,22 @@ BUS_WIDTH = max(sky130.METAL4_WIDTH_MIN, sky130.VIA3_SIDE + 2 * sky130.VIA3_META
 BUS_PITCH = BUS_WIDTH + sky130.METAL4_SPACING
 
 
+def _clears(candidate: float, x: float, owner: str, net: str, pitch: float) -> bool:
+    """May a riser for `net` sit at `candidate` with one for `owner` at `x`?
+
+    Three cases and not two. A full pitch apart is clear for any pair. Closer
+    than one riser is wide is clear only for one net, because the two shapes
+    merge into one polygon of that net -- and merging is the whole reason a
+    branch of eight segments on point rails is drawable. Anything between is
+    refused: two polygons of one net too close together still breaks
+    `met3.2`, which does not read net names.
+    """
+    apart = abs(candidate - x)
+    if apart >= pitch - 1e-9:
+        return True
+    return owner == net and apart <= RISER_WIDTH - 1e-9
+
+
 def assign_columns(spans, pitch: float = RISER_PITCH) -> dict:
     """Give everything that climbs to a lane a metal3 column of its own.
 
@@ -176,6 +192,19 @@ def assign_columns(spans, pitch: float = RISER_PITCH) -> dict:
     exactly, which is what makes a branch of eight segments ask for one
     column rather than eight; two *different* columns of one net are two
     shapes and `met3.2` does not care that they carry the same signal.
+
+    **And a net's own risers have a forbidden band between those two
+    cases, which this allowed for three blocks and the DAC's ladder was
+    the first to land in.** Crowding is legal because crowded risers
+    *merge* -- branch 0's two point rails sit 0.185 um apart, closer than
+    one riser is wide, so they are one polygon. That argument holds only
+    while they overlap. At a separation of `RISER_WIDTH` or more they are
+    two polygons, and until `RISER_WIDTH + METAL3_SPACING` they are two
+    polygons too close together: 0.370 to 0.670 um is neither merged nor
+    spaced. The DAC ladder drew a pair at 0.580 and `met3.2` reported the
+    0.205 um between them. So a same-net candidate must either overlap or
+    stand a full pitch off, and the band between is refused like any
+    other conflict.
 
     Least freedom first, and that ordering is load-bearing: a
     single-finger device's rail is a point, so it has one column and no
@@ -194,7 +223,7 @@ def assign_columns(spans, pitch: float = RISER_PITCH) -> dict:
             columns[key] = shared[0]
             continue
         for candidate in _candidates(lo, hi, pitch):
-            if all(abs(candidate - x) >= pitch - 1e-9 or owner == net for x, owner in taken):
+            if all(_clears(candidate, x, owner, net, pitch) for x, owner in taken):
                 columns[key] = candidate
                 taken.append((candidate, net))
                 break
