@@ -2615,14 +2615,80 @@ Delete each one when it is fixed.
   logic, not the 1.4x that was guessed), belong in a committed baseline beside
   the config that produced them.
 
-- **The platform names its supplies twice, differently.** The vendored DEF
-  carries `VPWR`/`VGND` as special nets; the shuttle's Verilog template names
-  them `VGND`/`VDPWR`. Our copy is not stale -- it is byte-identical to
-  upstream's `tt-support-tools` today -- so the two upstream repositories
-  disagree. The tile top follows the Verilog, which is what a port list has to
-  match, and `tech/tinytapeout.py` declares it with the reason. What is open is
-  what M9's power stripes are called in the layout; resolve it against the
-  shuttle actually targeted, not from the file that happens to be open.
+- ~~**The platform names its supplies twice, differently.**~~ Resolved, and
+  the names do not move: `VGND`, `VDPWR`, `VAPWR`, exactly as declared. What
+  changes is the reason, which was weaker than the finding knew and is why
+  this sat open as an M9 blocker.
+
+  It read as two upstream repositories contradicting each other -- the DEF's
+  `VPWR` against the specification's `VDPWR` -- to be settled against
+  whichever shuttle was targeted. **They do not contradict, because the DEF
+  does not place power.** All four analog templates, 1x2 and 2x2 and both
+  `_3v3`, carry the identical `SPECIALNETS 2 ;` of `VGND + USE GROUND` and
+  `VPWR + USE POWER`, with **no geometry** under either and **no supply among
+  the 51 `PINS`**. What puts supplies on a submitted layout is the platform's
+  own Magic script, which reads the template for -- its comment -- "the pin
+  positions" and then paints met4 and labels it itself, from `POWER_STRIPES {
+  VDPWR 1um  VGND 4um }` with `VAPWR` commented for the 3.3 V templates. So
+  `VPWR` never reaches a layout and nothing downstream had a choice to make.
+
+  `VPWR` is the sky130 standard cells' own rail name -- what a digital tile's
+  PDN is built from -- inherited by an analog template that places no PDN.
+  **Which is this project's recurring error shape, and that is the part worth
+  keeping:** a name read out of the authoritative-looking file, correct for
+  the layer it came from and wrong for the one it was read into, exactly like
+  `capm.11`'s three values and the MiM's absent area rule. The question was
+  not which repository to believe; it was what the file it came from actually
+  does. Nobody asked for three months.
+
+  Held by reading rather than memory: `template.special_nets()` parses the
+  block and `tech/tests/test_template.py` asserts both that the entries carry
+  no geometry and that a refresh adding any would be noticed, which is what
+  would reopen this.
+
+  Two things found on the way. The deferral pointed nowhere -- `template.py`
+  sent a reader to `docs/floorplan.md` and that document did not mention
+  either name, so the finding partly stayed open because what it referred to
+  did not exist. And upstream disagrees a second time, benignly: the
+  specification says to set `uses_3v3: true` and the template's own
+  `info.yaml` ships `uses_vapwr`. This project sets neither rail, so either
+  spelling reads false; `reference/submission.py` records it against the day
+  a 3.3 V rail is wanted.
+
+- **The supply stripes have to be about three times the width the platform
+  permits, and no DRC deck would say so.** Found while settling the names
+  above: 1.2 um is a *drawing* rule -- what the process will etch -- and the
+  two laws that decide whether a wire survives are stated only in the
+  technology LEF. Neither the Magic deck nor the KLayout one mentions current
+  or electromigration at all, so a stripe that melts is clean on all five.
+
+  Against this project's own budget, `I_PDN_DROP` 20 mA and `V_PDN_DROP`
+  100 mV, with met4 at `max` -- 0.056 ohm/sq and 6.8 mA per micrometre of
+  width at 90 C:
+
+  ```
+                                          at 1.2 um      width 20 mA needs
+    electromigration            8.16 mA carried, 2.45x over      2.94 um
+    IR drop, fed one end             192 mV, 1.92x over          2.30 um
+    IR drop, both ends, spread       24 mV, inside                  --
+  ```
+
+  **Electromigration binds, and it is the one no floorplan decision can
+  soften:** the whole current passes the narrowest point whatever the feed
+  does, while the drop figure moves by a factor of eight with where the
+  platform's grid lands on the tile -- which is not a fact this project has,
+  so the pessimistic feed is what `model/pdn.py` assumes by default. Also
+  42 via3 cuts to bring 20 mA down off met4, at 0.48 mA a cut, which is the
+  usual way a compliant width still fails.
+
+  What is open is only the drawing: three stripes at the minimum or one at
+  2.94 um, where they sit, and whether the analog half wants its own pair --
+  M9's, with the numbers now in hand rather than to be derived under
+  deadline. The laws are `model/pdn.py`, their four feed factors checked
+  against a solved ladder rather than asserted, and the process figures are
+  read by `sky130.conductor()` from the LEF, whose unit is established rather
+  than assumed: it says `RPERSQ 0.056` where Magic says `resist
+  (allm4)/metal4 56`, and the two agree across all three corners.
 
 - **The clock the board is asked for is undecided**, and `info.yaml` carries
   the platform's zero placeholder until it is. The settling law fixes how

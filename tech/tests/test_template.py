@@ -15,7 +15,14 @@ import re
 import pytest
 
 import template
-from tinytapeout import GROUND, SUPPLY, SUPPLY_ANALOG
+from tinytapeout import (
+    GROUND,
+    POWER_STRIPE_INSET_MAX,
+    POWER_STRIPE_LAYER,
+    POWER_STRIPE_WIDTH_MIN,
+    SUPPLY,
+    SUPPLY_ANALOG,
+)
 
 REPO = next(p for p in pathlib.Path(__file__).resolve().parents if (p / "pyproject.toml").exists())
 FLOORPLAN = REPO / "docs" / "floorplan.md"
@@ -122,3 +129,131 @@ def test_a_missing_template_is_refused_rather_than_read_as_empty(call, monkeypat
     monkeypatch.setattr(template, "PATH", template.PATH.with_name("absent.def"))
     with pytest.raises(FileNotFoundError):
         call()
+
+
+def test_the_template_declares_power_as_a_name_with_no_geometry():
+    """The whole resolution of the supply-naming question rests on this.
+
+    The template declares `VGND` and `VPWR`, and the specification, the
+    Verilog template and the platform's Magic script all call the 1.8 V rail
+    `VDPWR`. That read as two upstream repositories contradicting each other
+    until someone asked what this file actually *places*: nothing. Both
+    entries are a name and a `USE`, with no routing under either, and the 51
+    pins include no supply -- so the file binds no supply geometry and cannot
+    be the authority on what a supply is called.
+
+    Asserted rather than remembered, because a template refresh that began
+    placing supplies would make the question live again and nothing else
+    would notice.
+    """
+    nets = template.special_nets()
+    assert {name: net.use for name, net in nets.items()} == {
+        "VGND": "GROUND",
+        "VPWR": "POWER",
+    }
+    carried = sorted(name for name, net in nets.items() if net.routed)
+    assert not carried, (
+        f"{carried} now carry geometry in {template.PATH}. The supplies were "
+        "settled on the grounds that this file places none, so that reasoning "
+        "has to be redone -- see tech/tinytapeout.py"
+    )
+
+
+def test_the_declared_supply_is_deliberately_not_the_templates_power_net():
+    """A disagreement that is expected, so it is pinned rather than fixed.
+
+    If someone later 'corrects' `SUPPLY` to the DEF's name, every port of the
+    tile top stops matching the shuttle's Verilog and the labels on the drawn
+    met4 stop matching the platform's script. The names differing is the
+    right state, and this is what says so out loud.
+    """
+    power = {net.name for net in template.special_nets().values() if net.use == "POWER"}
+    assert SUPPLY not in power, (
+        f"{SUPPLY} is now the template's power net. Either the template was "
+        "refreshed and upstream fixed the name, in which case delete this "
+        "test, or SUPPLY was changed to match a file that places no supplies"
+    )
+    assert GROUND in {net.name for net in template.special_nets().values()}, (
+        "ground is the one name the two sources always agreed on, and it is a "
+        "control: if even this stopped matching, the reader is at fault "
+        "rather than the naming"
+    )
+    assert SUPPLY_ANALOG not in {net.name for net in template.special_nets().values()}, (
+        "the 3.3 V rail is named by the specification and the Magic script "
+        "and by none of the four DEFs, including the two _3v3 ones"
+    )
+
+
+def test_a_special_net_carrying_geometry_is_seen_as_carrying_it(monkeypatch):
+    """The control for the test above.
+
+    `routed` being False for both entries is only evidence if it could have
+    come back True. A reader that never sets it would report a template
+    placing no supplies whatever the file said, which is precisely the answer
+    the resolution wants and must not be free to invent.
+    """
+    routed = template._text().replace(
+        "    - VPWR + USE POWER ;",
+        "    - VPWR + USE POWER\n      + ROUTED met4 ( 1000 5000 ) ( 1000 220760 ) ;",
+    )
+    monkeypatch.setattr(template, "_text", lambda: routed)
+    nets = template.special_nets()
+    assert nets["VPWR"].routed, "geometry in the entry was not noticed"
+    assert not nets["VGND"].routed, "the untouched entry changed too"
+
+
+def test_a_special_nets_section_that_does_not_parse_is_refused(monkeypatch):
+    """Short answers are this parser's failure mode, and a short answer here
+    reads as a template with fewer supplies than it has."""
+    # Read before patching: a lambda that calls `_text` after it has been
+    # replaced by that same lambda recurses, which is how the first version
+    # of these two tests failed.
+    without = template._text().replace("    - VPWR + USE POWER ;\n", "")
+    monkeypatch.setattr(template, "_text", lambda: without)
+    with pytest.raises(ValueError, match="SPECIALNETS 2 and 1 parsed"):
+        template.special_nets()
+
+
+def test_a_template_without_the_section_is_refused_rather_than_read_as_empty(monkeypatch):
+    stripped = re.sub(r"SPECIALNETS.*?END SPECIALNETS", "", template._text(), flags=re.S)
+    monkeypatch.setattr(template, "_text", lambda: stripped)
+    with pytest.raises(ValueError, match="no SPECIALNETS"):
+        template.special_nets()
+
+
+#: The stripe rule as the floorplan document states it: the minimum width and
+#: how far from each edge a stripe may stop.
+STRIPES = re.compile(r"at\s+least\s+([\d.]+) um wide running from\s+(\d+) um above the bottom")
+
+
+def test_the_floorplan_document_states_the_power_stripe_rule():
+    """The numbers are declared beside the code and restated in prose here.
+
+    `tech/tinytapeout.py` is the authority -- a budget checked against a
+    number in a sentence is checked against nothing, which is the standing
+    finding this repository keeps against its own documents. The document is
+    allowed to explain them and is held to them.
+    """
+    found = STRIPES.search(FLOORPLAN.read_text())
+    assert found, f"{FLOORPLAN} no longer states the stripe rule"
+    assert float(found.group(1)) == POWER_STRIPE_WIDTH_MIN
+    assert float(found.group(2)) == POWER_STRIPE_INSET_MAX
+    assert POWER_STRIPE_LAYER in FLOORPLAN.read_text()
+
+
+def test_the_floorplan_document_resolves_the_supply_naming_rather_than_deferring_it():
+    """It used to be deferred here and this document was silent.
+
+    `tech/template.py` said the discrepancy was left "to `docs/floorplan.md`",
+    and that document did not mention either name -- so the one place a reader
+    was sent said nothing, and the open finding stayed open partly because
+    nobody could find what it referred to. A pointer to a document is worth
+    what the document says.
+    """
+    text = FLOORPLAN.read_text()
+    for name in (GROUND, SUPPLY, "VPWR"):
+        assert name in text, f"{name} is not discussed in {FLOORPLAN}"
+    assert "SPECIALNETS" in text, (
+        "the resolution rests on what the DEF declares and does not place, so "
+        "the document has to show the block rather than assert a conclusion"
+    )

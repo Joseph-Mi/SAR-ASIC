@@ -13,6 +13,7 @@ import math
 import os
 import pathlib
 import re
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -57,6 +58,126 @@ def drc_klayout() -> pathlib.Path:
     capacitor rules below for why reading it instead is expensive.
     """
     return pdk() / "libs.tech/klayout/drc" / f"{pdk().name}_mr.drc"
+
+
+#: The technology LEF, which is where the process states what a wire can
+#: carry. Three corners ship; this is the pessimistic one, because every
+#: other platform bound in this project is read as a bound -- a stripe that
+#: holds at `__max` holds on every die.
+_TECH_LEF_CORNER = "max"
+
+
+#: The three corners the technology LEF ships, which are also the three
+#: `resist` blocks of the Magic technology file, in this order.
+TECH_LEF_CORNERS = ("nom", "max", "min")
+
+
+def tech_lef(corner: str = _TECH_LEF_CORNER) -> pathlib.Path:
+    """The technology LEF: metal sheet resistance and current limits.
+
+    Not a rule deck. The DRC decks state no current rule at all -- checked,
+    `grep` for current or electromigration in the Magic tech file returns
+    nothing -- so a layout that melts is DRC clean, and this file is the only
+    thing in the tree that says otherwise.
+    """
+    if corner not in TECH_LEF_CORNERS:
+        raise KeyError(f"{corner} is not a LEF corner: {list(TECH_LEF_CORNERS)}")
+    return pdk() / "libs.ref/sky130_fd_sc_hd/techlef" / f"sky130_fd_sc_hd__{corner}.tlef"
+
+
+#: A layer's block in the LEF, and the three electrical numbers in it. The
+#: file states resistance per square in ohms and both current limits in
+#: milliamps per micrometre of width, each with the junction temperature it
+#: holds at in a trailing comment.
+_LEF_LAYER = re.compile(r"^LAYER\s+(\S+)\s*$(.*?)^END\s+\1\s*$", re.M | re.S)
+_LEF_RPERSQ = re.compile(r"RESISTANCE\s+RPERSQ\s+([\d.]+)\s*;")
+_LEF_DC = re.compile(r"DCCURRENTDENSITY\s+AVERAGE\s+([\d.]+)\s*;")
+_LEF_RMS = re.compile(r"ACCURRENTDENSITY\s+RMS\s+([\d.]+)\s*;")
+
+
+@dataclass(frozen=True)
+class Conductor:
+    """What a layer carries, as the technology LEF states it.
+
+    `dc` and `rms` are milliamps per micrometre of drawn width for a metal
+    layer, and milliamps outright for a via -- the file distinguishes the two
+    only in a comment, so which one a name means is the caller's to know and
+    `via_current_limit` is the accessor that says so.
+    """
+
+    layer: str
+    ohm_per_square: float | None
+    dc: float | None
+    rms: float | None
+
+
+def conductors(corner: str = _TECH_LEF_CORNER) -> dict[str, Conductor]:
+    """Every layer the technology LEF gives electrical properties for."""
+    text = tech_lef(corner)
+    if not text.exists():
+        raise FileNotFoundError(f"the technology LEF is missing from {text}")
+    found = {}
+    for layer, body in _LEF_LAYER.findall(text.read_text()):
+        ohm = _LEF_RPERSQ.search(body)
+        dc = _LEF_DC.search(body)
+        rms = _LEF_RMS.search(body)
+        if not (ohm or dc or rms):
+            continue
+        found[layer] = Conductor(
+            layer=layer,
+            ohm_per_square=float(ohm.group(1)) if ohm else None,
+            dc=float(dc.group(1)) if dc else None,
+            rms=float(rms.group(1)) if rms else None,
+        )
+    if not found:
+        raise ValueError(
+            f"{text} gave no layer any electrical property: the LEF's shape has "
+            "changed and every current and resistance read from it is now a "
+            "silent zero"
+        )
+    return found
+
+
+def conductor(layer: str, corner: str = _TECH_LEF_CORNER) -> Conductor:
+    """One layer's electrical properties, refused if the process has none."""
+    found = conductors(corner)
+    if layer not in found:
+        raise KeyError(f"{layer} is not a conductor in {tech_lef(corner)}: {sorted(found)}")
+    return found[layer]
+
+
+def sheet_resistance(layer: str, corner: str = _TECH_LEF_CORNER) -> float:
+    """Ohms per square of a metal layer."""
+    value = conductor(layer, corner).ohm_per_square
+    if value is None:
+        raise ValueError(f"{layer} states no resistance per square")
+    return value
+
+
+def current_limit(layer: str) -> float:
+    """Milliamps per micrometre of width a metal layer may average.
+
+    The DC average rather than the RMS: a supply stripe carries a steady
+    current, and the RMS figure is a little over twice this one, so taking it
+    would double every width below.
+    """
+    value = conductor(layer).dc
+    if value is None:
+        raise ValueError(f"{layer} states no DC current density")
+    return value
+
+
+def via_current_limit(via: str) -> float:
+    """Milliamps one cut of a via array may average.
+
+    Same field as `current_limit`, different unit -- for a via the process
+    states current outright rather than per micrometre, because a via's size
+    is fixed and only the count varies.
+    """
+    value = conductor(via).dc
+    if value is None:
+        raise ValueError(f"{via} states no DC current density")
+    return value
 
 
 def fet_model(device: str) -> pathlib.Path:
