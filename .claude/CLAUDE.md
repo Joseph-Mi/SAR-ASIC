@@ -402,7 +402,7 @@ where a code is lost, 2.74% inside the half-LSB budget, against 0.31% and
 already broken before any gradient is applied.
 
 What it costs is gradient suppression, 256x down to 30x, and what it costs
-in area is **nothing**: the footprint is 274.17 x 93.64 um at every `B`,
+in area is **nothing**: the footprint is 199.17 x 93.64 um at every `B`,
 because the metal that changes runs in channels that already exist. The
 load the DAC drivers charge halves, 3298 fF to 1722 fF, so settling
 improves rather than paying. Drawn and extracted, the array reads DNL
@@ -971,7 +971,7 @@ Make the divider a clock-enable tick, not a divided clock — one clock domain.
   not a proof of cancellation for every gradient direction in the plane.
 - **M7** — Comparator laid out, DRC/LVS clean. The geometry is generated,
   from the same netlist the benches measure, and both gates pass: all five
-  DRC decks clean, and netgen matching uniquely at 17 devices and 14 nets
+  DRC decks clean, and netgen matching uniquely at 20 devices and 14 nets
   with no property errors, in 25.77 x 16.12 um. `make comparator-layout`,
   `make drc-comparator`, `make lvs-comparator`; the physical contract and
   the three findings below are in `docs/comparator-layout.md`.
