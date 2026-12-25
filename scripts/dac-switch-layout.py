@@ -148,6 +148,7 @@ def main() -> int:
     import array_bottom
     import device_strap
     import input_switch_guard
+    import input_switch_route
 
     found = comparator_layout.devices_from(netlist())
     switches, logic = dac_switch_place.split(found)
@@ -212,15 +213,13 @@ def main() -> int:
         )
     print(f"  ladder stays inside the logic's {logic_width:.2f} um width")
 
-    # The ladder's gate escapes have to be free, and "free" is a statement
-    # about this block's real rows rather than about the arithmetic. The
-    # ladder carries 21 gate nets over 21 devices, so every boundary between
-    # two branches needs a riser and gets `gate_escape()`; the widest ladder
-    # row is a pfet row, whose pitch is already `nwell.2a`'s 1.27 um and
-    # wider than any escape floor, so only the nfet rows move. If that ever
-    # stops being true the escape starts buying rows and the floor wants
-    # re-deriving rather than paying -- which is the same trade the width
-    # guard above makes, measured the same way.
+    # The ladder's gate escapes must not cost a ROW, and must leave the
+    # ladder inside the width the logic already sets. Not "must not cost
+    # width", which is what this asserted first and is the wrong quantity:
+    # the escape does widen the ladder, 268.93 to 274.85 um, and the block is
+    # 312.66 either way because the logic sets it. A guard that forbids the
+    # ladder any width at all forbids the escape for no gain -- the check
+    # above already refuses a ladder that reaches past the logic.
     switches, _ = dac_switch_place.split(found)
     folded = input_switch_place.fold(switches)
     plain, plain_base = input_switch_place.pack(
@@ -235,17 +234,23 @@ def main() -> int:
     )
     bare = max(x + sizes[n][0] for n, (_, x) in plain.items())
     with_escape = max(x + sizes[n][0] for n, (_, x) in escaped.items())
-    if len(escaped_base) != len(plain_base) or with_escape > bare + 1e-6:
+    if len(escaped_base) != len(plain_base):
         raise SystemExit(
-            f"the ladder's gate escapes cost geometry: {with_escape:.2f} um in "
-            f"{len(escaped_base)} rows against {bare:.2f} um in {len(plain_base)} "
-            f"without them. gate_escape() is {dac_switch_place.gate_escape():.3f} um; "
-            "re-derive it against what a riser really needs beside these cells "
-            "rather than paying for the conservative figure"
+            f"the ladder's gate escapes cost a row: {len(escaped_base)} rows "
+            f"against {len(plain_base)} without them, at a "
+            f"{dac_switch_place.gate_escape():.3f} um escape. Three pitches of "
+            "riser freedom costs a row here and two does not -- re-derive it "
+            "rather than paying a guard-ringed pair for one more column"
+        )
+    if with_escape > logic_width + 1e-6:
+        raise SystemExit(
+            f"the ladder's gate escapes take it past the logic: {with_escape:.2f} "
+            f"um against the logic's {logic_width:.2f} um, so the escape now sets "
+            "the block's width"
         )
     print(
-        f"  ladder gate escapes are free: {with_escape:.2f} um in "
-        f"{len(escaped_base)} rows, unchanged"
+        f"  ladder gate escapes: {bare:.2f} -> {with_escape:.2f} um in "
+        f"{len(escaped_base)} rows, inside the logic's {logic_width:.2f}"
     )
 
     script = WORK / f"{TOP}.tcl"
@@ -283,7 +288,14 @@ def main() -> int:
     bars = sum(r["drain"]["bars"] + r["source"]["bars"] for r in strapped.values() if r)
     print(f"  straps: {len(strapped)} devices, {bars} diffusion bars tied")
 
-    rung = input_switch_guard.add_rings(written, placed, arrived, sizes, channel=0.0)
+    # The ring reserves a channel past each row's right edge, which is where
+    # the last branch of a ladder row puts its gate riser. Zero was right while
+    # nothing was routed and is not now: `ladder_gate_spans` gives branch `j`
+    # the gap before its successor and the last branch the channel, which is a
+    # bijection only if the channel exists.
+    rung = input_switch_guard.add_rings(
+        written, placed, arrived, sizes, channel=input_switch_route.GATE_CHANNEL
+    )
     taps = sum(v["taps"] for v in rung.values())
     print(f"  rings: {len(rung)} rows, {taps} tap contacts")
 
@@ -315,11 +327,27 @@ def main() -> int:
     # `dp7_0` both answer `b7`, because the pair shares a bottom plate -- the
     # same reason it was right for the input switches, reused and not copied.
     drains = {name: input_switch_route.branch_of(name) for name in ladder_cells}
+    gates = dac_switch_place.gate_nets(switches, folded)
     spans = input_switch_route.drain_spans(ladder_cells, strapped, drains)
     spans.update(input_switch_route.bulk_spans(ladder_cells, rung))
+    # Gates and drains resolved together on one grid, which is what
+    # `assign_columns` exists for: they compete for metal3, and placing either
+    # first at a fixed x leaves the other with nowhere to go.
+    spans.update(dac_switch_route.ladder_gate_spans(ladder_cells, sizes, gates, rung))
+    # Dumped before the assignment because a failure here is a *global*
+    # conflict -- every riser climbs the whole height, so the one that cannot
+    # be placed is rarely the one at fault -- and the spans are what say which
+    # windows were competing.
+    import json as _json
+
+    (WORK / "spans.json").write_text(
+        _json.dumps({"|".join(map(str, k)): v for k, v in spans.items()}, indent=1)
+    )
     columns = input_switch_route.assign_columns(spans)
     lanes = input_switch_route.bus_heights(
-        set(drains.values()) | set(dac_switch_route.BULK_NETS.values()),
+        set(drains.values())
+        | set(dac_switch_route.BULK_NETS.values())
+        | {gates[name] for name in ladder_cells},
         written.get_bounding_box()[1][1],
         sky130.METAL4_SPACING,
     )
@@ -331,6 +359,12 @@ def main() -> int:
 
     bulk = input_switch_route.tie_bulk(written, ladder_cells, rung, columns, lanes)
     print(f"  ladder bulk: {', '.join(f'{k} x{len(v)}' for k, v in sorted(bulk.items()))}")
+
+    # The twenty-one gate nets, each a riser in the gap beside its own branch.
+    gated = dac_switch_route.reach_ladder_gates(
+        written, ladder_cells, arrived, sizes, library, gates, columns, lanes
+    )
+    print(f"  ladder gates: {len(gated)} nets, {sum(len(v) for v in gated.values())} risers")
 
     library.write_gds(str(OUT))
     (lo, hi) = written.get_bounding_box()

@@ -124,38 +124,41 @@ def gate_escape() -> float:
     the phase generator's logic is -- a riser per gate, in the gap beside
     its own device.
 
-    Which makes the gap a routing dimension, exactly as `GATE_GAP` is, and
-    the figure is the widest a single riser's stack asks for anywhere it
-    passes:
+    Which makes the gap a routing dimension, and it is two quantities and
+    not one. A margin at each edge, so the riser's landings clear the
+    neighbouring cells' metal1 bars and metal2 rails -- that is
+    `dac_switch_route.escape_margin()`, 0.325 um, and what it covers and
+    deliberately does not is recorded there. And **freedom**, so the riser
+    has somewhere else to go when the column it wants is taken.
 
-        met3, riser + spacing either side      0.980   <- governs
-        met2, via2 landing clear of two rails  0.650
-        met1, via1 landing clear of two rails  0.600
+    **Freedom is what the first two versions were missing, and each failed
+    differently.** At 0.980 um -- a riser plus metal3 spacing either side,
+    with no margin at all -- four `met1.2` items, because a landing 0.145 um
+    wide sat 0.045 um from the next branch's bar. With the margins and no
+    freedom the window is 0.000 um, a point, and `assign_columns` refused
+    `gate_p0`: 23 columns were taken and its one candidate was blocked.
+    `input_switch_route.GATE_FREEDOM` records the same lesson from the same
+    router -- "one pitch was not enough ... with three it steps past both
+    neighbours".
 
-    The met3 term is the worst case and is taken deliberately, because what
-    sits beside a riser is not known until the router has run: the ladder
-    carries no met3 at all today, so the clearance is against geometry a
-    later stage draws. `phase_gen_place.METAL3_CROWDING` is 0.800, measured
-    against *that* block's cells, and is the figure to prefer once this
-    block's own landings can be measured the same way.
+    **Two pitches, because three costs a row and two does not.** Measured
+    through the real packer at this block's own `LADDER_ROW_WIDTH`:
 
-    **It is taken because it is free rather than because it is cheap.** The
-    ladder's widest row is `p0` at 268.93 um, and a pfet row's pitch is
-    already `nwell.2a`'s 1.27 um -- wider than any floor here -- so the
-    pfets pay nothing. Only the nfet rows pay, 0.71 um at each of nine net
-    boundaries, and the widest of them goes 255.50 to 261.18 against a
-    280 um cap and against the 312.66 um the logic sets for the block. So
-    the escape costs **no block width and no row**, and a conservative
-    figure and a tight one would both have cost nothing.
+        escape   widest ladder row   window   rows
+        0.980         268.930        0.330      4   <- too narrow to assign
+        1.330         269.410        0.680      4
+        2.010         274.850        1.360      4   <- this
+        2.690         274.860        2.040      5   <- GATE_FREEDOM, costs a row
+
+    So the escape is free: the widest ladder row is `p0`, whose pitch is
+    already `nwell.2a`'s 1.27 um, and the block's width is the logic's
+    312.66 um either way. What a third pitch would buy is one more place to
+    step, and it would buy it with a guard-ringed row pair.
     """
-    import phase_gen_place as logic
-    import sky130
+    import dac_switch_route as route
+    import input_switch_route as wire
 
-    return max(
-        logic.RISER_WIDTH + 2 * sky130.METAL3_SPACING,
-        sky130.VIA1_SIDE + 2 * sky130.VIA1_METAL1_ENCLOSURE_ADJACENT + 2 * sky130.METAL1_SPACING,
-        sky130.VIA2_SIDE + 2 * sky130.VIA2_METAL2_ENCLOSURE_ADJACENT + 2 * sky130.METAL2_SPACING,
-    )
+    return 2 * route.escape_margin() + 2 * wire.RISER_PITCH
 
 
 def gate_nets(switches, folded) -> dict:

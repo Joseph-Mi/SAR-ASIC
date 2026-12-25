@@ -38,6 +38,8 @@ What transfers unchanged, and is reused rather than copied:
 
 from __future__ import annotations
 
+import math
+
 import input_switch_route as wire
 import sky130
 from array_bottom import rectangle as _rectangle
@@ -138,3 +140,192 @@ def tie_ladder_sources(top, placed, strapped, nets, left: float, rectangle=_rect
         )
         out[net] = {"spine_x": spine_x, "rows": bars}
     return out
+
+
+def branches_of(placed, sizes, nets) -> dict:
+    """Each ladder row's branches, in x order, as `(net, left, right)`.
+
+    A branch is a run of adjacent segments carrying one gate net -- which is
+    what the fold produces, since `input_switch_place.branch_order` sorts by
+    branch and then by segment. Grouping them is what makes the escape
+    countable: `k` branches in a row have `k - 1` gaps between them, so with
+    the ring's own channel at the left edge there are exactly `k` places a
+    riser can go, and no two branches compete for one.
+    """
+    out: dict[str, list] = {}
+    for row, names in wire.rows_of(placed).items():
+        if not is_ladder_row(row):
+            continue
+        groups: list[list] = []
+        for name in sorted(names, key=lambda n: placed[n][1]):
+            x, width = placed[name][1], sizes[name][0]
+            if groups and groups[-1][0] == nets[name]:
+                groups[-1][2] = x + width
+            else:
+                groups.append([nets[name], x, x + width])
+        out[row] = [tuple(g) for g in groups]
+    return out
+
+
+def escape_margin() -> float:
+    """How far a gate riser's centre must stay from its escape gap's edges.
+
+    **Metal1 and metal2, and deliberately not metal3.** What sits at a cell's
+    edge decides this: the gencell's diffusion bars are metal1 and
+    `device_strap.strap_outside` lays its rails on metal2, and both run the
+    cell's full width, so a landing placed too near the gap's edge lands
+    beside them. Measured, the via1 landing is 0.290 um and the via2 landing
+    0.370 um, so with their own spacings the margin is 0.325.
+
+    Metal3 is a different case and charging it here would be wrong twice
+    over. A neighbouring device carries no metal3 at its edge at all -- its
+    drain riser sits *inside* its drain rail, inset from the cell -- so there
+    is nothing at the gap's edge to clear. And `assign_columns` already holds
+    every metal3 riser in the block, gates and drains together, to one pitch
+    on one grid, which is the only place that constraint can be resolved:
+    the conflicts are global, since every riser climbs the full height.
+    Charging metal3's 0.490 um here as well would leave a 0.000 um window --
+    a point -- and refuse an assignment that has room.
+
+    The first version omitted this margin entirely and drew four `met1.2`
+    items, because a riser allowed to sit 0.190 um from the gap's edge puts
+    its 0.145 um landing within 0.045 um of the next branch's bar.
+    """
+    return max(
+        sky130.via1_landing() / 2 + sky130.METAL1_SPACING,
+        (sky130.VIA2_SIDE + 2 * sky130.VIA2_METAL2_ENCLOSURE_ADJACENT) / 2 + sky130.METAL2_SPACING,
+    )
+
+
+def ladder_gate_spans(placed, sizes, nets, ringed) -> dict:
+    """Where each branch's gate riser may sit: the gap on its left.
+
+    **One gap holds one riser and that is measured, not assumed.** A gap is
+    `dac_switch_place.gate_escape()` = 0.980 um and a second riser in it would
+    need 1.640, so the assignment has to be one branch to one gap. Taking the
+    gap on the right makes it a bijection: `k` branches have `k - 1` gaps
+    between them and `input_switch_guard.add_rings` reserves its channel past
+    the row's right edge -- `gate_x = x1 + channel / 2` -- so the last branch
+    takes the channel and every other takes the gap before its successor.
+    Counting it the other way round was the first version and it fails on
+    branch 0, which has no gap to its left at all.
+
+    The window is the gap less one `escape_margin()` each side, which clears
+    the neighbouring cells' metal1 bars and metal2 rails. Metal3 is not
+    charged here and `escape_margin` says why.
+    """
+    spans = {}
+    for row, groups in branches_of(placed, sizes, nets).items():
+        channel = ringed[row]["gate_x"]
+        for index, (net, _left, right) in enumerate(groups):
+            last = index == len(groups) - 1
+            if last:
+                lo = hi = channel
+            else:
+                lo, hi = right, groups[index + 1][1]
+                margin = escape_margin()
+                if hi - lo < 2 * margin:
+                    raise ValueError(
+                        f"{net} in row {row} has a {hi - lo:.3f} um gap on its "
+                        f"right and needs {2 * margin:.3f} um to land a riser "
+                        "clear of both neighbours: the escape was not reserved "
+                        "for this branch"
+                    )
+                lo, hi = lo + margin, hi - margin
+            spans[("gate", row, net)] = (lo, hi, net)
+    return spans
+
+
+def reach_ladder_gates(
+    top, placed, centres, sizes, library, nets, columns, lanes, rectangle=_rectangle
+):
+    """Take every ladder branch's gate up to its own metal4 lane.
+
+    `input_switch_route.tie_gates` draws one metal1 bar the length of a row,
+    which is right when the row is one gate net and is a twenty-one-way short
+    here. The bar is per *branch* instead: from the branch's own left edge
+    across its segments to the riser in the gap on its right, stopping before
+    the next branch begins. It merges with each segment's gate strap on the
+    way, which is what ties a folded branch's gates together -- the same
+    mechanism, at the right granularity.
+
+    Everything above metal1 is `tie_gates`' stack unchanged, because the
+    layers and their enclosures do not depend on how far the bar ran.
+    """
+    import device_strap
+
+    half1 = sky130.via1_landing() / 2
+    v1, v2, v3 = sky130.VIA1_SIDE / 2, sky130.VIA2_SIDE / 2, sky130.VIA3_SIDE / 2
+    half_r = wire.RISER_WIDTH / 2
+    bar = sky130.METAL1_WIDTH_MIN / 2
+    drawn: dict[str, list] = {}
+    for row, groups in branches_of(placed, sizes, nets).items():
+        names = [n for n in placed if placed[n][0] == row]
+        offsets = {device_strap.gate_strap_offset(library.cells[sizes[n][2]]) for n in names}
+        if len(offsets) != 1:
+            raise ValueError(f"row {row} presents its gates at {sorted(offsets)}")
+        offset = offsets.pop()
+        heights = {round(centres[n][1], 6) for n in names}
+        if len(heights) != 1:
+            raise ValueError(f"row {row} is not at one height, so no bar can join it")
+        y = centres[names[0]][1] + offset
+        for net, left, _right in groups:
+            x = columns[("gate", row, net)]
+            rectangle(top, (left, y - bar), (x + half1, y + bar), sky130.METAL1_GDS)
+            wire.landing(
+                top,
+                x,
+                y,
+                sky130.VIA1_SIDE,
+                sky130.VIA1_METAL1_ENCLOSURE_ADJACENT,
+                sky130.VIA1_METAL1_ENCLOSURE,
+                sky130.METAL1_GDS,
+                rectangle,
+            )
+            rectangle(top, (x - v1, y - v1), (x + v1, y + v1), sky130.VIA1_GDS)
+            wire.landing(
+                top,
+                x,
+                y,
+                sky130.VIA2_SIDE,
+                sky130.VIA2_METAL2_ENCLOSURE_ADJACENT,
+                sky130.VIA2_METAL2_ENCLOSURE,
+                sky130.METAL2_GDS,
+                rectangle,
+            )
+            rectangle(top, (x - v2, y - v2), (x + v2, y + v2), sky130.VIA2_GDS)
+            lane_y = lanes[net]
+            rectangle(
+                top,
+                (x - half_r, y - half_r),
+                (x + half_r, lane_y + half_r),
+                sky130.METAL3_GDS,
+            )
+            wire.landing(
+                top,
+                x,
+                lane_y,
+                sky130.VIA3_SIDE,
+                sky130.VIA3_METAL3_ENCLOSURE_CORNER,
+                sky130.VIA3_METAL3_ENCLOSURE,
+                sky130.METAL3_GDS,
+                rectangle,
+            )
+            rectangle(top, (x - v3, lane_y - v3), (x + v3, lane_y + v3), sky130.VIA3_GDS)
+            drawn.setdefault(net, []).append(x)
+    half_b = wire.BUS_WIDTH / 2
+    # The shortest metal4 a lane may be: `met4.4`'s minimum area over the bus
+    # width, rounded up to the grid. Derived the way `route_drains` derives
+    # it rather than restated, because a one-riser net's lane is a stub and
+    # the rule is what stops it being a sliver.
+    least = (
+        math.ceil(sky130.METAL4_MIN_AREA / wire.BUS_WIDTH / sky130.LAYOUT_GRID) * sky130.LAYOUT_GRID
+    )
+    for net, xs in drawn.items():
+        lane_y = lanes[net]
+        lo, hi = min(xs) - half_b, max(xs) + half_b
+        if hi - lo < least:
+            middle = (lo + hi) / 2
+            lo, hi = middle - least / 2, middle + least / 2
+        rectangle(top, (lo, lane_y - half_b), (hi, lane_y + half_b), sky130.METAL4_GDS)
+    return {net: sorted(xs) for net, xs in drawn.items()}
