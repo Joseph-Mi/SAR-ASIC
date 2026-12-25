@@ -109,6 +109,58 @@ def split(devices) -> tuple[tuple, tuple]:
     return switches, gates
 
 
+#: Where each kind of gate sits inside its branch's slice, drivers last so a
+#: taper runs toward the switch it drives.
+FAMILY = {"bn": 0, "gn": 1, "gp": 2, "tn": 3, "tp": 4}
+
+
+def branch_key(gate: str) -> tuple:
+    """Sort key: the branch a gate serves, then its place within that branch.
+
+    **The branch is the FIRST digit and the whole name is not a number.**
+    `tp10` is branch 1 stage 0, so a greedy `(\\d+)` reads it as branch ten
+    and scatters the taper stages it is supposed to be gathering. Measured
+    with that bug the "slice-grouped" order came out 1.28x *worse* than the
+    anneal, which is the shape of a measurement reporting its own instrument
+    -- the order was never grouped, so what was compared was not what was
+    named.
+
+    `bcnvn*` is the conversion buffer, which every branch shares, so it has
+    no branch of its own and goes at one end rather than in the middle of
+    somebody's slice.
+    """
+    stem = re.match(r"^([a-z]+)", gate).group(1)
+    digit = re.search(r"(\d)", gate)
+    if stem == "bcnvn":
+        return (99, 0, gate)
+    return (int(digit.group(1)) if digit else 99, FAMILY.get(stem, 5), gate)
+
+
+def slice_order(widths) -> list[str]:
+    """The gate order, by branch rather than by search.
+
+    `phase_gen_place.annealed_order` is not used here, and the reason is
+    measured on that function's own objective: at this block's 92 gates it
+    returns **1788.51 um** of span where this sort key returns **926.42**,
+    which is 1.93x. `ANNEAL_STEPS = 60_000` and `ANNEAL_SEED = 7` were tuned
+    on a 26-gate block and the search does not reach the optimum at three and
+    a half times that size.
+
+    This block does not need a search, because it already knows its own
+    structure: the circuit is ten copies of one slice, so the order that puts
+    each branch's gates together is a property of the netlist rather than
+    something to look for. What it buys is **routability and not area** --
+    `pack_columns` lays out gate count times width plus gap, so no ordering
+    changes the packed figure. It changes how far the nets travel, which is
+    what decides whether the channel can carry them.
+
+    `annealed_order` is left alone deliberately. Changing it would regenerate
+    the phase generator, which is drawn, DRC clean on five decks, LVS clean
+    and extracted, to improve a block that is not it.
+    """
+    return sorted(widths, key=branch_key)
+
+
 def wrap(body, order, sizes, row_width: float = LOGIC_ROW_WIDTH) -> list[list[str]]:
     """Cut the annealed gate order into row pairs no wider than `row_width`.
 
@@ -171,7 +223,7 @@ def place(
     lift = max(tops) + group_gap()
 
     body = [_line_of(d) for d in gates]
-    order, _ = logic.annealed_order(body, logic.measured_widths(body, sizes))
+    order = slice_order(logic.measured_widths(body, sizes))
     for index, chunk in enumerate(wrap(body, order, sizes, row_width)):
         # `gate_of` takes the raw first field -- it strips the SPICE letter
         # and the half suffix in one slice -- so passing `device_name`'s

@@ -227,3 +227,43 @@ def test_the_rebuilt_line_round_trips_every_field_the_parser_reads() -> None:
         assert (back.name, back.kind, back.w, back.length, back.nf, back.nets, back.m) == (
             device.name, device.kind, device.w, device.length, device.nf, device.nets, device.m
         )
+
+
+def test_the_branch_is_the_first_digit_and_not_the_whole_number() -> None:
+    """`tp10` is branch 1 stage 0, not branch ten.
+
+    A greedy digit match reads it as ten and scatters exactly the taper
+    stages the order exists to gather. Measured with that bug the
+    slice-grouped order came out 1.28x worse than the anneal, so the bug did
+    not look like a bug -- it looked like a result, and the conclusion drawn
+    from it was the opposite of the true one.
+    """
+    assert place.branch_key("tp10")[0] == 1
+    assert place.branch_key("tp00")[0] == 0
+    assert place.branch_key("tp91")[0] == 9
+    assert place.branch_key("bn7")[0] == 7
+    assert place.branch_key("gn3p")[0] == 3
+
+
+def test_the_shared_buffer_sits_at_one_end_and_not_inside_a_slice() -> None:
+    """`bcnvn*` belongs to every branch, so it belongs to none of the slices."""
+    assert place.branch_key("bcnvn0")[0] == 99
+    assert place.branch_key("bcnvn2")[0] == 99
+
+
+def test_each_branchs_gates_are_contiguous_in_the_order() -> None:
+    """What "slice-grouped" means, asserted rather than described."""
+    found = block()
+    widths = {d.name: 1.0 for d in place.split(found)[1]}
+    order = place.slice_order(widths)
+    seen: dict[int, tuple[int, int]] = {}
+    for index, gate in enumerate(order):
+        branch = place.branch_key(gate)[0]
+        lo, hi = seen.get(branch, (index, index))
+        seen[branch] = (min(lo, index), max(hi, index))
+    for branch, (lo, hi) in seen.items():
+        width = sum(1 for g in order if place.branch_key(g)[0] == branch)
+        assert hi - lo + 1 == width, (
+            f"branch {branch} occupies {hi - lo + 1} positions for {width} gates, "
+            "so something from another branch is interleaved into its slice"
+        )
