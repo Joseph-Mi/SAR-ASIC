@@ -112,6 +112,74 @@ def group_gap() -> float:
     )
 
 
+def gate_escape() -> float:
+    """How wide a ladder gap must be where two different gate nets meet.
+
+    **The ladder has 21 devices and 21 distinct gate nets**, measured from
+    the netlist rather than inferred: every branch's switch is driven by its
+    own driver, so there is no shared gate line for `input_switch_route.
+    tie_gates` to draw one bar along. That router is right for the input
+    switches, which have two gate nets over twenty-two devices; it cannot
+    transfer here however the rows are cut, so the ladder is routed the way
+    the phase generator's logic is -- a riser per gate, in the gap beside
+    its own device.
+
+    Which makes the gap a routing dimension, exactly as `GATE_GAP` is, and
+    the figure is the widest a single riser's stack asks for anywhere it
+    passes:
+
+        met3, riser + spacing either side      0.980   <- governs
+        met2, via2 landing clear of two rails  0.650
+        met1, via1 landing clear of two rails  0.600
+
+    The met3 term is the worst case and is taken deliberately, because what
+    sits beside a riser is not known until the router has run: the ladder
+    carries no met3 at all today, so the clearance is against geometry a
+    later stage draws. `phase_gen_place.METAL3_CROWDING` is 0.800, measured
+    against *that* block's cells, and is the figure to prefer once this
+    block's own landings can be measured the same way.
+
+    **It is taken because it is free rather than because it is cheap.** The
+    ladder's widest row is `p0` at 268.93 um, and a pfet row's pitch is
+    already `nwell.2a`'s 1.27 um -- wider than any floor here -- so the
+    pfets pay nothing. Only the nfet rows pay, 0.71 um at each of nine net
+    boundaries, and the widest of them goes 255.50 to 261.18 against a
+    280 um cap and against the 312.66 um the logic sets for the block. So
+    the escape costs **no block width and no row**, and a conservative
+    figure and a tight one would both have cost nothing.
+    """
+    import phase_gen_place as logic
+    import sky130
+
+    return max(
+        logic.RISER_WIDTH + 2 * sky130.METAL3_SPACING,
+        sky130.VIA1_SIDE + 2 * sky130.VIA1_METAL1_ENCLOSURE_ADJACENT + 2 * sky130.METAL1_SPACING,
+        sky130.VIA2_SIDE + 2 * sky130.VIA2_METAL2_ENCLOSURE_ADJACENT + 2 * sky130.METAL2_SPACING,
+    )
+
+
+def gate_nets(switches, folded) -> dict:
+    """Each folded segment's gate net, read from the netlist.
+
+    Keyed by segment name, including the unsplit devices the fold returns
+    unrenamed. Taken from the device's second terminal rather than from its
+    name, because the name is a convention and the terminal is the circuit
+    -- and the whole escape calculation turns on which boundaries really
+    separate two nets.
+    """
+    base = {d.name: d.nets[1] for d in switches}
+    out = {}
+    for device in folded:
+        stem = device.name.rpartition("_")[0] or device.name
+        if device.name in base:
+            out[device.name] = base[device.name]
+        elif stem in base:
+            out[device.name] = base[stem]
+        else:
+            raise ValueError(f"{device.name} folded from no device the netlist has")
+    return out
+
+
 def is_switch(name: str) -> bool:
     """Is this device one of the DAC's own switches, rather than its logic?"""
     return SWITCH.match(name) is not None
@@ -234,7 +302,13 @@ def place(
     switches, gates = split(devices)
 
     folded = ladder.fold(switches)
-    placed, baseline = ladder.pack(folded, sizes, row_width=ladder_width)
+    placed, baseline = ladder.pack(
+        folded,
+        sizes,
+        row_width=ladder_width,
+        escape=gate_escape(),
+        gate_net=gate_nets(switches, folded),
+    )
     placed = dict(placed)
     baseline = dict(baseline)
 

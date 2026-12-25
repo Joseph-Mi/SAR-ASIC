@@ -21,11 +21,24 @@ that script carries are not about the phase generator:
   * `drc style drc(full)`, because the default style omits connectivity rules
     and once reported 0 on a block carrying 1108 of them.
 
-What is particular to this block is the seam. The ladder's rows are abutted
-and the logic's are gate-gapped, so a router that assumes one spacing is wrong
-about half the block. The gate nets are where that bites: the input switches
-tie a whole row to one phase line with a single bar, and here every branch's
-switch gate is a different net driven by that branch's own taper.
+What is particular to this block is the seam. The logic's rows are
+gate-gapped and the ladder's are not, so a router that assumes one spacing is
+wrong about half the block. The gate nets are where that bites: the input
+switches tie a whole row to one phase line with a single bar, and here every
+branch's switch gate is a different net driven by that branch's own taper --
+21 nets over 21 devices, measured from the netlist.
+
+**The ladder's rows are not abutted, which this said for three runs and is
+worth correcting rather than quietly fixing.** `input_switch_place.pack`
+spaces its segments at the device pitch, and for a pfet row that pitch is
+`nwell.2a`'s 1.27 um, because each gencell carries its own n-well. So the
+pfet half of the ladder could always hold a riser and only the nfet rows,
+at 0.27 um, could not. The fix is therefore an escape at each *gate-net*
+boundary rather than a third packing scheme -- segments of one branch share
+a gate and need nothing -- and it costs no width and no row, because the
+widest ladder row is a pfet row that pays nothing. The guard in `main`
+is what holds that, since it is a claim about these rows and not about the
+arithmetic.
 """
 
 from __future__ import annotations
@@ -42,6 +55,7 @@ import analog  # noqa: E402
 import comparator_layout  # noqa: E402
 import dac_switch_place  # noqa: E402
 import devices  # noqa: E402
+import input_switch_place  # noqa: E402
 import template  # noqa: E402
 
 TOP = analog.DAC_SWITCHES_NAME
@@ -197,6 +211,42 @@ def main() -> int:
             "at the cost of width"
         )
     print(f"  ladder stays inside the logic's {logic_width:.2f} um width")
+
+    # The ladder's gate escapes have to be free, and "free" is a statement
+    # about this block's real rows rather than about the arithmetic. The
+    # ladder carries 21 gate nets over 21 devices, so every boundary between
+    # two branches needs a riser and gets `gate_escape()`; the widest ladder
+    # row is a pfet row, whose pitch is already `nwell.2a`'s 1.27 um and
+    # wider than any escape floor, so only the nfet rows move. If that ever
+    # stops being true the escape starts buying rows and the floor wants
+    # re-deriving rather than paying -- which is the same trade the width
+    # guard above makes, measured the same way.
+    switches, _ = dac_switch_place.split(found)
+    folded = input_switch_place.fold(switches)
+    plain, plain_base = input_switch_place.pack(
+        folded, sizes, row_width=dac_switch_place.LADDER_ROW_WIDTH
+    )
+    escaped, escaped_base = input_switch_place.pack(
+        folded,
+        sizes,
+        row_width=dac_switch_place.LADDER_ROW_WIDTH,
+        escape=dac_switch_place.gate_escape(),
+        gate_net=dac_switch_place.gate_nets(switches, folded),
+    )
+    bare = max(x + sizes[n][0] for n, (_, x) in plain.items())
+    with_escape = max(x + sizes[n][0] for n, (_, x) in escaped.items())
+    if len(escaped_base) != len(plain_base) or with_escape > bare + 1e-6:
+        raise SystemExit(
+            f"the ladder's gate escapes cost geometry: {with_escape:.2f} um in "
+            f"{len(escaped_base)} rows against {bare:.2f} um in {len(plain_base)} "
+            f"without them. gate_escape() is {dac_switch_place.gate_escape():.3f} um; "
+            "re-derive it against what a riser really needs beside these cells "
+            "rather than paying for the conservative figure"
+        )
+    print(
+        f"  ladder gate escapes are free: {with_escape:.2f} um in "
+        f"{len(escaped_base)} rows, unchanged"
+    )
 
     script = WORK / f"{TOP}.tcl"
     script.write_text(
