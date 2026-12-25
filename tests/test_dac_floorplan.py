@@ -68,6 +68,46 @@ NARROWEST_DAC_ROW = 255.680
 DROPPED = ("nl1", "pl1")
 
 
+def _placement():
+    import json
+
+    import analog
+    import comparator_layout
+    import dac_switch_place
+    import devices
+
+    scheme = analog.NonOverlap(devices=devices.Sky130("tt"))
+    netlist = (
+        f".subckt {analog.DAC_SWITCHES_NAME} {' '.join(analog.dac_switch_terminals())}\n"
+        + "\n".join(analog.dac_switch_devices(scheme=scheme))
+        + "\n.ends\n"
+    )
+    found = comparator_layout.devices_from(netlist)
+    sizes = {
+        key: tuple(value)
+        for key, value in json.loads(
+            (ROOT / "build" / "gapstudy" / "sizes.json").read_text()
+        ).items()
+    }
+    return dac_switch_place.place(found, sizes)[0]
+
+
+def _row_lengths() -> dict:
+    """Each row's drawn length, the x its last device reaches."""
+    import json
+
+    sizes = {
+        key: tuple(value)
+        for key, value in json.loads(
+            (ROOT / "build" / "gapstudy" / "sizes.json").read_text()
+        ).items()
+    }
+    lengths: dict[str, float] = {}
+    for name, (row, x) in _placement().items():
+        lengths[row] = max(lengths.get(row, 0.0), x + sizes[name][0])
+    return lengths
+
+
 def _standalone_heights() -> dict:
     """Each row's drawn height standing alone: its devices plus its own ring."""
     import json
@@ -221,4 +261,111 @@ def test_the_result_is_a_bound_on_the_digital_half():
     assert bound < template.DIGITAL_HEIGHT, (
         "the bound now reaches the declared digital height, so the floorplan "
         "closes as declared and this file should say so"
+    )
+
+
+#: The free region is an L, and these are its two parts. Derived rather than
+#: declared: the band is what is left above the taller of the two bottom
+#: blocks, the notch is what is left above the shorter one.
+def _band_and_notch() -> tuple:
+    import template
+
+    width, height = template.analog_strip()
+    band = (width, height - ARRAY[1] - PHASE_GEN[1])
+    notch = (width - ARRAY[0], ARRAY[1] - INPUT_SWITCHES[1])
+    return band, notch
+
+
+def test_the_free_region_is_an_l_and_the_notch_is_real_area():
+    band, notch = _band_and_notch()
+    assert band == pytest.approx((334.88, 39.230), abs=0.01)
+    assert notch == pytest.approx((135.710, 13.320), abs=0.01)
+    assert notch[0] * notch[1] == pytest.approx(1807.7, abs=1.0)
+    # And it is unreachable by a whole row, which is why it went unused.
+    assert NARROWEST_DAC_ROW > notch[0]
+
+
+@needs_pdk
+def test_a_row_cut_in_two_fits_the_notch_and_closes_the_band():
+    """The result: the L closes the floorplan with no change to the digital half."""
+    import input_switch_guard
+
+    heights = _standalone_heights()
+    lengths = _row_lengths()
+    band, notch = _band_and_notch()
+    six = [row for row in sorted(heights) if row not in DROPPED]
+
+    def stacked(row: str) -> int:
+        one = heights[row]
+        two = 2 * one + input_switch_guard.row_gap(row)
+        return 2 if two <= notch[1] else (1 if one <= notch[1] else 0)
+
+    def height_of(lengths_by_row) -> float:
+        bands = []
+        for row, length in lengths_by_row.items():
+            bands += [row] * int(-(-length // band[0])) if length > 0 else []
+        bands.sort(key=lambda r: heights[r], reverse=True)
+        return sum(heights[r] for r in bands) + sum(
+            max(input_switch_guard.row_gap(a), input_switch_guard.row_gap(b))
+            for a, b in zip(bands, bands[1:], strict=False)
+        )
+
+    plain = {row: lengths[row] for row in six}
+    assert height_of(plain) > band[1], "the band already closes without the notch"
+
+    # p1 is the row to move: it is one branch's pfet segments, so it is both
+    # the cheapest to exile and the one whose band costs an expensive pfet
+    # boundary. Those are independent facts about the last row of the order.
+    assert stacked("p1") == 2
+    assert lengths["p1"] <= 2 * notch[0], (
+        f"p1 is {lengths['p1']:.2f} um and the notch holds "
+        f"{2 * notch[0]:.2f}, so it no longer leaves the band whole"
+    )
+    moved = dict(plain, p1=0.0)
+    assert height_of(moved) <= band[1], (
+        f"with p1 in the notch the band needs {height_of(moved):.3f} um "
+        f"against {band[1]:.3f}, so the L no longer closes it"
+    )
+    # The control: a row that cannot stack twice in the notch must not close
+    # it, or the test is insensitive to which row is moved.
+    assert stacked("nl0") == 1
+    assert height_of(dict(plain, nl0=max(0.0, plain["nl0"] - notch[0]))) > band[1]
+
+
+@needs_pdk
+def test_the_row_that_closes_it_is_the_cheapest_one_to_move():
+    """Two signal nets and two rails, because p1 holds one branch."""
+    import analog
+    import comparator_layout
+    import devices
+
+    scheme = analog.NonOverlap(devices=devices.Sky130("tt"))
+    netlist = (
+        f".subckt {analog.DAC_SWITCHES_NAME} {' '.join(analog.dac_switch_terminals())}\n"
+        + "\n".join(analog.dac_switch_devices(scheme=scheme))
+        + "\n.ends\n"
+    )
+    found = comparator_layout.devices_from(netlist)
+    import dac_switch_place
+
+    placed = _placement()
+    switches, _gates = dac_switch_place.split(found)
+    by_name = {device.name: device for device in switches}
+    touching: dict[str, set] = {}
+    for name, (row, _x) in placed.items():
+        device = by_name.get(name) or by_name.get(name.rpartition("_")[0])
+        if device is None:
+            continue
+        touching.setdefault(row, set()).update(device.nets)
+
+    assert len(touching["p1"]) == 4, (
+        f"p1 now touches {len(touching['p1'])} nets, so moving it is no longer "
+        "the cheap option this rests on"
+    )
+    # The control: a row holding many branches is far more expensive, so the
+    # count above is a property of p1 and not of how rows are counted.
+    assert len(touching["p0"]) > 4 * len(touching["p1"]), (
+        f"p0 touches {len(touching['p0'])} nets against p1's "
+        f"{len(touching['p1'])}, which is not the wide margin that makes p1 "
+        "cheap rather than makes every row look cheap"
     )
