@@ -275,6 +275,20 @@ def wrap(body, order, sizes, row_width: float = LOGIC_ROW_WIDTH) -> list[list[st
     return rows
 
 
+def logic_lines(devices) -> list:
+    """The logic half as netlist lines, which is what its router reads.
+
+    `phase_gen_route` works from lines rather than from `Device` objects --
+    `supply_rails`, `signal_rails` and `pad_boxes` all read terminals off the
+    text -- and `place` already rebuilds them internally. Exposed here so the
+    generator can hand the same lines to the router without reaching into a
+    private helper or rebuilding them a second way, which is how the two would
+    drift apart.
+    """
+    _, gates = split(devices)
+    return [_line_of(device) for device in gates]
+
+
 def for_sizing(devices) -> tuple:
     """Every device Magic must measure: the ladder folded, the logic as it is.
 
