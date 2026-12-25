@@ -50,7 +50,13 @@ SWITCH = re.compile(r"^d[pn]")
 #: whole block in two rows is 1689 um against a 334.88 um strip, so the logic
 #: has to wrap whatever else is true. Narrower than the strip because the
 #: block has to leave room beside it for the array it serves.
-LOGIC_ROW_WIDTH = 160.0
+#:
+#: 320 and not the 160 this started at, swept against the *derived* group gap
+#: -- the first sweep ranked an illegal block, since a 2.0 um seam drew 6,526
+#: errors, and at 5.010 um the ranking inverts. Fewer wide rows beat more
+#: narrow ones because a guard ring's allowance is charged per row and paid
+#: across that row's whole width.
+LOGIC_ROW_WIDTH = 320.0
 
 #: How wide a ladder row may get. Not `input_switch_place.ROW_WIDTH`, which
 #: is 120 and tuned for a block that sits beside the array: every row pair
@@ -59,7 +65,7 @@ LOGIC_ROW_WIDTH = 160.0
 #: explicitly rather than by patching that module, because its default is
 #: bound at definition time and assigning the attribute does nothing -- a
 #: sweep that "varied" it reported four identical rows before this was found.
-LADDER_ROW_WIDTH = 120.0
+LADDER_ROW_WIDTH = 250.0
 
 def group_gap() -> float:
     """What must separate one group of rows from the next.

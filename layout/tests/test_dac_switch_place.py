@@ -1,0 +1,229 @@
+"""The DAC switch placer: the seam between a ladder and its logic.
+
+No PDK and no Magic here -- the sizes are fabricated, as
+`test_input_switch_place.py` fabricates its own, so the arithmetic is under
+test rather than the process. `tests/test_dac_switch_block.py` is where the
+fabricated block is held against the real netlist.
+
+Every test below carries a control where one is possible, because the two
+defects this module has already had were both measurements that could not
+fail: a sweep that varied a parameter the callee had already bound, and a
+gate lookup that stripped one character too many and lost a gate silently.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+
+import comparator_layout
+import dac_switch_place as place
+import pytest
+from interface import N_BITS
+
+FINGER_PITCH = 0.48
+HEIGHT = {"n": 1.42, "p": 2.01}
+LENGTH = 0.15
+
+
+def block() -> tuple:
+    """A stand-in with the DAC's shape: a binary ladder plus per-branch logic.
+
+    The ladder is `dn<k>`/`dp<k>` with `m = 2**k`, which is what makes it a
+    ladder; the logic is one NOR-shaped pair per branch, named the way
+    `phase_gen_place.gate_of` expects -- the gate's name with one character
+    for which half it is.
+    """
+    found = []
+    for k in range(N_BITS):
+        count = 2**k
+        found.append(
+            comparator_layout.Device(
+                name=f"dn{k}", kind="n", w=0.5, length=LENGTH, nf=1,
+                nets=(f"b{k}", f"gate_n{k}", "vss", "vss"), m=count,
+            )
+        )
+        found.append(
+            comparator_layout.Device(
+                name=f"dp{k}", kind="p", w=1.0, length=LENGTH, nf=1,
+                nets=(f"b{k}", f"gate_p{k}", "vref", "vdd"), m=count,
+            )
+        )
+        for half, kind in (("n", "n"), ("p", "p")):
+            found.append(
+                comparator_layout.Device(
+                    name=f"gn{k}{half}", kind=kind, w=1.0, length=LENGTH, nf=1,
+                    nets=(f"gate_n{k}", f"dac_b[{k}]", "vss", "vss"), m=1,
+                )
+            )
+    found.append(
+        comparator_layout.Device(
+            name="dnd", kind="n", w=0.5, length=LENGTH, nf=1,
+            nets=("bd", "gate_nd", "vss", "vss"), m=1,
+        )
+    )
+    found.append(
+        comparator_layout.Device(
+            name="tndp", kind="p", w=1.0, length=LENGTH, nf=1,
+            nets=("gate_nd", "cnv_n", "vdd", "vdd"), m=1,
+        )
+    )
+    return tuple(found)
+
+
+def fake_sizes(found) -> dict:
+    return {
+        d.name: (d.drawn_fingers * FINGER_PITCH, HEIGHT[d.kind], f"cell_{d.name}")
+        for d in place.for_sizing(found)
+    }
+
+
+def test_the_seam_puts_every_device_on_exactly_one_side() -> None:
+    """A device is a switch or it is logic, and the two must partition it.
+
+    Matched on the name because that is what the netlist states. A width
+    threshold was the obvious alternative and is wrong: the MSB's taper
+    stages are wider than the lighter branches' switches, so it would put
+    them on the wrong side of the seam.
+    """
+    found = block()
+    switches, logic = place.split(found)
+    assert len(switches) + len(logic) == len(found)
+    assert not ({d.name for d in switches} & {d.name for d in logic})
+    assert all(place.is_switch(d.name) for d in switches)
+    assert not any(place.is_switch(d.name) for d in logic)
+
+
+def test_the_ladder_is_what_the_seam_calls_a_switch() -> None:
+    """The control for the test above: it names the ladder and nothing else."""
+    switches, _ = place.split(block())
+    assert {d.name for d in switches} == {f"dn{k}" for k in range(N_BITS)} | {
+        f"dp{k}" for k in range(N_BITS)
+    } | {"dnd"}
+
+
+def test_a_block_with_no_logic_is_refused() -> None:
+    """This block drives its own switches; one without logic is not it."""
+    switches, _ = place.split(block())
+    with pytest.raises(ValueError, match="no logic"):
+        place.split(switches)
+
+
+def test_a_block_with_no_switches_is_refused() -> None:
+    _, logic = place.split(block())
+    with pytest.raises(ValueError, match="no DAC switches"):
+        place.split(logic)
+
+
+def test_every_row_that_holds_a_device_has_a_baseline() -> None:
+    found = block()
+    sizes = fake_sizes(found)
+    placed, baseline = place.place(found, sizes)
+    assert {key for key, _ in placed.values()} == set(baseline)
+    assert len(placed) == len(place.for_sizing(found))
+
+
+def test_every_row_names_a_flavour_in_its_first_character() -> None:
+    """`input_switch_guard.flavour_of` reads `row[0]` to choose the implant.
+
+    A row ringed in the wrong implant is a short, and a short is not
+    something any DRC deck reports -- M7 measured three of them passing all
+    five decks. So this is asserted here rather than discovered there.
+    """
+    found = block()
+    placed, _ = place.place(found, fake_sizes(found))
+    assert {key[0] for key, _ in placed.values()} <= {"n", "p"}
+
+
+def test_rows_do_not_overlap() -> None:
+    """Consecutive baselines clear the row below, ring allowances included."""
+    found = block()
+    sizes = fake_sizes(found)
+    placed, baseline = place.place(found, sizes)
+    tops: dict[str, float] = {}
+    for name, (key, _) in placed.items():
+        tops[key] = max(tops.get(key, 0.0), baseline[key] + sizes[name][1])
+    order = sorted(baseline, key=lambda k: baseline[k])
+    for lower, upper in zip(order, order[1:], strict=False):
+        assert baseline[upper] >= tops[lower] - 1e-9, (
+            f"row {upper} at {baseline[upper]:.3f} sits inside row {lower}, "
+            f"which reaches {tops[lower]:.3f}"
+        )
+
+
+def test_the_group_gap_is_what_the_rings_need_and_not_a_round_number() -> None:
+    """It was a guessed 2.0 um and the written block reported 6,526 errors.
+
+    Led by `nwell.2a`, `nwell.1` and `diff/tap.11` -- two guard rings standing
+    on each other. The figure has to be the ring allowances plus the larger
+    row gap, which is what both existing placers space their own rows by.
+    """
+    import input_switch_guard as guard
+
+    expected = (
+        guard.ring_allowance("n")
+        + guard.ring_allowance("p")
+        + max(guard.row_gap("n"), guard.row_gap("p"))
+    )
+    assert place.group_gap() == pytest.approx(expected)
+    assert place.group_gap() > 2.0, (
+        f"{place.group_gap():.3f} um is not more than the 2.0 that drew 6,526 errors"
+    )
+
+
+def test_a_wider_logic_row_uses_fewer_rows() -> None:
+    """The control that `row_width` reaches the placer at all.
+
+    The first sweep of this parameter reported four identical results,
+    because `input_switch_place.pack` binds `row_width` as a default at
+    definition time and the sweep was assigning the module attribute. A
+    parameter that does not move the answer is not under test.
+    """
+    found = block()
+    sizes = fake_sizes(found)
+    # 3 um and not 40: this fixture's eleven logic gates are about a
+    # micrometre each, so they fit one row pair at 40 um and at 400 alike and
+    # the control passed vacuously -- which is the failure it exists to
+    # catch, caught on itself. The width has to bracket the logic's own
+    # total for the comparison to be of anything.
+    _, narrow = place.place(found, sizes, row_width=3.0)
+    _, wide = place.place(found, sizes, row_width=400.0)
+    assert len(narrow) > len(wide), (
+        f"{len(narrow)} rows at 3 um against {len(wide)} at 400: the width is not reaching"
+    )
+
+
+def test_a_wider_ladder_row_uses_fewer_rows() -> None:
+    """The same control for the ladder's width, which is the one that was dead."""
+    found = block()
+    sizes = fake_sizes(found)
+    _, narrow = place.place(found, sizes, ladder_width=20.0)
+    _, wide = place.place(found, sizes, ladder_width=600.0)
+    assert len(narrow) > len(wide), (
+        f"{len(narrow)} rows at 20 um against {len(wide)} at 600: "
+        "the ladder width is not reaching the packer"
+    )
+
+
+def test_the_rebuilt_line_carries_the_multiplier() -> None:
+    """`_line_of` must not drop `m`.
+
+    A multiplier lost on the way to the logic placer is the defect that once
+    netlisted a 512-unit switch as one device, and it is invisible: the line
+    parses, the gate is found, and the width is wrong by a power of two.
+    """
+    device = dataclasses.replace(block()[0], name="gx0n", m=8)
+    line = place._line_of(device)
+    assert " m=8" in line and "mult=8" in line
+    back = comparator_layout.devices_from(f".subckt t a\n{line}\n.ends\n")[0]
+    assert back.m == device.m
+    assert back.total_width == pytest.approx(device.total_width)
+
+
+def test_the_rebuilt_line_round_trips_every_field_the_parser_reads() -> None:
+    for device in place.for_sizing(block()):
+        back = comparator_layout.devices_from(
+            f".subckt t a\n{place._line_of(device)}\n.ends\n"
+        )[0]
+        assert (back.name, back.kind, back.w, back.length, back.nf, back.nets, back.m) == (
+            device.name, device.kind, device.w, device.length, device.nf, device.nets, device.m
+        )

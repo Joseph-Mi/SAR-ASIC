@@ -151,10 +151,28 @@ def main() -> int:
     width, height = dac_switch_place.extent(placed, baseline, sizes)
     strip_w, strip_h = template.analog_strip()
     print(f"  {len(baseline)} rows, block {width:.2f} x {height:.2f} um")
+
+    # The strip's bounding box is NOT the test, and using it was a check that
+    # could not fail: the five drawn blocks already occupy 32,266.8 um2 of it,
+    # so a block that clears 334.88 x 155.76 can still have nowhere to go. The
+    # honest figure is what the strip has left, and this block does not fit
+    # it -- which is a floorplan decision and not this script's to take, so it
+    # is reported rather than enforced. `tech/floorplan.py` carries the
+    # measurement and `docs/dac-switch-layout.md` what it means.
+    import floorplan
+
+    free = floorplan.strip_area() - floorplan.drawn_area()
+    print(f"  packed {width * height:,.1f} um2 against {free:,.1f} um2 left in the strip")
     if width > strip_w or height > strip_h:
         raise SystemExit(
             f"the packed block is {width:.2f} x {height:.2f} um and the analog strip "
-            f"is {strip_w:.2f} x {strip_h:.2f}: refusing to draw it"
+            f"is {strip_w:.2f} x {strip_h:.2f}: it does not fit in any orientation"
+        )
+    if width * height > free:
+        print(
+            f"  OVER BUDGET by {width * height - free:,.1f} um2 "
+            f"({width * height / free:.2f}x what is left). Drawing it anyway: a measured "
+            "size is what the floorplan needs, and the ledger's estimate was extrapolated."
         )
 
     script = WORK / f"{TOP}.tcl"
