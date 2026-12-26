@@ -1760,94 +1760,84 @@ Delete each one when it is fixed.
   outright. No revert, no rewrite, and the area #104 bought is kept.
 
 
-- **The analog half does not close at a 70 um digital split, and the two
-  levers available move the bound to 66.5 um rather than past it.** The DAC
-  block is *inside* the strip's area budget -- 19,112.9 um2 placed against
-  19,894.1 free -- and that is the wrong budget. What binds is **height in
-  the array's y-complement**, and four measured premises put every piece of
-  the DAC and the phase generator there:
+- ~~**The analog half does not close at a 70 um digital split.**~~ Closed, and
+  not by any of the levers this finding weighed. Kept because what it got
+  wrong about its own subject is worth more than the arithmetic was.
+
+  **It closes at the declared split, with 2.285 um of height to spare.** A
+  corner-point search over all 46,080 arrangements of the six drawn blocks --
+  every permutation, each with and without a quarter turn -- places them
+  legally at 70, 65 and 61 um, and fails at 75 and 80. Corner-point placement
+  is exact for rectangle packing, since any packing slides down and left until
+  it touches, so this is a search space rather than a heuristic.
 
   ```
-    array 93.640 + input switches 80.320 = 173.960 > 155.76
-        -> x-disjoint, leaving 23.775 um contiguous
-    narrowest DAC row 255.680 > 23.775 + 111.935 = 135.710
-        -> every DAC row overlaps the array in x, so it is y-disjoint
-    255.680 + phase_gen 162.560 = 418.240 > 334.88
-        -> no DAC row sits beside the generator either; they stack
-    => the DAC has 155.76 - 93.640 - 22.890 = 39.230 um
+    cap_array        (  0.000,   0.000)   199.170 x  93.640
+    dac_switches     (  0.000,  93.855)   281.565 x  59.835
+    input_switches   (199.385,   0.000)   135.495 x  62.940
+    phase_gen        (199.385,  63.155)   103.160 x  22.890
+    comparator       (302.760,  63.155)    25.770 x  33.595
+    top_switch       (328.745,  63.155)     3.440 x  11.380
   ```
 
-  **Against that, the block as drawn needs 63.260 um** -- 55.600 of
-  guard-ringed rows plus 7.660 of ring-to-ring spacing, best ordering. Over
-  by 24.030.
+  **What closed it was three blocks getting smaller, and the finding's levers
+  were all about packing them as they were.** It priced split rings, a
+  collapsed logic row-pair, the L-notch, row cuts and rectilinear rings -- and
+  the answer was that two of the three blocks were wider than they needed to
+  be for reasons nobody had looked at, and the third had never been measured
+  on the axis that bound:
 
-  **Two levers, measured, and neither is enough alone.** Splitting the block
-  into separately ringed rows recovers area and not height; an independent
-  constructive packer bisected at three keep-outs finds no reshape that
-  closes it at any chunking. Collapsing the logic into one row-pair removes
-  `nl1` and `pl1`: `GATE_GAP` is 3.200 um and the logic overflows
-  `LOGIC_ROW_WIDTH` by a hair at that value, where **2.600** wraps it once
-  (widest row 311.80) and still holds three riser columns against a measured
-  demand of 2.65. Together they take the requirement to **42.720** -- still
-  over by 3.490, so `DIGITAL_HEIGHT` must be **<= 66.510 um** against the
-  59.551 the block as drawn allows. That 6.959 um is what the pair buys.
+  ```
+    input switches   111.935 x 80.320  ->  135.495 x 62.940
+    DAC switches     319.070 x 59.835  ->  281.565 x 59.835
+    phase generator  162.560 x 22.890  ->  103.160 x 22.890
+  ```
 
-  **The expensive term is `nwell.2a`, and it is the same rule in both axes.**
-  `input_switch_guard.row_gap` is the clearance between one row's ring and
-  the next's: 0.380 for an nfet row, **1.630** for a pfet one, which owes
-  `nwell.2a` plus the well reaching past its ring at each side. Three of the
-  six rows are pfet rows, so three expensive boundaries are unavoidable and
-  **ordering is worth only 2.500 um** -- 5.650 best against 8.150 worst. The
-  same rule is what a hand-packed 12%-narrower version of the block hits in
-  *width*: four `nwell.2a` slivers, with everything else in the metal clean.
+  Each is a claim nobody needed. The input switches' rows were capped at
+  `ROW_WIDTH` 120 while their column is 135.710 wide. The DAC's
+  `phase_gen_place.gate_of` is `name[1:-1]`, so `Xgn0n0` and `Xgn0p0` became
+  two separate gates with one row empty in each -- the NORs the placer is
+  built around were never aligned, and merging them took 37.5 um off the
+  width. The generator's `join_on_lanes` gave all 112 pads a full-height
+  metal3 column where its own docstring says one per (net, gate), 64.
 
-  **An earlier reading of this said the band closes with 2.160 um to spare,
-  and the way it was wrong is the reusable part.** It charged
-  `IMPLANT_SPACING`'s 0.38 um at every boundary. That constant is one *term*
-  of `row_gap` and the maximum is what applies -- so a figure read out of the
-  module that happened to be a component of the governing rule was mistaken
-  for the rule. Held now by `tests/test_dac_floorplan.py` and
-  `tests/test_dac_logic_gap.py`, both of which fail if the band ever closes,
-  and the heights use `ring_allowance`'s **reserved** 3.380 um per row
-  against a drawn ring of about 2.640, so the real bound is looser than this.
+  **The axis that bound was one nobody had measured.** Everything written here
+  -- the finding, the cost model, every lever -- was about *height*, and
+  treated the band above the comparator as though its width were the strip's.
+  It is 309.110 um, because the comparator sits in the same band, and the DAC
+  at 319.070 missed by 9.960 in a dimension no lever in this document touches.
+  That is the free-rectangle error for the fourth time, and the first time it
+  was the *width* half of it.
 
-  **And the free region is an L, whose notch closes it without touching the
-  digital half.** Measured: with the array bottom-left and the input switches
-  bottom-right, the free area is a full-width band 334.88 x 62.120 above the
-  array *plus* a notch 135.710 x 13.320 above the input switches -- 1,807.7
-  um2 of real silicon that nothing in this design is shaped to use, because
-  the narrowest DAC row is 255.680 um and misses the notch's width by 119.970.
+  **And the whole thing came down to 0.165 um at the end.** With the three new
+  sizes the strip closes only if the array and the input switches may sit
+  0.215 um apart; at 0.38, the figure that applies between two p-ringed cells,
+  nothing closes at any height. That is measured, not reasoned: the two blocks
+  abutted at 0.215 are clean on Magic and all four KLayout decks, and a 1.5 um
+  **overlap** of the same pair fires 617 FEOL and 429 BEOL errors and fails
+  Magic.
 
-  It is usable by *pieces*. Row `p1` is 259.85 um long and 5.390 drawn, so cut
-  in two it stacks inside the notch -- 2 x 5.390 + 1.630 = 12.410 against
-  13.320 -- and the whole row leaves the band, taking its height and one of
-  the three expensive pfet boundaries with it. **Five bands, 36.950 um against
-  39.230: closes with 2.280 to spare.** Swept over every row, `p1` is the best
-  and `n0`/`n1` also close, by 0.440; the two tall logic rows do not fit the
-  notch twice and change nothing.
+  That control was needed twice. The first version of it merged the blocks
+  with gdspy, referencing cells read into two other libraries -- the
+  references are written out, the cells are not -- so the merged file held
+  **zero shapes**, and six DRC runs including a 1.5 um overlap all came back
+  clean on nothing. The tell was free and unread: the written bounding box was
+  negative. Third instrument to fail that way in one session, all three the
+  same way -- the quantity swept had no path to the quantity reported.
 
-  **A bigger lever sits beside it and is untested: the rings need not be
-  rectangles.** `rings.draw` takes one bounding box and draws four rectangles,
-  so every row pays `2 * ring_allowance` = 3.380 um of its own. Nothing in the
-  process requires that shape -- `nwell.4`, `LU.2`/`LU.3` and the implant
-  rules are satisfied by any rectilinear closed loop -- and two stacked
-  same-flavour rows under one ring would pay it once: `n0 + n1` at 6.60 um
-  against 9.98. At three pairs that is about 10 um, several times the notch.
-  `input_switch_guard` gives a reason for one ring per row -- "a group ring
-  ... leaves a mid-row device 50 um from the nearest tap against LU.2" -- and
-  that reason does not obviously transfer to rows stacked rather than spread,
-  where the shared ring's long edges run within about 1.6 um of every device.
-  It is a measurement nobody has taken, not a rule.
+  **Area and packing are now kept apart on purpose.** By area the blocks fit
+  even the 80 um split the digital half hardened at, with 1,520 um2 to spare,
+  and they do not pack there: the packing wants 14.5 um more height than the
+  area does. An area figure that fits is exactly when that distinction is
+  cheapest to lose, and this project has lost it three times.
 
-  **What is open is which way to spend it, and it is Joseph's call.** The L
-  closes it with no change to the digital half, so the options below are no
-  longer forced. Either
-  the digital half comes down to 66.5 um -- it hardened at 80 with ~50 um of
-  tile height in reserve, so this is not obviously dear -- or DAC rows go
-  under the array, where 98.7% of the silicon is FEOL-free (239 um2 of union,
-  the guard ring) against the DAC's 9,575.7 um2 of need, and the contention
-  is met3 at 33% occupancy. Whether that is what DD-13 forbids is a reading
-  of DD-13 and not a measurement.
+  **What is still open is the placement above being first fit.** Nothing in
+  the search weighs signal flow, and the DAC and the input switches drive the
+  *same ten nets* -- the array's bottom plates, one owning them while sampling
+  and the other while converting -- while sitting on opposite sides of the
+  array, so those nets cross two faces of it. Choosing the arrangement for
+  that, rather than for whatever the search found first, is the live question,
+  and it may cost some of the 2.285 um just won.
 
 - **Sampling error with the designed block is offset + gain.** Settled
   first-trial error, TG input switches: -0.90 LSB at 0.05 V to -0.45 at
