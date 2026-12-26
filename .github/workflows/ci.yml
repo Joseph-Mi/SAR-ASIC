@@ -274,6 +274,18 @@ jobs:
       # and the comparator's are what this job has on disk by now, so those
       # two footprints are what it holds the ledger to. With neither there the
       # skip is a failure.
+      - name: Geometry tests against the real tools
+        # `tests/` runs in the digital job too, on a bare runner, which is the
+        # fast feedback. But that runner has no klayout and no PDK, so every
+        # test needing geometry skips there -- and this job, which has both and
+        # has just built the array and the comparator, never ran `tests/` at
+        # all. So the geometry gates were skipping in one job and absent from
+        # the other, which is the same as not existing. Run here, against the
+        # real klayout and the real decks, rather than pip-installing a second
+        # klayout into a runner that still would not have the PDK.
+        id: geometry
+        run: sh scripts/in-image.sh make lint-py PYTHON=python3
+
       - name: Floorplan ledger against the built GDS
         timeout-minutes: 5
         run: sh scripts/in-image.sh make verify-ledger PYTHON=python3

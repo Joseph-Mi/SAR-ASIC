@@ -53,6 +53,25 @@ def _db():
     return pytest.importorskip("klayout.db")
 
 
+def _pdn_width():
+    """The electromigration width, or a skip where the process is absent.
+
+    `sky130.conductor` reads the technology LEF, so this test is **not**
+    arithmetic on declared constants however much it looks like it: it needs
+    the PDK. Guarding only `pdn` let it run on a bare runner and fail there,
+    which is the defect the split above exists to prevent, committed in the
+    same change that prevented it. Two tests were sorted into "arithmetic" and
+    "geometry" and this one is neither -- it is arithmetic on a measured
+    process figure, and the thing it reaches for is the thing that is missing.
+    """
+    pdn = pytest.importorskip("pdn")
+    try:
+        met4 = sky130.conductor("met4", "max")
+    except FileNotFoundError as exc:
+        pytest.skip(f"the technology LEF is needed for the current limit: {exc}")
+    return pdn.width_for_current(tt.I_PDN_DROP, met4.dc)
+
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build" / "layout"
 
@@ -73,6 +92,20 @@ LANE = (
 #: Where each block sits, mirroring `scripts/tile-draft.py`. Stated here
 #: rather than imported because a test that reads the value it is checking
 #: cannot fail -- the placement moving is exactly what should break this.
+#: The make target that builds each block, for the skip message. Spelled out
+#: because deriving it from the block name gets four of the six wrong --
+#: `cap_array` is built by `array-layout`, `strongarm` by
+#: `comparator-layout`, and the two switch blocks are singular in the target
+#: and plural in the cell. A skip that names a target which does not exist
+#: sends a reader to a failing command.
+TARGET = {
+    "cap_array": "array-layout",
+    "input_switches": "input-switch-layout",
+    "phase_gen": "phase-gen-layout",
+    "strongarm": "comparator-layout",
+    "dac_switches": "dac-switch-layout",
+}
+
 PLACE = {
     "cap_array": (0.0, 0.0),
     "input_switches": (199.385, 0.0),
@@ -86,7 +119,7 @@ def met4_of(name):
     """The block's met4, shifted to where the tile places it."""
     path = BUILD / f"{name}.gds"
     if not path.exists():
-        pytest.skip(f"{path.name} is not built; run make {name.replace('_', '-')}-layout")
+        pytest.skip(f"{path.name} is not built; run `make {TARGET[name]}`")
     klayout_db = _db()
     layout = klayout_db.Layout()
     layout.read(str(path))
@@ -130,8 +163,7 @@ def test_the_lane_is_wide_enough_for_this_projects_own_current_budget():
     is wider than the 2.0 the script draws. Electromigration is the binding
     law and no DRC deck states it, so the lane is sized for it here.
     """
-    pdn = pytest.importorskip("pdn")
-    width = pdn.width_for_current(tt.I_PDN_DROP, sky130.conductor("met4", "max").dc)
+    width = _pdn_width()
     need = 2 * width + sky130.METAL4_SPACING
     have = LANE[1] - LANE[0]
     assert width > tt.POWER_STRIPE_WIDTH_DRAWN, "the platform's width would already do"
