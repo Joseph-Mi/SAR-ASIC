@@ -371,9 +371,7 @@ GATE_GAP = max(
 )
 
 
-def pack_columns(
-    devices, order, sizes, gap: float = GATE_GAP, key=gate_of
-) -> tuple[dict, dict]:
+def pack_columns(devices, order, sizes, gap: float = GATE_GAP, key=gate_of) -> tuple[dict, dict]:
     """Place each gate as a column: its nfets in one row, its pfets above.
 
     Two rows and not one per device, because a gate's two halves share
