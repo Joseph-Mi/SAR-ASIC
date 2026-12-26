@@ -2,20 +2,19 @@
 
 Why this exists at all, since a reader meeting `Cxp` in a netlist will take
 it for a load model: it is not one. `Sizes.c_node` is "added deliberately...
-a design knob and not a parasitic", and `docs/comparator.md` makes it
-load-bearing -- the latch's noise goes as the root of
-`efficiency * C_node * dV`, the worst corner carries only 1.48 times the
-charge its target asks for, and half this capacitance puts four sigma at
-0.58 LSB against a half-LSB budget. The block does not meet its noise
+a design knob and not a parasitic", and it is load-bearing -- the latch's
+noise goes as the root of `efficiency * C_node * dV`, the worst corner carries
+only 1.48 times the charge its target asks for, and half this capacitance puts
+four sigma at 0.58 LSB against a half-LSB budget. The block does not meet its noise
 specification without these plates, so a layout without them is a layout of
 a different circuit. LVS says so now rather than excusing them.
 
 **Which flavour, and it is forced rather than chosen.** sky130 ships two
 MiMs: `cap_mim_m3_1` on met3 under `capm`, and `cap_mim_m3_2` a level up on
 met4 under `cap2m`. The second is the one that would cost no floor area,
-because this block's met4 is empty -- and `docs/floorplan.md` forbids it:
-"Analog may not use met5 at all", which is where `cap2m`'s contact goes. So
-the flavour is the met3 one, and the only question left was where it fits.
+because this block's met4 is empty -- and its contact goes up to met5, which
+is the platform's own power grid and is forbidden to the whole project. So
+the flavour is the met3 one, and the only question left is where it fits.
 
 **It does not fit over the block, and the figure that said it might was a
 bound.** `capm.11` holds a plate 1.34 um off unrelated met3 (Magic's value;
@@ -24,9 +23,8 @@ twice -- see `tech/sky130.py`). Growing this block's twelve met3 trunks by
 that leaves 199 um2 of the 415 um2 footprint free, against 250 um2 of plate
 needed, which reads as a near miss. It is not a near miss: what is left
 sits in bands about 3 um tall between the trunks, and no plate this design
-draws is under 6.9 um on a side. A free *area* is not a free *rectangle*,
-which is the error `docs/floorplan.md` records making with the array's own
-pitch. So the capacitance is new area, below the devices.
+draws is under 6.9 um on a side. A free *area* is not a free *rectangle*. So
+the capacitance is new area, below the devices.
 
 **Every bottom plate is `vss`, and that is worth more than it sounds.** All
 three capacitors return to the same rail, so the met3 under all five plates
@@ -307,9 +305,9 @@ def tie_bottom_plate(top, plan: dict, origin: tuple, rail_y: float, xs) -> int:
     return drawn
 
 
-#: How far the band sits below the block. Only clearance now -- the straps
-#: no longer need lanes -- but kept so the plates are not flush against the
-#: devices' own geometry.
+#: How far the band sits below the block. Clearance only -- the straps take
+#: no lanes here -- so that the plates are not flush against the devices' own
+#: geometry.
 CLEARANCE = 2.5
 
 

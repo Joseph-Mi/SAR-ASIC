@@ -70,8 +70,8 @@ BOX_UNIT_UM = MAGIC_INTERNAL_UM
 
 #: Between two devices' diffusion in a row. `difftap.3` is the floor; the
 #: implants either side merge rather than clash, so they do not add to it.
-#: The devices no longer carry a guard ring each -- that is the row's job now
-#: -- so this really is diffusion to diffusion.
+#: The ring belongs to the row rather than to each device, so this really is
+#: diffusion to diffusion.
 DEVICE_GAP = sky130.DIFFTAP_SPACING
 
 #: From the devices to the ring around them, and between the two rows. The
@@ -243,7 +243,7 @@ class Device:
 
         **This is a default, and the one device in the tree with `m > 1`
         overrides it.** The top switch is drawn `nf=1` -- see the `fingers`
-        field above and `docs/switch-layout.md` -- because on-resistance,
+        field above -- because on-resistance,
         the model's own width bins and the strapping a fingered cell needs
         all say so. A reader taking this property as the policy would draw
         that block the way three measurements say not to.

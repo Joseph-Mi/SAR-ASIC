@@ -242,13 +242,11 @@ def test_the_floorplan_document_states_the_power_stripe_rule():
 
 
 def test_the_floorplan_document_resolves_the_supply_naming_rather_than_deferring_it():
-    """It used to be deferred here and this document was silent.
+    """The document a reader is sent to has to discuss what they were sent for.
 
-    `tech/template.py` said the discrepancy was left "to `docs/floorplan.md`",
-    and that document did not mention either name -- so the one place a reader
-    was sent said nothing, and the open finding stayed open partly because
-    nobody could find what it referred to. A pointer to a document is worth
-    what the document says.
+    A deferral whose target is silent is worse than no deferral: it reads as
+    an answer existing somewhere. A pointer to a document is worth exactly
+    what the document says, so this asserts that it says it.
     """
     text = FLOORPLAN.read_text()
     for name in (GROUND, SUPPLY, "VPWR"):

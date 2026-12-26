@@ -10,8 +10,8 @@
 // has to start with `tt_um_`, be unique on the shuttle, and match the names of
 // the GDS and LEF handed in beside it.
 //
-// Nothing is chosen here. The pin map says which signal each pin carries,
-// `reference/interface.py` says what crosses to the analog half, and this is
+// Nothing is chosen here. The pin map says which signal each pin carries, the
+// interface declaration says what crosses to the analog half, and this is
 // where the two meet.
 //
 // What the tile top has that the digital macro does not is the analog

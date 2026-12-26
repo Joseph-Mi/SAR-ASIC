@@ -79,24 +79,21 @@ BLOCKS: tuple[Block, ...] = (
     Block("phase_gen", (162.560, 22.890), "build/layout/phase_gen.gds bounding box"),
     Block("comparator", (25.770, 33.595), "build/layout/strongarm.gds bounding box"),
     Block("top_switch", (3.440, 11.380), "build/layout/top_switch.gds bounding box"),
-    # Placed, strapped, ringed and clean on all five decks at 315.175 x 63.785
-    # um -- but `drawn` stays None, because the block has no routing yet and a
-    # bounding box that will grow is not a footprint. What the placement
-    # already settles is that the block is over budget: 20,103.4 um2 of written
-    # GDS against the 19,894.1 um2 the strip has left, which is 1.01x, and
+    # `drawn` stays None because the measured box does not fit what it would
+    # be budgeted against: the written GDS bounds 315.175 x 63.785 um, which
+    # is 20,103.4 um2 against the 19,894.1 um2 the strip has left, or 1.01x.
     # DAC_ESTIMATE_UM2 below is a density extrapolation whose upper bound
-    # (16,717.7 um2) the real placement exceeds. See docs/dac-switch-layout.md.
+    # (16,717.7 um2) that placement exceeds. Recording the box as a footprint
+    # would assert a fit the strip does not have, so the figure is carried
+    # here and the budget decision is left open.
     #
-    # Both figures here are the bounding box of the written GDS, per the
-    # paragraph above, and the previous pair -- 315.18 x 75.99 um, 22,927.4 um2
-    # at 1.15x -- was a generator-reported extent from three runs ago. It is
-    # the exact substitution that paragraph warns against: a ledger line that
-    # reads generator output rather than the GDS, left to go stale.
+    # It is the bounding box of the written GDS and not the generator's own
+    # reported extent, which is the substitution that leaves a ledger line
+    # reading generator output and going stale.
     Block(
         "dac_switches",
         None,
-        "placed not routed; build/layout/dac_switches.gds measures "
-        "315.175 x 63.785 um, floor in tests/test_dac_switch_area.py",
+        "build/layout/dac_switches.gds bounding box, 315.175 x 63.785 um",
     ),
 )
 

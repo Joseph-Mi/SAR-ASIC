@@ -17,7 +17,9 @@
 # Native tool versions. Also sourced by CI.
 include versions.env
 
-PYTHON       ?= python
+# python3, not python: PEP 394 requires only the versioned name, so a host
+# without python-is-python3 has no `python` for any target to run against.
+PYTHON       ?= python3
 VERILATOR    ?= verilator
 VERILATOR_COV ?= verilator_coverage
 RUFF         ?= ruff

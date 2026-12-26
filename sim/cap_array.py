@@ -261,8 +261,8 @@ def directions(n_bits: int = analog.N_BITS) -> dict[str, str]:
 
     Every terminal is `inout`, but not for one reason: the plates because
     charge moves both ways across them, and `vss` because a rail is not a
-    direction. It used to be true that none of them was a rail; the tied
-    dummies made one of them one, which is why it leaves by its own side.
+    direction. The tied dummies are what make `vss` one, which is why it
+    leaves by its own side.
     """
     return dict.fromkeys(analog.array_terminals(n_bits), "inout")
 

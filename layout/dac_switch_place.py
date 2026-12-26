@@ -27,8 +27,8 @@ bottom-plate node is driven at all times, so wire capacitance on it never
 enters the top plate's charge-conservation sum and cannot move a threshold.
 It lands on settling instead, where the term divides by `2**k` and so vanishes
 exactly where settling binds (branch 9, 166 ns against a 225 ns clock). The
-block is therefore shaped for area and for fit, and `docs/dac-switch-layout.md`
-records the derivation rather than this module repeating it.
+block is therefore shaped for area and for fit, and the derivation lives in
+the design docs rather than being repeated here.
 """
 
 from __future__ import annotations

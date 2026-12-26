@@ -1,11 +1,11 @@
 // The analog half, as the rest of the chip sees it: a port list with nothing
 // behind it.
 //
-// Contract: this is the Verilog face of the boundary declared in
-// `reference/interface.py` -- every name, width and direction -- and a test
-// fails when the two disagree, the same way the Xschem symbol is held against
-// it. There is no body and there will never be one: the block is hand-drawn
-// custom layout. What makes the declaration worth having anyway is that the
+// Contract: this is the Verilog face of a boundary declared once on the Python
+// side -- every name, width and direction -- and a test fails when the two
+// disagree, the same way the Xschem symbol is held against it. There is no
+// body and there will never be one: the block is hand-drawn custom layout.
+// What makes the declaration worth having anyway is that the
 // tile top cannot be elaborated, linted or structurally checked without one,
 // and a boundary that only exists in a schematic is a boundary the digital
 // flow cannot check.

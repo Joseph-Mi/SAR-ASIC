@@ -285,15 +285,15 @@ def analog_group() -> Group:
 #: The one number on this page that is not read out of the vendored file,
 #: because it is not in it: the platform hands over one die and the split is
 #: ours. It is assigned rather than discovered -- LibreLane is given a hard
-#: `DIE_AREA` and has to fit -- so it is a decision, and `docs/floorplan.md`
-#: argues it. It is declared here rather than left in that document because
-#: the analog half's own budget is arithmetic on it, and a budget checked
-#: against a number in prose is checked against nothing.
+#: `DIE_AREA` and has to fit -- so it is a decision, and the design docs argue
+#: it. It is declared here rather than left in prose because the analog half's
+#: own budget is arithmetic on it, and a budget checked against a number in a
+#: document is checked against nothing.
 #:
-#: 70.0 since 2026-12-24, down from the 130.0 that was never measured. It is
-#: now a measured decision: ten compliant hardens of `sar_top` at heights from
-#: 80 down to 60 um, every one of them clean on all six signoff gates from 80
-#: to 60.96 and failing global routing at 60. The table and what makes a run
+#: A measured decision, not an estimate: ten compliant hardens of `sar_top` at
+#: heights from 80 down to 60 um, every one of them clean on all six signoff
+#: gates from 80 to 60.96 and failing global routing at 60. The table and what
+#: makes a run
 #: compliant are in `hdl/openlane/height_baseline.txt`; the config that
 #: produces it is beside it, so this number and the `DIE_AREA` the flow is
 #: given cannot drift apart -- `test_the_committed_config_uses_the_declared_

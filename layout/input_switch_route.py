@@ -12,8 +12,8 @@ crossing between rows needs a layer of its own.
 The layer budget, and it is tight because two layers are already spoken
 for. metal1 is the gencell's diffusion bars, its gate straps and the
 guard rings; metal2 is the strap rails. So metal3 carries what crosses
-rows and metal4 the buses that gather it, and metal5 is forbidden by
-`docs/floorplan.md`.
+rows and metal4 the buses that gather it, and metal5 is the platform's own
+power grid and forbidden to this project.
 
 `vs` is the exception and needs neither. Every source rail in a row sits
 at one height and they are all the same net, so one metal2 bar joins the

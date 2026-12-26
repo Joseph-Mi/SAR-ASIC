@@ -2,8 +2,8 @@
 
 TinyTapeout gives an analog project no power at all: the template declares
 `VGND` and `VPWR` as names with no geometry under them, so the stripes are
-the project's to draw (`tech/tinytapeout.py`, `docs/floorplan.md`). The
-specification then states one number about them, a minimum width, and that
+the project's to draw. The specification states one number about them, a
+minimum width, and that
 number is a *drawing* rule -- it says what the process will etch, not what a
 wire will survive.
 

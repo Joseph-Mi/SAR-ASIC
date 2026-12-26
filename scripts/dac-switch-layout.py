@@ -172,8 +172,7 @@ def main() -> int:
     # so a block that clears 334.88 x 155.76 can still have nowhere to go. The
     # honest figure is what the strip has left, and this block does not fit
     # it -- which is a floorplan decision and not this script's to take, so it
-    # is reported rather than enforced. `tech/floorplan.py` carries the
-    # measurement and `docs/dac-switch-layout.md` what it means.
+    # is reported rather than enforced.
     import floorplan
 
     free = floorplan.strip_area() - floorplan.drawn_area()
