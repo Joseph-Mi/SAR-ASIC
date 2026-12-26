@@ -587,6 +587,32 @@ def main() -> int:
         )
     )
 
+    # --- the ports ---------------------------------------------------------
+    #
+    # Twenty-five labels, in the order `analog.dac_switch_terminals()`
+    # declares them. The order is the whole point and the set is not: netgen
+    # matches a top cell's pins by name and is blind to their order, while a
+    # SPICE instance wires by **position** -- and on this block a
+    # transposition is invisible in a way it is not elsewhere, since every
+    # branch has the same shape, so a sheet with two bits swapped converts,
+    # and converts wrong. `add_ports` walks the netlist rather than anything
+    # kept here, and refuses a terminal it was given nowhere to draw.
+    #
+    # Which metal each one lands on follows the input switches: a net with a
+    # metal4 lane is labelled on its lane, and the one net with no lane
+    # anywhere is labelled on the metal it does have. Here that is `vref`,
+    # the pfet switches' source, which lives on its own metal2 spine --
+    # `vdd` and `vss` are rails `tie_bulk` takes up to a lane, so they are
+    # labelled there rather than on a spine or a ring. `port_places` has the
+    # argument that every point is inside its own shape and not at the end
+    # of one, which until this block had pins at all was a question the pin
+    # deck was answering about nothing.
+    places = dac_switch_route.port_places(
+        analog.dac_switch_terminals(), lanes, (runs, bulk), joined, spines
+    )
+    ports = input_switch_route.add_ports(written, analog.dac_switch_terminals(), places)
+    print(f"  ports: {len(ports)} -- {' '.join(ports)}")
+
     library.write_gds(str(OUT))
     (lo, hi) = written.get_bounding_box()
     print(f"  drawn bbox {hi[0] - lo[0]:.2f} x {hi[1] - lo[1]:.2f} um")

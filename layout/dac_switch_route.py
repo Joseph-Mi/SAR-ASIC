@@ -325,6 +325,69 @@ def tie_rings_to_spine(top, rung, net: str, spine_x: float, rectangle=_rectangle
     return drawn
 
 
+def port_places(terminals, lanes, groups, joined, spines) -> dict:
+    """Where each of the block's declared terminals is labelled.
+
+    `groups` are the `{net: [riser column]}` mappings the ladder's routers
+    return -- `route_drains`' eleven branches and `tie_bulk`'s two rails --
+    `joined` is `join_in_channels`' `{(net, channel): (lane_y, landings,
+    x_low, x_high)}`, and `spines` is `tie_ladder_sources`' output, which is
+    where the one terminal with no metal4 anywhere gets labelled. The shape
+    of the answer is `add_ports`' and the order is not: `add_ports` walks the
+    netlist, so what this owes it is a place for every terminal and no place
+    that is not one.
+
+    **A point has to be inside its own shape and not at the end of it**, and
+    that is arithmetic here rather than a hope about the pin deck -- which is
+    the only one of the five that sees a pin hanging off its metal, and is
+    the lesson M7 paid for. Three cases, each checked against the pin's own
+    square rather than against the eye: a riser column sits half a lane width
+    inside the lane `grown_span` draws around it, a joined net's lane is
+    taken at the midpoint of the span that was actually drawn, and a spine is
+    one bar wide along its whole length.
+
+    A net with lanes in two channels is labelled in the **lowest** of them,
+    chosen rather than taken from whichever the mapping happens to yield: the
+    pin is one point and which lane carries it may not depend on iteration
+    order.
+    """
+    pin = wire.PIN_SIDE
+    if wire.BUS_WIDTH < pin - 1e-9:
+        raise ValueError(
+            f"a metal4 lane is {wire.BUS_WIDTH:.3f} um wide against the pin's "
+            f"{pin:.3f}: every label on a lane would stand proud of it"
+        )
+    if wire.BAR_WIDTH < pin - 1e-9:
+        raise ValueError(f"a spine is {wire.BAR_WIDTH:.3f} um wide against the pin's {pin:.3f}")
+    met2 = (sky130.METAL2_PIN_GDS, sky130.METAL2_LABEL_GDS)
+    met4 = (sky130.METAL4_PIN_GDS, sky130.METAL4_LABEL_GDS)
+    wanted = set(terminals)
+    places: dict[str, tuple] = {}
+    for group in groups:
+        for net, xs in sorted(group.items()):
+            if net in wanted:
+                places[net] = (min(xs), lanes[net], *met4)
+    for net in sorted({key[0] for key in joined} & wanted):
+        channel = min(key[1] for key in joined if key[0] == net)
+        lane_y, _landings, x_low, x_high = joined[(net, channel)]
+        if x_high - x_low < pin - 1e-9:
+            raise ValueError(
+                f"{net}'s lane in channel {channel} is {x_high - x_low:.3f} um long "
+                f"against the pin's {pin:.3f}, so no point on it is inside it"
+            )
+        places[net] = ((x_low + x_high) / 2, lane_y, *met4)
+    for net, spine in sorted(spines.items()):
+        if net in wanted and net not in places:
+            places[net] = (spine["spine_x"], spine["rows"][min(spine["rows"])][2], *met2)
+    missing = [net for net in terminals if net not in places]
+    if missing:
+        raise ValueError(
+            f"{len(missing)} of the {len(terminals)} declared terminals have no "
+            f"metal to be labelled on: {missing}"
+        )
+    return places
+
+
 def branches_of(placed, sizes, nets) -> dict:
     """Each ladder row's branches, in x order, as `(net, left, right)`.
 
