@@ -142,12 +142,7 @@ BLOCKS = {
         Block("top_switch", "top switch", "build/topsw/pex", "pex-top-switch"),
         Block("input_switches", "input switches", "build/insw/pex", "pex-input-switch"),
         Block("phase_gen", "phase generator", "build/phasegen/pex", "pex-phase-gen"),
-        # dac_switches is deliberately absent until the block routes. The
-        # Makefile carries `pex-dac-switch` so the command exists, but a row
-        # here asserts a committed baseline, and the block has no LVS yet --
-        # so registering it early breaks `test_every_block_with_a_pex_target_
-        # commits_a_table`, which is the gate that notices a block nobody
-        # extracted. Add the row with the table, in one commit.
+        Block("dac_switches", "DAC switches", "build/dacsw/pex", "pex-dac-switch"),
     )
 }
 

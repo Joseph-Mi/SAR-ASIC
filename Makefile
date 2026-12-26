@@ -694,12 +694,24 @@ drc-dac-switch: dac-switch-layout
 lvs-dac-switch: dac-switch-layout
 	@OUT=$(BUILD_DIR)/dacsw/lvs GDS=$(BUILD_DIR)/layout/dac_switches.gds PYTHON=$(PYTHON) sh scripts/dac-switch-lvs.sh
 
-# No `pex-dac-switch` target yet, deliberately. `tests/test_pex_registry.py`
-# holds the Makefile and `studies/pex_table.BLOCKS` to the same set of blocks,
-# and a registry row asserts a committed baseline -- which this block cannot
-# have until it routes and passes LVS. So the target and the row land
-# together, with the table, in one commit. The recipe is a one-liner on the
-# pattern of `pex-phase-gen` when that happens.
+## pex-dac-switch: extract the DAC switches' parasitics -- PEX_R=1 adds R
+## 	The wire half of DD-18's boundary figure. The gate the bus reaches is
+## 	measured -- 4.00 um, 3.07 to 4.15 fF across corners -- but the route
+## 	from the macro to the array edge is not drawn, and on a few hundred
+## 	micrometres the wire plausibly dominates. This is the first number for
+## 	the block's own internal wire, which is what the per-branch taper
+## 	charges and what the ordering margin in the open finding rides on.
+pex-dac-switch: dac-switch-layout
+	@BLOCK=dac_switches GDS=$(BUILD_DIR)/layout/dac_switches.gds \
+	 OUT=$(BUILD_DIR)/dacsw/pex sh scripts/comparator-pex.sh
+
+## dac-switch-pex-table: the committed per-net and per-pair capacitance
+## 	Writes studies/dac_switches_pex_baseline.txt. The block is 103 logic
+## 	nets on 121 metal4 lanes in channels between the rows, so worst_pair is
+## 	the quantity a repack moves: tracks sit closer here than they would
+## 	above the block, which is what buying the height back cost.
+dac-switch-pex-table: pex-dac-switch
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):studies $(PYTHON) studies/pex_table.py dac_switches
 
 ## top-switch-layout: draw the sampling top switch as one 8 um finger
 top-switch-layout:
