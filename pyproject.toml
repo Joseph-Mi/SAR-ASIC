@@ -43,6 +43,7 @@ known-first-party = [
     "comparator_layout",
     "comparator_route",
     "corner_study",
+    "crossing_nets",
     "cosim",
     "dac_switch_place",
     "dac_switch_route",
