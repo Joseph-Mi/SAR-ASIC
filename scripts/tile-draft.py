@@ -158,7 +158,36 @@ def main() -> int:
     path = OUT / "sar_tile_draft.gds"
     lib.write_gds(str(path))
     print(f"\n  wrote {path.relative_to(ROOT)}")
+    render(path)
     return 0
+
+
+def render(path: pathlib.Path) -> None:
+    """Draw the tile to a PNG, because the point is to look at it.
+
+    Skipped without KLayout rather than failed: the GDS is the artifact and
+    the picture is a convenience, so a bare runner should still get the
+    measurement. Written beside the GDS under `build/` and not committed to
+    `docs/img/`, whose figures are digest-checked against their inputs -- a
+    picture that changes whenever any block is redrawn would stale that
+    manifest on every run.
+    """
+    try:
+        import pya
+    except ImportError:
+        print("  (no KLayout here, so no picture; the GDS is the artifact)")
+        return
+
+    view = pya.LayoutView()
+    view.load_layout(str(path), 0)
+    props = pathlib.Path("/foss/pdks/sky130A/libs.tech/klayout/tech/sky130A.lyp")
+    if props.exists():
+        view.load_layer_props(str(props))
+    view.max_hier()
+    view.zoom_fit()
+    png = path.with_suffix(".png")
+    view.save_image(str(png), 2400, 1700)
+    print(f"  wrote {png.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":
