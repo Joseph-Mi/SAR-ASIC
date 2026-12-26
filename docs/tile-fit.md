@@ -33,6 +33,65 @@ width is `334.880 - 25.770`, because the comparator sits at x 0..25.770 in
 the same band -- so the width shortfall is a *placement* and not a property
 of the block.
 
+## The binding constraint, stated correctly
+
+Three blocks are **mutually too wide**: no two of `cap_array` (199.170),
+`dac_switches` (319.070) and `phase_gen` (162.560) fit side by side in
+334.880, the closest pair by 26.850. So all three stack --
+`93.640 + 59.835 + 22.890 = 176.365` against 155.760 -- and that permits a
+digital half of **49.395 um** against a hardened floor of 61. No ordering or
+rotation changes a sum, which is why an exhaustive placement search returns
+INFEASIBLE at 70, 65 and 61.
+
+**"The DAC is 20.605 um over its band" is the same fact from the other end**,
+because the band is defined as the strip less the other two. Only this end
+says what could fix it: stop a block spanning the width.
+
+### And at the declared split it is short on *area*, not only shape
+
+With the array bottom-left and the input switches bottom-right -- the
+arrangement everything has assumed -- the free space is an L plus a sliver,
+and the sliver is unusable:
+
+```
+  above the array      199.17 x 62.12 = 12,372 um2
+  above the input sw   135.71 x 75.44 = 10,238
+  sliver beside them    23.78 x 80.32 =  1,910   <- only top_switch fits it
+  ------------------------------------------------
+  usable L                              22,610
+  DAC + phase gen + comparator          23,678
+                                        -------
+  DH 70: short by 1,068 um2   DH 65: 607 spare   DH 61: 1,946 spare
+```
+
+So at the declared split **no shape closes it**, because area does not close
+it -- the strip's 1.5% global slack is spent on a sliver 23.78 um wide. At
+65 and below the slack is real (2.5% and 7.6%) and shape becomes the
+question rather than the answer.
+
+### The lever that removes the sliver, and it is not the DAC
+
+The sliver exists because the input switches are 111.935 um wide in a
+135.710 um column. Widen them to fill it and they also get *shorter*, which
+is the same principle that makes them fit beside the array at all -- a block
+that does not span the width does not spend the tile's height. Measured on
+the real packer:
+
+| row width | drawn | sliver | usable L | at DH 70 |
+|---|---|---|---|---|
+| 120 (committed) | 111.94 x 80.32 | 1,910 | 22,610 | short by 1,068 |
+| 128 | 132.06 x 75.14 | 275 | 23,313 | short by 365 |
+| **130** | **135.59 x 62.94** | **8** | **24,969** | **fits by 1,291** |
+| 140 | 144.58 x 55.92 | -- | -- | wider than the column |
+
+At 130 the block fills the column to within 8 um2 and is 17.4 um shorter,
+and the area closes at the **declared** 70 um split with 1,291 um2 to spare.
+
+**It does not route today.** A build at that width failed with `('bulk','p1')
+has no free metal3 column in 132.78..132.98`. That is a router limit on one
+net in one row, not a geometric impossibility, and it is a far smaller
+problem than 20.605 um of block height. **This is the top item on the list.**
+
 ## What is already closed, so nobody re-opens it
 
 - **Under-array silicon.** Dead. met1/met2/met3 repeat every 4.08 um, the
@@ -93,6 +152,16 @@ shrinking plausible rather than reckless.
 
 ### 3. A legal placement
 
+- [ ] **Widen the input switches to fill their column** (`ROW_WIDTH` 120 ->
+      130 in `input_switch_place`). Closes the area at the declared split.
+      Blocked on one net's metal3 column in row `p1`. **Do this first.**
+- [ ] **Reorganise for signal flow.** `PLACE` follows the floorplan
+      finding's arrangement and signal flow was never a criterion in it. The
+      DAC drives the array's bottom plates and currently sits *above* the
+      comparator and phase generator, so every one of its ten outputs
+      crosses both. The phase generator drives the input switches, the DAC
+      switches and the top switch, so it wants to be central. Neither has
+      been measured against a placement.
 - [ ] **Exhaustive placement search**, every block free, rotation on and off,
       with and without inter-block keep-out. In flight. An INFEASIBLE here
       must state its search space or it means nothing.
@@ -139,6 +208,15 @@ Found 2026-12-26 by checking rather than remembering:
 - [ ] **Metal density / fill. Never run.** Magic has 7 density rules, the
       running KLayout deck has 0. Distinct from the array's *matching*
       dummies, which exist and are for gradient and etch uniformity.
+- [ ] **ERC.** Not run, and mostly not applicable in the usual sense: the
+      classic electrical-rule checks are floating gates, unconnected wells
+      and missing taps. `nwell.4` (every well holds a tap) is a DRC rule
+      here and **is** run, and floating nets are covered on the schematic
+      side by `xschem -b -n -q` plus the sheet-vs-netlist tests. What is
+      genuinely unchecked is the *merged tile*: a net floating because two
+      blocks were never wired is exactly what nothing today would catch,
+      because there is no tile-scope extraction. Fold it into item 4 rather
+      than running a separate tool.
 - [ ] CI gates DRC and LVS for 2 of 6 drawn blocks. `top_switch`,
       `input_switches`, `phase_gen` and `dac_switches` have none.
 
@@ -148,6 +226,13 @@ there is one shot and no metal respin, so spares cost area and buy nothing.
 
 ## The honest bottom line
 
-Area closes. Geometry does not, on two axes, and the three levers that could
-close it are all in flight and none is yet measured. The sizing lever is the
-largest and is the only one that also needs circuit re-verification.
+At the declared 70 um split the arrangement is short on **area**, by
+1,068 um2, so no reshaping of the DAC can close it while the input switches
+leave a 23.78 um sliver. Widening them closes the area with 1,291 um2 spare
+and is blocked on one net in one row.
+
+That reorders everything. Resizing the DAC switches is a circuit change
+needing five corners of re-verification; widening the input switches is a
+router fix. **The cheap lever is the one that was never looked at, because
+every study so far pointed at the block that is over rather than at the
+block that is wasting the room.**
