@@ -178,3 +178,47 @@ def test_two_overlapping_windows_are_fitted_by_search_and_not_by_a_single_pass()
     middle = (0.40 + 0.95) / 2
     assert not (middle - apart >= 0.0 or middle + apart <= 1.0)
     assert abs(seated[("gate", "r", "narrow")] - middle) > 1e-9
+
+
+def test_a_seam_riser_stops_at_its_lane_and_keeps_the_vias_enclosure():
+    """The riser reaches the lane it is met at, plus what a via3 needs under it.
+
+    The defect this is the guard against: the riser used to be drawn to
+    `riser_top`, the highest track its channel could give it, because the
+    track was not yet chosen when it was drawn. That left 14 to 29 um of
+    metal3 above the last via on every one of the twenty-one, which **no DRC
+    deck forbids, LVS cannot see** (it sits on an already-connected net, so
+    the net count is unchanged) **and `shorts_between` ignores** (it is not a
+    different-net pair). It was found by looking at the layout.
+    """
+    cap = sky130.VIA3_SIDE / 2 + sky130.VIA3_METAL3_ENCLOSURE_CORNER
+    # Two nets, each anchored up to channel 2, with lanes in several channels.
+    anchors = {"a": (10.0, 1.0, 50.0, 2), "b": (20.0, 1.0, 50.0, 1)}
+    lanes = {
+        ("a", 0): 10.0,
+        ("a", 2): 30.0,  # the highest it is met at
+        ("a", 5): 44.0,  # past its channel: a bar, not a via -- must not count
+        ("b", 1): 21.0,
+        ("b", 4): 40.0,  # past its channel
+    }
+    tops = route.met_riser_tops(lanes, anchors)
+    assert tops == pytest.approx({"a": 30.0 + cap, "b": 21.0 + cap})
+
+    # The control, and the whole point: trimming to the bare track centre
+    # would leave a via3 hanging off the end of its own metal3, which is the
+    # defect only the pincheck deck sees. The enclosure has to survive.
+    assert tops["a"] - 30.0 == pytest.approx(cap)
+    assert cap > 0
+
+
+def test_a_lane_past_the_risers_own_channel_is_not_counted_as_met():
+    """A net whose only lane is above its riser's channel gets no top at all.
+
+    `stitch_windows` draws a bar for that step, so the riser is not what
+    reaches it. Counting it would stretch the riser back to where it started.
+    """
+    anchors = {"a": (10.0, 1.0, 50.0, 1)}
+    assert route.met_riser_tops({("a", 6): 48.0}, anchors) == {}
+    # And the control: the same lane inside its channel IS counted, so the
+    # emptiness above is the channel test and not a blanket refusal.
+    assert route.met_riser_tops({("a", 1): 48.0}, anchors) != {}

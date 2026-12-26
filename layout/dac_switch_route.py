@@ -1766,6 +1766,61 @@ def shorts_between(bars) -> list:
     return found
 
 
+def planned_lanes(boxes, bands, anchors=None, ceiling=None) -> dict:
+    """Where every lane will sit, without drawing anything.
+
+    `join_in_channels` works this out on its way to drawing, but the
+    ladder's gate risers have to be drawn *first* -- the logic's lane lands
+    its via3 on one -- and a riser that does not know which track it will be
+    met at has to reach the highest its channel holds. That is what
+    `riser_top` returns and it is why this block carried 14 to 29 um of
+    metal3 above the last via on every one of the twenty-one seam risers:
+    dead metal that no DRC deck forbids, that LVS cannot see because it sits
+    on an already-connected net, and that `shorts_between` ignores because
+    it is not a different-net pair. It was found by looking at the layout.
+
+    What makes this answerable in advance is that the *channel* is not in
+    question: `gate_reach` fixes it from the riser's own column, and the
+    anchor's extent is only ever checked against the chosen track, never
+    used to choose it. So the three steps that decide the track --
+    `plan_lanes`, `pack_channels`, `assign_lanes` -- take no drawn geometry
+    at all, and running them early gives the same answer as running them
+    late, which `test_the_plan_does_not_depend_on_what_is_drawn` asserts by
+    comparing the two.
+
+    Only `assign_stitch_columns` reads the cell, and it is deliberately not
+    run here: a shorter riser is a smaller obstacle, so planning against the
+    tall one and drawing the short one can only remove conflicts. That is
+    sound rather than a shortcut, but it is the kind of thing a reader
+    should not have to reconstruct.
+    """
+    assigned, spans = plan_lanes(boxes, bands, dict(anchors or {}), ceiling)
+    return assign_lanes(boxes, bands, assigned, pack_channels(spans, bands, ceiling), ceiling)
+
+
+def met_riser_tops(lanes, anchors) -> dict:
+    """How high each seam riser actually has to go: `{net: y}`.
+
+    The top of the highest lane the riser is the one to meet, plus the
+    corner enclosure a via3 wants on the metal3 beneath it. A lane in a
+    channel past the riser's own is **not** its to meet -- `stitch_windows`
+    draws a bar for that step -- so it is excluded here exactly as
+    `join_in_channels` excludes it when it checks the via3 lands on metal.
+
+    Keeping the enclosure term is the point: trimming to the bare track
+    centre would leave a via3 hanging off the end of its own metal3, which
+    is the defect only the pincheck deck sees and which this repository has
+    recorded once already.
+    """
+    cap = sky130.VIA3_SIDE / 2 + sky130.VIA3_METAL3_ENCLOSURE_CORNER
+    tops: dict[str, float] = {}
+    for (net, channel), target in lanes.items():
+        if net not in anchors or channel > anchors[net][3]:
+            continue
+        tops[net] = max(tops.get(net, target), target)
+    return {net: y + cap for net, y in tops.items()}
+
+
 def join_in_channels(
     top, boxes, bands, foreign=(), anchors=None, ceiling=None, rectangle=_rectangle
 ) -> dict:

@@ -512,7 +512,41 @@ def main() -> int:
         seam,
         min(bars.values()) - half,
     )
-    tops = {net: dac_switch_route.riser_top(rails[channel]) for net, channel in reach.items()}
+    # How high each seam riser *could* be met, which is what it had to reach
+    # back when the lane was not yet chosen.
+    ceilings = {net: dac_switch_route.riser_top(rails[channel]) for net, channel in reach.items()}
+    # And how high it is *actually* met, which is the same plan run early.
+    # The difference was 14 to 29 um of dead metal3 on every one of the
+    # twenty-one, holding a column through the full height of the block --
+    # the scarce resource here -- and carrying parasitic capacitance into the
+    # extraction. Five DRC decks, LVS and the shorts check all passed it,
+    # because none of them is a question about metal that goes nowhere.
+    planned = dac_switch_route.planned_lanes(
+        boxes,
+        bands,
+        dac_switch_route.gate_anchors(
+            {
+                net: [(gate_cols[("gate", row, net)], bars[row], ceilings[net])]
+                for _t, row, net in gate_spans
+            },
+            reach,
+        ),
+        ceiling,
+    )
+    tops = dict(ceilings)
+    tops.update(
+        dac_switch_route.met_riser_tops(
+            planned,
+            dac_switch_route.gate_anchors(
+                {
+                    net: [(gate_cols[("gate", row, net)], bars[row], ceilings[net])]
+                    for _t, row, net in gate_spans
+                },
+                reach,
+            ),
+        )
+    )
+    saved = sum(ceilings[net] - tops[net] for net in tops)
     short = sorted(net for net, channel in reach.items() if channel < targets[net])
     print(
         f"  ladder gates: {len(gate_cols)} risers, "
@@ -522,6 +556,11 @@ def main() -> int:
         )
         + (f"; {len(short)} short of their own floor: {short}" if short else "")
         + f" ({len(pinned)} rails with no column to spare reserved against them)"
+    )
+    print(
+        f"  seam risers trimmed to the lane each is actually met at: "
+        f"{saved:.2f} um of metal3 not drawn, worst "
+        f"{max((ceilings[n] - tops[n]) for n in tops):.2f} um on one riser"
     )
 
     # Now the rails, which adapt around the columns the gates took. Seated
