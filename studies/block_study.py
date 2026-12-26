@@ -140,6 +140,34 @@ def grade(netlist: pathlib.Path) -> dict[str, float]:
     }
 
 
+#: The sources that decide what the array is drawn as. Their digest goes into
+#: the artifact's header, because the defect this guards against has already
+#: happened: PR #104 rewrote the row-bus routing, left this baseline
+#: untouched, and the committed array went from no folded code to one -- with
+#: `make verify-array` green throughout, since it runs DRC, LVS and PEX and
+#: grades no linearity at all. A number that is expensive to measure has to
+#: say what it was measured from, or it becomes a memory of a layout that no
+#: longer exists.
+GENERATOR_SOURCES: tuple[str, ...] = (
+    "layout/array_geometry.py",
+    "layout/array_place.py",
+    "layout/array_bottom.py",
+    "layout/array_gds.py",
+    "model/mismatch.py",
+    "reference/plates.py",
+)
+
+
+def generator_digest() -> str:
+    """A digest of every source the drawn array depends on."""
+    import hashlib
+
+    h = hashlib.sha256()
+    for name in GENERATOR_SOURCES:
+        h.update(pathlib.Path(name).read_bytes())
+    return h.hexdigest()[:16]
+
+
 def main() -> None:
     WORK.mkdir(parents=True, exist_ok=True)
     rows = []
@@ -161,6 +189,7 @@ def main() -> None:
             "= (N - |dnl|)/grad; negative means already broken",
             file=fh,
         )
+        print(f"# generator {generator_digest()}", file=fh)
         head = f"{'block':>6} {'dnl_lsb':>9} {'folded':>7} {'inl_pp':>8}"
         print(
             f"{head} {'grad_per_s':>11} {'s_star_1.0':>11} {'s_star_0.5':>11} {'load_fF':>9}",
