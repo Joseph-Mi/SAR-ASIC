@@ -36,14 +36,36 @@
 #     POSITION, so `analog.dac_switch_terminals()`' 25 ports are compared
 #     here as a sequence and not as a set.
 #
-# PENDING, and deliberately not stated as a number: the device and net
-# counts this run should produce, and the mutation check that each is
-# load-bearing. The phase generator's header quotes 54 devices and 30
-# nets because those were measured from its own passing run; quoting a
-# figure here before this block has extracted once is how a borrowed
-# constant becomes a believed one, which this repository has recorded
-# three times. Fill both in from the first clean run, with the mutation
-# that moves each.
+# MEASURED, from the first extraction of this block, and NOT yet from a
+# passing run -- the difference matters and is the next two paragraphs.
+# The sheet netlists 205 devices and declares 117 distinct nets, 25 of
+# them ports (`analog.dac_switch_devices`, counted rather than quoted).
+# Magic's extraction of the routed layout carries 227 instances, which is
+# the 184 logic devices plus the ladder's 43 folded segments, and
+# `ext2spice lvs` parallels those back to the netlist's 21 switches.
+#
+# The net count it produces is **120 against the declared 117**, and the
+# three extra are accounted for exactly: `vdd` extracts in three pieces
+# (the ladder's two p-rings and their wells, then each logic p-row's ring
+# on its own) and `vss` in two (the substrate and every ring on it, then
+# the ladder's own nfet source spine, which nothing joins to them). Those
+# are opens in the supply distribution, not shorts: held against the
+# netlist device by device, no extracted node carries two declared nets.
+# Nothing joins a ring of one row to a ring of another, and the phase
+# generator never needed it because it has one p-row. A supply spine
+# outside the rows, the way `tie_ladder_sources` already spines the
+# sources, is what closes it.
+#
+# So a clean netgen verdict is blocked on two things, in this order: the
+# port labels, without which the extraction has no `.subckt` ports and
+# this script exits above; and those two supply nets, without which
+# netgen would correctly report a mismatch. Mutation-checked both ways
+# against the net map rather than against netgen (`build/dacsw/mutate.py`,
+# `build/dacsw/mutant.sh`): bridging two metal4 lanes merges `gate_p1`
+# with `gate_p3` and takes the count to 119, removing one of the two via3
+# on a lane splits `b7` and takes it to 121, and **both mutants are clean
+# on all five DRC decks** -- which is the whole reason the count is the
+# gate.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
