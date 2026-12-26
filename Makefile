@@ -696,6 +696,18 @@ drc-dac-switch: dac-switch-layout
 lvs-dac-switch: dac-switch-layout
 	@OUT=$(BUILD_DIR)/dacsw/lvs GDS=$(BUILD_DIR)/layout/dac_switches.gds PYTHON=$(PYTHON) sh scripts/dac-switch-lvs.sh
 
+## tile-draft: assemble every drawn block into one tile and measure the fit
+## 	Placement only, no inter-block routing: the question is whether the
+## 	pieces can coexist, which geometry settles. Built before the DAC's
+## 	reshape rather than after it because every floorplan figure so far is
+## 	arithmetic on bounding boxes and nothing had ever been placed -- and the
+## 	first thing it found is that the six blocks are 100.9% of the strip,
+## 	which no packing can beat. Writes build/tile/sar_tile_draft.gds.
+tile-draft:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):layout $(PYTHON) scripts/tile-draft.py
+
+.PHONY: tile-draft
+
 ## pex-dac-switch: extract the DAC switches' parasitics -- PEX_R=1 adds R
 ## 	The wire half of DD-18's boundary figure. The gate the bus reaches is
 ## 	measured -- 4.00 um, 3.07 to 4.15 fF across corners -- but the route

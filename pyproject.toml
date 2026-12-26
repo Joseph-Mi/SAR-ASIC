@@ -110,6 +110,7 @@ known-first-party = [
     "test_sampling_phases",
     "threshold_study",
     "tick",
+    "tile_draft",
     "timing",
     "tinytapeout",
     "tools",
