@@ -752,7 +752,13 @@ tile-nets:
 route-space:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):layout $(PYTHON) scripts/route-space.py
 
-.PHONY: tile-draft tile-stripes tile-nets route-space
+## route-check: is each crossing net routable on metal4 over the tile?
+## 	A breadth-first search between each net's terminals, met4 plus its
+## 	keep-away as obstacle. An existence proof on one layer, not a route.
+route-check:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/route-check.py
+
+.PHONY: tile-draft tile-stripes tile-nets route-space route-check
 
 ## pex-dac-switch: extract the DAC switches' parasitics -- PEX_R=1 adds R
 ## 	The wire half of DD-18's boundary figure. The gate the bus reaches is
