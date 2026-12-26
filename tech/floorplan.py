@@ -76,7 +76,7 @@ class Block:
 BLOCKS: tuple[Block, ...] = (
     Block("cap_array", (199.170, 93.640), "build/layout/cap_array.gds bounding box"),
     Block("input_switches", (135.495, 62.940), "build/layout/input_switches.gds bounding box"),
-    Block("phase_gen", (162.560, 22.890), "build/layout/phase_gen.gds bounding box"),
+    Block("phase_gen", (103.160, 22.890), "build/layout/phase_gen.gds bounding box"),
     Block("comparator", (25.770, 33.595), "build/layout/strongarm.gds bounding box"),
     Block("top_switch", (3.440, 11.380), "build/layout/top_switch.gds bounding box"),
     # Routed, DRC clean on all five decks, LVS clean at 205 devices and 117
@@ -103,7 +103,7 @@ BLOCKS: tuple[Block, ...] = (
     # channels from 6, 6, 8 tracks to 2, 6, 2 where 13 nets want one.
     Block(
         "dac_switches",
-        (319.070, 59.835),
+        (281.560, 59.835),
         "build/layout/dac_switches.gds bounding box; make dac-switch-layout",
     ),
 )
