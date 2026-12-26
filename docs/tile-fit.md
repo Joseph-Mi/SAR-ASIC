@@ -300,7 +300,30 @@ Nothing exists. Six islands.
       mux, which **is not drawn** -- three B-sources in `sim/analog.py`, no
       transistors, no area, and DFT mode 4 is what every field calibration
       in the record depends on
-- [ ] Which layers are free for it, measured per region rather than assumed
+- [x] **Which layers are free for it, measured per region rather than assumed.**
+      Done (`make route-space`), and it answers the channel worry: the blocks
+      abut at 0.2-0.4 um so an inter-block route goes **over** a block or not
+      at all, and met4 is 1.9 to 10.7% occupied over every one of the six,
+      with a real corridor in each:
+
+      ```
+        block            met4 occ   widest V   widest H
+        cap_array           10.7%      9.00u      3.50u
+        input_switches       1.9%      2.50u     53.75u
+        phase_gen            4.7%      4.25u     19.25u
+        strongarm            3.7%      7.00u      6.50u
+        dac_switches         9.5%      7.25u      5.75u
+        top_switch           EMPTY       all        all
+      ```
+
+      Reported as occupancy **and** widest corridor, because they are
+      different questions: a layer 10% covered by a scatter of small shapes
+      carries no route, while one 30% covered at one end carries plenty. Area
+      is not a corridor -- recorded for the sixth time, in a sixth coordinate.
+      met3 is the congested one (44.9% over the comparator, 33.3% over the
+      array) and met1 has no corridor at all over the array or the top switch,
+      both being device layers. DD-13 still forbids signal routing over the
+      array whatever the space says
 - [ ] Drawn, then DRC and LVS at tile scope -- **a short is not a DRC error**
       (overlapping metal merges into one polygon), so the gate is the decks
       *and* an extraction's net count, as M7 learned

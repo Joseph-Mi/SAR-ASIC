@@ -746,7 +746,13 @@ tile-stripes:
 tile-nets:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):layout $(PYTHON) scripts/tile-nets.py
 
-.PHONY: tile-draft tile-stripes tile-nets
+## route-space: how much metal is free above each block
+## 	The blocks abut at 0.2-0.4 um, so an inter-block route goes over a
+## 	block or it does not exist. Occupancy and widest corridor per layer.
+route-space:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):layout $(PYTHON) scripts/route-space.py
+
+.PHONY: tile-draft tile-stripes tile-nets route-space
 
 ## pex-dac-switch: extract the DAC switches' parasitics -- PEX_R=1 adds R
 ## 	The wire half of DD-18's boundary figure. The gate the bus reaches is
