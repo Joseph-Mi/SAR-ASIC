@@ -149,3 +149,67 @@ def test_filling_the_column_closes_the_area_and_folding_a_block_does_not():
     # Filling the column does, and by more than the sliver alone.
     assert filled > 0
     assert filled == pytest.approx(1291.0, abs=5.0)
+
+
+def test_the_two_gates_are_independent_and_each_lever_answers_only_one():
+    """The result the floorplan plan now rests on.
+
+    There are two gates and they are not the same quantity:
+
+      STACK, geometry. No two of array, DAC and phase generator fit side by
+      side, so all three stack to 176.365. It is over at **every** digital
+      height down to 61 -- by 20.605, 15.605 and 11.605 -- so shrinking the
+      digital half never fixes it. Only narrowing one of the three under
+      135.710, so it can sit beside the array, does; and only the phase
+      generator is near, over by 26.850 against the DAC's 183.360.
+
+      AREA, usable free space. Folding conserves area, so the fold cannot
+      answer this one, and at the declared split it is what binds.
+
+    So the fold is **necessary at every height and sufficient for the
+    stack**, and something else has to close the area. Two things do:
+    widening the input switches to fill their column, which holds the
+    declared 70 um split, or a digital half at 65, for which ten clean
+    LibreLane runs exist between 61 and 80.
+
+    What this kills is the assumption the whole night started from -- that
+    the DAC switches have to be resized. They do not, at any height, which
+    takes five corners of circuit re-verification off the path.
+    """
+    strip_w, die_h = 334.880, 225.760
+    array, dac, strongarm = (199.170, 93.640), (319.070, 59.835), (25.770, 33.595)
+    beside_limit = strip_w - array[0]
+
+    flat, folded = (162.560, 22.890), (81.300, 45.800)
+    assert flat[0] > beside_limit and folded[0] <= beside_limit
+
+    def stack(phase_gen):
+        in_stack = phase_gen[0] > beside_limit
+        return array[1] + dac[1] + (phase_gen[1] if in_stack else 0.0)
+
+    for digital in (70.0, 65.0, 61.0):
+        strip_h = die_h - digital
+        assert stack(flat) > strip_h, (
+            f"the flat phase generator now fits the stack at a {digital:.0f} um digital "
+            "half, so the fold may no longer be necessary"
+        )
+        assert stack(folded) <= strip_h
+
+    def area_gap(input_switches, phase_gen, digital):
+        placed = {
+            "cap_array": ((0.0, 0.0), array),
+            "input_switches": (
+                (array[0], 0.0),
+                (array[0] + input_switches[0], input_switches[1]),
+            ),
+        }
+        rects = tile_draft.maximal_free_rectangles((strip_w, die_h - digital), placed)
+        remaining = {"dac_switches": dac, "phase_gen": phase_gen, "strongarm": strongarm}
+        return tile_draft.usable_area(rects, remaining) - sum(w * h for w, h in remaining.values())
+
+    today, filled = (111.935, 80.320), (135.590, 62.940)
+    # The fold alone leaves the declared split short: it is the stack's lever.
+    assert area_gap(today, folded, 70.0) < 0
+    # Either of the two area levers closes it alongside the fold.
+    assert area_gap(filled, folded, 70.0) > 0
+    assert area_gap(today, folded, 65.0) > 0

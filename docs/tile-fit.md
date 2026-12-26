@@ -298,15 +298,57 @@ Not needed, and decided rather than skipped: **spare/filler logic cells** for
 metal-only ECO. That economics wants mask ownership and volume; on a shuttle
 there is one shot and no metal respin, so spares cost area and buy nothing.
 
+## The route that closes it
+
+Two gates, not one, and each lever answers only one of them.
+
+**STACK (geometry).** No two of array, DAC and phase generator fit side by
+side, so all three stack to 176.365. Over at *every* digital height down to
+61 -- by 20.605, 15.605, 11.605 -- so **shrinking the digital half never
+fixes it**. Only narrowing one of the three under 135.710 does, and only the
+phase generator is near: over by 26.850 against the DAC's 183.360.
+
+**AREA.** Folding conserves area, so the fold cannot answer this one, and at
+the declared split it is what binds.
+
+So **folding the phase generator is necessary at every height and sufficient
+for the stack**, and something else closes the area. Measured, both gates
+together:
+
+| input switches | phase gen | DH 70 | DH 65 | DH 61 |
+|---|---|---|---|---|
+| today | flat | no | no (stack) | no (stack) |
+| today | folded | no (area) | **passes** +604 | **passes** +1,943 |
+| row width 130 | flat | no (stack) | no (stack) | no (stack) |
+| row width 130 | folded | **passes** +1,288 | **passes** +2,963 | **passes** +4,302 |
+
+**What this kills is the premise the whole effort started from.** The DAC
+switches do not have to be resized, at any height -- which takes five
+corners of circuit re-verification off the critical path, along with the
+risk to code 1023's 4.9x bend margin at ff/125.
+
+So there are two routes, and they are independent:
+
+1. **Fold the phase generator + widen the input switches.** Holds the
+   declared 70 um split. Both are router problems in generators we own.
+2. **Fold the phase generator + digital half at 65.** Ten LibreLane runs
+   exist between 61 and 80 um, all clean on Magic DRC, KLayout DRC, route
+   DRC, XOR, antenna and LVS. 65 um is 18 rows at 78.6% utilisation; the
+   routing wall is at 60 um, where global route fails outright (met1 104%,
+   met3 119%). Only the 70 um run used the project SDC, so 65 wants one run
+   to confirm -- six to eleven minutes.
+
+Doing both gives +2,963 um2 and a digital half with room to grow.
+
 ## The honest bottom line
 
-At the declared 70 um split the arrangement is short on **area**, by
-1,068 um2, so no reshaping of the DAC can close it while the input switches
-leave a 23.78 um sliver. Widening them closes the area with 1,291 um2 spare
-and is blocked on one net in one row.
+There is a route, and it needs no circuit change. Fold the phase generator
+so it leaves the three-block stack, and close the area either by widening
+the input switches or by taking the digital half to 65. Both halves are
+router work in generators this project owns.
 
-That reorders everything. Resizing the DAC switches is a circuit change
-needing five corners of re-verification; widening the input switches is a
-router fix. **The cheap lever is the one that was never looked at, because
-every study so far pointed at the block that is over rather than at the
-block that is wasting the room.**
+What took so long to see is that there were **two** constraints wearing one
+name. Every study measured "does the DAC fit", which is the area gate, and
+reported on the stack, which is geometry -- and the levers that move one do
+not move the other. Folding conserves area; shrinking the digital half
+cannot change which blocks span the width.
