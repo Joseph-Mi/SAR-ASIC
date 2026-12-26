@@ -382,6 +382,39 @@ def main() -> int:
         )
     )
 
+    # --- the supplies ------------------------------------------------------
+    #
+    # Two nets this block declares were drawn in pieces, and neither is a
+    # short nor anything a deck reports -- an open is an absence, and the
+    # only instrument that can see one is the extraction's net count. Both
+    # predate the routing.
+    #
+    # `vss` is the source rail of every nfet switch *and* the net the
+    # substrate is tied to, and the spine above carried the first while the
+    # rings carried the second. The bar already crosses the ring on its way
+    # in, so the join is a via and no wire.
+    #
+    # `vdd` is the body tie of four rows and nothing joined a ring of one row
+    # to a ring of another: `tie_bulk` below takes the ladder's two up to one
+    # metal4 lane, and the logic's two have no riser that could reach it
+    # without crossing every logic band. So they are joined outside the rows,
+    # on the layer the rings themselves are.
+    vias = dac_switch_route.tie_sources_to_rings(written, rung, spines, array_bottom.rectangle)
+    print(
+        "  source-to-ring vias: "
+        + ", ".join(f"{net} on {row}" for net, row in sorted(vias))
+        + f" ({len(spines) * 2 - len(vias)} spine rows left alone, "
+        "where the source and the ring are different nets)"
+    )
+    supply_x = dac_switch_route.ring_spine_x(rung)
+    ringed_supply = dac_switch_route.tie_rings_to_spine(
+        written, rung, "vdd", supply_x, array_bottom.rectangle
+    )
+    print(
+        f"  vdd ring spine: metal1 at x={supply_x:.3f}, "
+        f"{len(ringed_supply)} rings joined ({' '.join(sorted(ringed_supply))})"
+    )
+
     # The bands and their channels, settled here and not after the ladder is
     # routed, because the ladder's own lanes go in them. The bands are the
     # whole block's, ladder included, because a channel index has to mean the

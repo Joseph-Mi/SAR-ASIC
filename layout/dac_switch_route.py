@@ -144,6 +144,187 @@ def tie_ladder_sources(top, placed, strapped, nets, left: float, rectangle=_rect
     return out
 
 
+#: The ring's own metal1, which is what a via onto it has to be enclosed by
+#: and how wide a spine joining it has any reason to be. `min` because the
+#: figure has to hold for whichever flavour is being tied, and the two
+#: flavours are the same expression -- `rings` says why they are one shape.
+RING_STRAP = min(rings.PSUB.strap_width, rings.NWELL.strap_width)
+
+
+def _frame_bars(centre, half: float) -> list:
+    """The four metal1 rectangles `rings.frame` draws, as `(x0, y0, x1, y1)`.
+
+    Written out here rather than read back off the cell because what the
+    checks below need is which net each bar belongs to, and a polygon in a
+    GDS carries no net. It is the same four rectangles in the same order;
+    `test_the_frame_bars_are_the_ring_that_was_drawn` holds them to it.
+    """
+    (x0, y0), (x1, y1) = centre
+    return [
+        (x0 - half, y0 - half, x1 + half, y0 + half),
+        (x0 - half, y1 - half, x1 + half, y1 + half),
+        (x0 - half, y0 - half, x0 + half, y1 + half),
+        (x1 - half, y0 - half, x1 + half, y1 + half),
+    ]
+
+
+def _gap(first, second) -> float:
+    """How far apart two rectangles are; negative where they overlap."""
+    return max(
+        max(second[0] - first[2], first[0] - second[2]),
+        max(second[1] - first[3], first[1] - second[3]),
+    )
+
+
+def tie_sources_to_rings(top, rung, spines, rectangle=_rectangle) -> dict:
+    """Via each source spine onto the ring that already carries its net.
+
+    On the nfet rows the source net and the body net are one net --
+    `SOURCE_NETS["n"]` and `BULK_NETS["n"]` are both `vss`, because the
+    switches pull their branch down to the rail the substrate is tied to --
+    and the drawing left that one net in two pieces: the spine
+    `tie_ladder_sources` runs down the left of the block, and the substrate
+    with every ring on it. Two nodes for one net is an **open**, and only
+    the extraction can say so. No deck checks that a net is whole, and the
+    input switches never had the defect because there the sources are `vs`,
+    a net of their own, so the separation was correct.
+
+    It costs a via and nothing else, because the crossing is already drawn.
+    `tie_ladder_sources` runs each row's bar from the spine to the far end
+    of the rail, so on the way in the bar passes over the ring's left frame
+    at the source rail's own height -- metal2 over metal1, and both are
+    already wide enough to enclose a via1 where they cross, so neither
+    needs widening and there is no landing to draw. Asserted rather than
+    described, because what makes it true is two constants in two other
+    modules.
+
+    **The pfet rows are skipped, and reading `BULK_NETS` here is the whole
+    reason this function takes the rings at all.** A p row's source is
+    `vref` and its ring is `vdd`, a few micrometres apart on the same
+    flavour of implant, and a via between them shorts the reference to the
+    supply -- the one net pair in this block whose separation only an
+    extraction can confirm. So the condition is that the two nets are
+    *equal*, never that a spine and a ring are near each other.
+
+    Returns `{(net, row): (x, y)}`.
+    """
+    need = sky130.VIA1_SIDE + 2 * sky130.VIA1_METAL1_ENCLOSURE_ADJACENT
+    if RING_STRAP < need - 1e-9:
+        raise ValueError(
+            f"the ring's metal1 is {RING_STRAP:.3f} um wide against the {need:.3f} "
+            "a via1 on it wants enclosed: the frame would need a landing, which "
+            "this draws none of"
+        )
+    if wire.BAR_WIDTH < need - 1e-9:
+        raise ValueError(
+            f"the spine's bar is {wire.BAR_WIDTH:.3f} um wide against the "
+            f"{need:.3f} a via1 on it wants enclosed"
+        )
+    half = sky130.VIA1_SIDE / 2
+    drawn = {}
+    for net, spine in sorted(spines.items()):
+        for row, (_spine_x, _reach, y) in sorted(spine["rows"].items()):
+            if BULK_NETS[row[0]] != net:
+                continue
+            (x0, y0), (_x1, y1) = rung[row]["centre"]
+            if not y0 < y < y1:
+                raise ValueError(
+                    f"row {row}'s source rail sits at y {y:.3f}, outside the "
+                    f"{y0:.3f}..{y1:.3f} its ring spans: the bar never crosses the "
+                    "left frame, so a via1 there would land on no metal1 at all"
+                )
+            rectangle(top, (x0 - half, y - half), (x0 + half, y + half), sky130.VIA1_GDS)
+            drawn[(net, row)] = (x0, y)
+    if not drawn:
+        raise ValueError(
+            "no source spine shares a net with the ring of any row it feeds, so "
+            "every spine is still a piece of its own"
+        )
+    return drawn
+
+
+def ring_spine_x(rung) -> float:
+    """Where a supply spine may run: left of every ring's own metal1.
+
+    One figure for the whole block rather than one per row, because the
+    spine is a straight line past all of them, so the nearest ring is what
+    it has to clear. It lands inside the width the source spines already
+    cost -- `tie_ladder_sources` puts the first of those a `SPINE_CLEARANCE`
+    further out again -- so a spine here is free of block width.
+    """
+    nearest = min(v["centre"][0][0] for v in rung.values())
+    return rings.snap(nearest - RING_STRAP - sky130.METAL1_SPACING)
+
+
+def tie_rings_to_spine(top, rung, net: str, spine_x: float, rectangle=_rectangle) -> dict:
+    """Join every ring that carries `net` to one metal1 spine outside the rows.
+
+    Nothing in this block joined a guard ring of one row to a ring of
+    another. The ladder's two n-wells are one node because `tie_bulk` takes
+    each of them up to the same metal4 lane; the logic's rows get no such
+    riser, because a ring at the top of the block and a lane in the ladder's
+    channels are separated by every logic band, and crossing those on metal3
+    is the saturation `join_in_channels` exists to avoid -- 15.1% of the
+    block's width clears the logic's 388 pads, in 95 slivers. So the join
+    goes outside the rows, where the source spines already are.
+
+    **It is drawn on metal1, which is the layer the rings are, and that is
+    what makes it need no via.** A metal2 spine would have to be stacked
+    outboard of the two source spines -- one more `separation()`, 0.510 um
+    of block width -- and would still reach each ring through a metal1 bar
+    and a via1, because a metal2 bar from out there crosses both source
+    spines and a crossing on one layer is a short. On metal1 the bars merge
+    with the ring frames as one polygon, the spine sits inside the width the
+    source spines already cost, and there is no via anywhere in the path.
+    What the layer does not buy is stiffness: at the ring's own 0.330 um it
+    is exactly as narrow as the ring, which is the narrowest member of this
+    distribution whichever layer the spine is on, so metal2 would have
+    bought a figure the rings do not have. The tile's supply stripes are a
+    different quantity and are M9's.
+
+    Returns `{row: (x, y)}`, the point on each ring its bar reaches.
+    """
+    half = RING_STRAP / 2
+    mine = sorted(row for row in rung if BULK_NETS[row[0]] == net)
+    if len(mine) < 2:
+        raise ValueError(
+            f"{net} is the ring net of {len(mine)} row(s), so a spine joining them "
+            "is a stub rather than a join"
+        )
+    drawn, shapes = {}, []
+    for row in mine:
+        (x0, y0), (_x1, y1) = rung[row]["centre"]
+        y = rings.snap((y0 + y1) / 2)
+        shapes.append((spine_x - half, y - half, x0 + half, y + half))
+        drawn[row] = (x0, y)
+    ys = [y for _x, y in drawn.values()]
+    shapes.append((spine_x - half, min(ys) - half, spine_x + half, max(ys) + half))
+
+    # Every shape drawn here, against every ring frame carrying a different
+    # net. The bars reach *into* the rows' x range to merge with their own
+    # frames, so they pass the x where a foreign ring's left frame stands,
+    # and only the y they do it at keeps them apart -- which is a property
+    # of the row order and not of this function. A merge would be a short
+    # between the two supplies and no deck would report it, so it is checked
+    # here rather than left to the extraction to find.
+    for row, ring in sorted(rung.items()):
+        if BULK_NETS[row[0]] == net:
+            continue
+        for bar in _frame_bars(ring["centre"], half):
+            for shape in shapes:
+                gap = _gap(shape, bar)
+                if gap < sky130.METAL1_SPACING - 1e-9:
+                    raise SystemExit(
+                        f"the {net} spine leaves {gap:.4f} um to row {row}'s ring, "
+                        f"which carries {BULK_NETS[row[0]]}: under METAL1_SPACING "
+                        f"{sky130.METAL1_SPACING:.3f}, and any closer it merges into "
+                        "a short between two supplies that no deck reports"
+                    )
+    for shape in shapes:
+        rectangle(top, (shape[0], shape[1]), (shape[2], shape[3]), sky130.METAL1_GDS)
+    return drawn
+
+
 def branches_of(placed, sizes, nets) -> dict:
     """Each ladder row's branches, in x order, as `(net, left, right)`.
 
