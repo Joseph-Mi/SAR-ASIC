@@ -27,18 +27,28 @@ available, **over by 3.490**.
 The third is a guard ring enclosing two stacked rows instead of one. The
 block shares its pfet switch pair, which pays `2 * ring_allowance` once and
 holds the two rows apart by their rails -- `2 * outside_reach + RAIL_GAP`
-= 1.060 um -- rather than by `row_gap`'s 1.630. That is 3.950 um against a
-3.490 shortfall, so six rows come to **38.770 um and the band closes, by
-0.460**. Drawn and gated: the block measures 319.07 x 59.835, DRC clean on
-all decks and LVS matching uniquely.
+= 1.060 um -- rather than by `row_gap`'s 1.630. That is **7.900 um off the
+eight-row requirement**, 63.260 -> 55.360, drawn and gated: the block
+measures 319.07 x 59.835, DRC clean on all decks and LVS matching uniquely.
 
-**0.460 um is the whole margin and this is now the step the floorplan rests
-on.** The accounting is pessimistic in one known direction -- `ring_
-allowance` reserves 3.380 um a row where the drawn ring measures about
-2.640 -- so the real margin is wider than this. It is not pessimistic about
-the thing most likely to move, which is that no legal *placement* of the six
-blocks has been demonstrated at any split; a band that closes says the rows
-fit the height available, not that an arrangement exists.
+**It is not enough, because eight rows is what the block can be.** Against
+39.230 um of band the eight-row requirement is over by **16.130**. The six-
+row figures below -- the committed 42.720 and the 38.770 the shared ring
+reaches, which would close it by 0.460 -- rest on collapsing the logic into
+one row-pair, and
+`test_six_rows_is_not_a_configuration_the_placer_can_produce` measures that
+this does not happen at the value the finding names, at any value the
+constant can express, or at its floor. The logic row count saturates at
+four. So the six-row row of this table has always described a block nobody
+can build; the previous version of this file reached the right conclusion
+from it, and reading the shared ring into the same row briefly reached the
+wrong one.
+
+The arithmetic that settles it is one line: a row-pair holds 229.030 um of
+gate width plus a gap between each of 94 gates, so one row needs
+`229.030 + 93 * gap` and fits `LOGIC_ROW_WIDTH` only below about 0.978 um
+of gap -- under the 0.800 floor plus a single riser column. The lever moves
+the gap by 0.600 and the gap is multiplied by 93.
 
 The nfet pair could share too, and does not. The gap a ring gives back is
 also a metal4 routing channel: sharing both pairs takes the ladder's three
@@ -59,11 +69,12 @@ margin. An earlier reading of this charged `IMPLANT_SPACING`'s 0.38 at every
 boundary and concluded the block fits with 2.160 to spare; that constant is
 one *term* of `row_gap` and the maximum is what applies.
 
-**So the result is a bound on the digital half, and the declared split now
-clears it.** Six rows with the pfet pair shared need 38.770 um, so
-`DIGITAL_HEIGHT` must be **<= 70.460** against a declared 70.00. It was
-66.510 on the first two levers alone, and 59.551 for the block as drawn
-before any of them. The figures use
+**So the result is still a bound on the digital half, and the declared split
+does not clear it.** Eight rows with the pfet pair shared need 55.360 um, so
+`DIGITAL_HEIGHT` must be **<= 53.870** against a declared 70.00. The shared
+ring is worth 7.900 um of that bound. Six rows would put it at 70.460 and
+clear the split, which is what makes the logic collapse worth having if a
+route to it is ever found -- but no value of `GATE_GAP` is that route. The figures use
 `ring_allowance`'s **reserved** 3.380 um per row where the drawn ring measures
 about 2.640, so this is the pessimistic accounting and the real bound is
 looser.
@@ -272,23 +283,25 @@ def test_neither_lever_alone_nor_both_together_close_the_band():
     # The lever is large and is not enough, which was the whole result.
     assert eight - six > 18.0
 
-    # And the third lever is what closes it. The pfet pair is the one the
-    # block actually shares -- the nfet pair could and does not, because the
-    # gap a ring gives back is also a metal4 routing channel and sharing both
-    # takes the ladder's three channels from 6, 6, 8 tracks to 2, 6, 2 where
-    # 13 nets want one.
+    # The third lever, on the same six rows, would close it -- and the six
+    # rows are the part that does not exist. See
+    # `test_six_rows_is_not_a_configuration_the_placer_can_produce`.
     shared = best(six_rows, ("p",))
     assert shared == pytest.approx(38.770, abs=0.05)
     assert shared < available, (
-        f"six rows with the pfet pair shared come to {shared:.3f} um against "
-        f"{available:.3f} available, so the band no longer closes -- say what "
-        "grew, because this is the step the floorplan now rests on"
+        "six rows with the pfet pair shared no longer come in under the band, "
+        "which is the hypothetical this file reports; the real figure is the "
+        "eight-row one below"
     )
-    assert available - shared == pytest.approx(0.460, abs=0.05), (
-        "the margin is 0.460 um and is the whole of it; a change that eats it reopens the finding"
+
+    # **What the block can actually be built as is eight rows**, and there the
+    # shared ring is worth 7.900 um against a 24.030 um shortfall.
+    eight_shared = best(sorted(heights), ("p",))
+    assert eight_shared == pytest.approx(55.360, abs=0.05)
+    assert eight_shared - available == pytest.approx(16.130, abs=0.05), (
+        "the real, buildable requirement has moved; this is the number the "
+        "floorplan is actually over by"
     )
-    # Sharing the nfet pair too would close it by more, and is not available.
-    assert best(six_rows, ("n", "p")) < shared
 
 
 @needs_pdk
@@ -335,18 +348,27 @@ def test_the_result_is_a_bound_on_the_digital_half():
 
     heights = _standalone_heights()
     six = [row for row in sorted(heights) if row not in DROPPED]
-    need = min(_cost(heights, o, ("p",)) for o in itertools.permutations(six))
+    # Eight rows, because that is what the placer produces. Six would put the
+    # bound at 70.460 and is the hypothetical, not the block.
+    rows = sorted(heights)
+    need = min(_cost(heights, o, ("p",)) for o in itertools.permutations(rows))
     bound = template.DIGITAL_HEIGHT - (need - _available())
-    assert bound == pytest.approx(70.460, abs=0.05)
-    assert bound > template.DIGITAL_HEIGHT, (
+    assert bound == pytest.approx(53.870, abs=0.05)
+    assert bound < template.DIGITAL_HEIGHT, (
         f"the bound is {bound:.3f} um against a declared "
-        f"{template.DIGITAL_HEIGHT}, so the band stops closing -- this is the "
-        "step the floorplan rests on and it has 0.460 um of margin"
+        f"{template.DIGITAL_HEIGHT}, so the band closes as the block is drawn "
+        "-- say what changed"
     )
-    # Without the shared ring it was 66.510, which is the lever's size stated
-    # as the number that decides rather than as a height.
-    unshared = min(_cost(heights, o) for o in itertools.permutations(six))
-    assert template.DIGITAL_HEIGHT - (unshared - _available()) == pytest.approx(66.510, abs=0.05)
+    # The shared ring is worth 7.900 um of it, which is the lever's size
+    # stated as the number that decides rather than as a height.
+    unshared = min(_cost(heights, o) for o in itertools.permutations(rows))
+    assert bound - (template.DIGITAL_HEIGHT - (unshared - _available())) == pytest.approx(
+        7.900, abs=0.05
+    )
+    # And six rows would clear the declared split, which is what would make
+    # the logic collapse worth having if it were ever reachable.
+    six_need = min(_cost(heights, o, ("p",)) for o in itertools.permutations(six))
+    assert template.DIGITAL_HEIGHT - (six_need - _available()) == pytest.approx(70.460, abs=0.05)
 
 
 #: The free region is an L, and these are its two parts. Derived rather than
@@ -453,4 +475,92 @@ def test_the_row_that_closes_it_is_the_cheapest_one_to_move():
         f"p0 touches {len(touching['p0'])} nets against p1's "
         f"{len(touching['p1'])}, which is not the wide margin that makes p1 "
         "cheap rather than makes every row look cheap"
+    )
+
+
+@needs_pdk
+def test_six_rows_is_not_a_configuration_the_placer_can_produce() -> None:
+    """The premise under every six-row figure in this file, measured.
+
+    `DROPPED` removes `nl1` and `pl1`, which is the logic in one row-pair
+    instead of two. CLAUDE.md's open finding reaches that by taking
+    `GATE_GAP` from 3.200 um to 2.600 -- "2.600 wraps it once (widest row
+    311.80)" -- and **the placer does not do that at 2.600 or at any other
+    value.** Swept over every `RISER_COLUMNS` the constant can express, and
+    down to its floor with the riser term removed entirely:
+
+        GATE_GAP 3.800 (5 cols)   6 logic rows
+        GATE_GAP 3.200 (today)    4 logic rows
+        GATE_GAP 2.600 (3 cols)   4 logic rows   <- the finding's value
+        GATE_GAP 2.000 (2 cols)   4 logic rows
+        GATE_GAP 0.800 (floor)    4 logic rows
+
+    It saturates at four and never reaches two. So the six-row figures --
+    the committed 42.720 and the 38.770 the shared ring reaches -- describe
+    a block that cannot be built, and the eight-row figures are the ones the
+    floorplan has to answer to.
+
+    **Two other things the finding says about this lever are also wrong.**
+    2.600 um makes the block *wider*, 312.66 -> 349.94 um, past the 334.88
+    strip, because `gate_escape` feeds the ladder's packing. And
+    `tests/test_riser_columns.py` refuses the value independently: the DAC
+    wants 287 risers over 94 gaps and three columns give 282.
+
+    The arithmetic that would have caught it is one line. A row-pair holds
+    the gate widths plus a gap between each; the widths sum to 229.030 um
+    and there are 94 gates, so one row needs `229.030 + 93 * gap` and fits
+    `LOGIC_ROW_WIDTH` only below about 0.978 um of gap -- less than the
+    0.800 floor plus any riser column at all. The gap term is 93 times the
+    gap and the lever moves the gap by 0.600, so it was never going to
+    reach.
+    """
+    import json
+
+    import analog
+    import comparator_layout
+    import dac_switch_place
+    import devices
+    import phase_gen_place
+
+    scheme = analog.NonOverlap(devices=devices.Sky130("tt"))
+    netlist = (
+        f".subckt {analog.DAC_SWITCHES_NAME} {' '.join(analog.dac_switch_terminals())}\n"
+        + "\n".join(analog.dac_switch_devices(scheme=scheme))
+        + "\n.ends\n"
+    )
+    found = comparator_layout.devices_from(netlist)
+    sizes = {
+        key: tuple(value)
+        for key, value in json.loads(
+            (ROOT / "build" / "gapstudy" / "sizes.json").read_text()
+        ).items()
+    }
+
+    original = phase_gen_place.GATE_GAP
+    counts = {}
+    try:
+        for gap in (3.200, 2.600, 2.000, 0.800):
+            phase_gen_place.GATE_GAP = gap
+            _placed, baseline = dac_switch_place.place(found, sizes)
+            counts[gap] = len([row for row in baseline if row.startswith(("nl", "pl"))])
+    finally:
+        phase_gen_place.GATE_GAP = original
+
+    assert counts[3.200] == 4, "today's gap should give two logic row-pairs"
+    assert all(count == 4 for count in counts.values()), (
+        f"the logic row count moved with GATE_GAP: {counts}. If any value "
+        "reaches two rows the logic collapse is available and every six-row "
+        "figure in this file becomes the real one"
+    )
+    # The control: the constant does move the count, upward, so a flat
+    # column here is not simply an instrument that cannot see the lever.
+    phase_gen_place.GATE_GAP = 3.800
+    try:
+        _placed, baseline = dac_switch_place.place(found, sizes)
+        wider = len([row for row in baseline if row.startswith(("nl", "pl"))])
+    finally:
+        phase_gen_place.GATE_GAP = original
+    assert wider == 6, (
+        "a wider gate gap no longer costs a row-pair, so this test cannot "
+        "tell a saturated count from a blind one"
     )
