@@ -958,7 +958,7 @@ def track_heights(channel, count: int) -> list:
     return [first + index * wire.BUS_PITCH for index in range(count)]
 
 
-def ladder_lanes(rails, feeds, limit: int) -> dict:
+def ladder_lanes(rails, feeds, limit: int, spans=None) -> dict:
     """One metal4 lane per ladder net, inside the ladder's own channels.
 
     **This is what `input_switch_route.bus_heights` cannot be on this
@@ -998,31 +998,100 @@ def ladder_lanes(rails, feeds, limit: int) -> dict:
     decides how far each riser climbs. Returns `{net: lane_y}`.
     """
     room = [channel_capacity(rails[c]) for c in range(limit)]
-    if sum(room) < len(feeds):
+    # **A track per net while there is room for one**, and a packing only
+    # when there is not. Keeping the simple scheme where it works is what
+    # this function's own docstring argued for -- "thirteen nets into twenty
+    # tracks needs no cleverness, so none is spent" -- and it is also the
+    # difference between a block that is byte-identical to the committed one
+    # and a block that merely measures the same: packing at four ladder rows
+    # moves the met4 lanes from y 1.54 to 4.69 and grows met3 by 2.3 um2,
+    # which would retire a PEX baseline for nothing.
+    if sum(room) >= len(feeds):
+        groups = {net: [net] for net in feeds}
+    elif spans is None:
         raise SystemExit(
             f"the ladder's {limit} channels hold {sum(room)} metal4 tracks and "
-            f"{len(feeds)} nets want one: {', '.join(sorted(feeds))}"
+            f"{len(feeds)} nets want one: {', '.join(sorted(feeds))}. Pass "
+            "`spans` to share a track between nets whose lanes do not overlap"
         )
-    middle = {net: sum(ys) / len(ys) for net, ys in feeds.items()}
+    else:
+        groups = _share_tracks(feeds, spans, rails, room, limit)
+
+    middle = {
+        key: sum(y for net in nets for y in feeds[net]) / sum(len(feeds[net]) for net in nets)
+        for key, nets in groups.items()
+    }
     mine: dict[int, list] = {}
-    for net in sorted(feeds, key=lambda n: (middle[n], n)):
+    for key in sorted(groups, key=lambda k: (middle[k], str(k))):
         order = sorted(
             range(limit),
-            key=lambda c: (abs((rails[c][0] + rails[c][1]) / 2 - middle[net]), c),
+            key=lambda c: (abs((rails[c][0] + rails[c][1]) / 2 - middle[key]), c),
         )
         for channel in order:
             if len(mine.get(channel, ())) < room[channel]:
-                mine.setdefault(channel, []).append(net)
+                mine.setdefault(channel, []).append(key)
                 break
         else:  # pragma: no cover - the capacity check above forbids it
-            raise SystemExit(f"{net} found no ladder channel with a free track")
+            raise SystemExit(f"{key} found no ladder channel with a free track")
     lanes = {}
-    for channel, nets in mine.items():
+    for channel, keys in mine.items():
         heights = track_heights(rails[channel], room[channel])
-        index_of = place_tracks({net: feeds[net] for net in nets}, heights)
-        for net in nets:
-            lanes[net] = heights[index_of[net]]
+        index_of = place_tracks(
+            {key: [y for net in groups[key] for y in feeds[net]] for key in keys},
+            heights,
+        )
+        for key in keys:
+            for net in groups[key]:
+                lanes[net] = heights[index_of[key]]
     return lanes
+
+
+def _share_tracks(feeds, spans, rails, room, limit) -> dict:
+    """Group nets that can share one metal4 track, by their lanes' x spans.
+
+    **The packing `ladder_lanes` deliberately did not do**, and its own
+    reason for not doing it was that "thirteen nets into twenty tracks needs
+    no cleverness, so none is spent". That premise expires the moment the
+    ladder has two rows instead of four: one channel, six tracks, thirteen
+    nets. The spans themselves never needed twenty -- a binary ladder's
+    branches are contiguous runs in x, so `tracks_for` over all thirteen is
+    three.
+
+    Two nets may share a track when their spans are `METAL4_SPACING` apart,
+    which is what `tracks_for` counts and what left-edge packing attains. The
+    span used is the **pads'**, not the risers', which is the discrepancy
+    this function cannot resolve on its own and does not try to:
+    `join_in_channels` re-derives the drawn geometry and refuses a lane pair
+    that finishes closer than the process allows. So this plans on the pads
+    and the drawn check is what grades it -- the same division of labour the
+    logic's lanes already run on.
+
+    Groups are keyed by a tuple of their nets so the key is stable and says
+    what is in it.
+    """
+    needed = tracks_for([spans[net] for net in feeds if net in spans])
+    if needed > sum(room):
+        raise SystemExit(
+            f"the ladder's {limit} channels hold {sum(room)} metal4 tracks and the "
+            f"{len(feeds)} nets' lanes need {needed} even packed: "
+            f"{', '.join(sorted(feeds))}"
+        )
+    # Left-edge packing, which attains the chromatic number on an interval
+    # graph -- so a group is a set of lanes provably able to share a track.
+    order = sorted(feeds, key=lambda n: (spans.get(n, (0.0, 0.0))[0], n))
+    tracks: list[list] = []
+    for net in order:
+        span = spans.get(net)
+        for track in tracks:
+            if span is None:
+                continue
+            last = spans[track[-1]]
+            if span[0] >= last[1] + sky130.METAL4_SPACING:
+                track.append(net)
+                break
+        else:
+            tracks.append([net])
+    return {tuple(track): track for track in tracks}
 
 
 def place_tracks(colours, heights) -> dict:

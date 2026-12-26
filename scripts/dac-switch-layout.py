@@ -43,6 +43,7 @@ arithmetic.
 
 from __future__ import annotations
 
+import os
 import pathlib
 import re
 import subprocess
@@ -68,9 +69,23 @@ WORK = pathlib.Path("build/dacsw")
 GENCELL_OPTIONS = "conn_gates 1"
 
 
+#: Divide each branch's DAC switch unit count, as `MosSwitches` does.
+#:
+#: An experiment knob read from the environment, `1:1` for the committed
+#: block. It is read here rather than passed because the Makefile target
+#: takes no arguments, and it prints what it read: a layout drawn at a
+#: sizing nobody can see in the output would be the worst of the options.
+#:
+#: Paired with `threshold_study --switch-divisor`, which measures what the
+#: same change costs in linearity. Neither is the block until both agree.
+SWITCH_DIVISOR = os.environ.get("SAR_DAC_DIVISOR", "1:1")
+
+
 def netlist() -> str:
     """The block, from the same function the benches build it with."""
-    scheme = analog.NonOverlap(devices=devices.Sky130("tt"))
+    n, _, pdiv = SWITCH_DIVISOR.partition(":")
+    switches = analog.MosSwitches(dac_divisor_n=int(n), dac_divisor_p=int(pdiv))
+    scheme = analog.NonOverlap(devices=devices.Sky130("tt"), switches=switches)
     body = "\n".join(analog.dac_switch_devices(scheme=scheme))
     ports = " ".join(analog.dac_switch_terminals())
     return f".subckt {TOP} {ports}\n{body}\n.ends\n"
@@ -495,7 +510,20 @@ def main() -> int:
     for row in sorted(input_switch_route.rows_of(ladder_cells)):
         (_x0, y0), (_x1, y1) = rung[row]["centre"]
         feeds.setdefault(dac_switch_route.BULK_NETS[row[0]], []).append((y0 + y1) / 2)
-    lanes = dac_switch_route.ladder_lanes(rails, feeds, seam)
+    # Each net's lane has to reach from its leftmost riser window to its
+    # rightmost, so the span is the union over its own segments and its bulk
+    # tie. Passed in so `ladder_lanes` can share a track between nets whose
+    # lanes do not overlap: a binary ladder's branches are contiguous runs in
+    # x, so thirteen nets need three tracks rather than thirteen. It matters
+    # only when the ladder is short of channels, which is what happens when
+    # the switches are small enough to fold into two rows.
+    lane_spans: dict[str, tuple[float, float]] = {}
+    for key, window in {**spans, **input_switch_route.bulk_spans(ladder_cells, rung)}.items():
+        net = window[2]
+        low, high = lane_spans.get(net, (window[0], window[1]))
+        lane_spans[net] = (min(low, window[0]), max(high, window[1]))
+        del key
+    lanes = dac_switch_route.ladder_lanes(rails, feeds, seam, spans=lane_spans)
     floor = min(low for row, low, _high in bands if not dac_switch_route.is_ladder_row(row))
     if max(lanes.values()) >= floor:
         raise SystemExit(
