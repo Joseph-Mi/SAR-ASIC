@@ -115,3 +115,100 @@ def boxes_overlap(a, b) -> tuple[float, float] | None:
     w = min(ax1, bx1) - max(ax0, bx0)
     h = min(ay1, by1) - max(ay0, by0)
     return (w, h) if w > 0 and h > 0 else None
+
+
+def maximal_free_rectangles(strip, placed, keepout: float = 0.0) -> list:
+    """Every maximal empty rectangle of `strip` not covered by `placed`.
+
+    **A free area is not a free rectangle.** This project has made that
+    error five times by its own count -- the array's pitch, the comparator's
+    capacitor band, the region beside the DAC, and twice more -- and each
+    time the shape of the error was the same: an area was totalled, found
+    sufficient, and turned out to be bands or slivers nothing fits in. So
+    the honest quantity is the rectangle list, and this is the one place
+    that computes it.
+
+    `strip` is `(width, height)` with its origin at (0, 0); `placed` is
+    `{name: ((x0, y0), (x1, y1))}`. `keepout` grows every placed block on
+    all sides before the subtraction, which is how to ask the question with
+    inter-block clearance charged.
+
+    A rectangle is *maximal* when it cannot be grown on any side without
+    hitting a block or the strip's edge. Candidate edges are the strip's and
+    the blocks', because a maximal empty rectangle's sides each rest on one
+    of those -- so enumerating pairs of candidates and keeping the empty,
+    maximal ones is exact rather than a heuristic.
+    """
+    width, height = strip
+    grown = []
+    for (x0, y0), (x1, y1) in placed.values():
+        grown.append((x0 - keepout, y0 - keepout, x1 + keepout, y1 + keepout))
+
+    xs = sorted({0.0, width} | {v for b in grown for v in (b[0], b[2]) if 0.0 < v < width})
+    ys = sorted({0.0, height} | {v for b in grown for v in (b[1], b[3]) if 0.0 < v < height})
+
+    def empty(x0, y0, x1, y1) -> bool:
+        for bx0, by0, bx1, by1 in grown:
+            if bx0 < x1 - 1e-9 and x0 < bx1 - 1e-9 and by0 < y1 - 1e-9 and y0 < by1 - 1e-9:
+                return False
+        return True
+
+    found = []
+    for i, x0 in enumerate(xs):
+        for x1 in xs[i + 1 :]:
+            for j, y0 in enumerate(ys):
+                for y1 in ys[j + 1 :]:
+                    if empty(x0, y0, x1, y1):
+                        found.append((x0, y0, x1, y1))
+    # Keep only those contained in no other.
+    maximal = []
+    for a in found:
+        if not any(
+            b is not a
+            and b[0] <= a[0] + 1e-9
+            and b[1] <= a[1] + 1e-9
+            and b[2] >= a[2] - 1e-9
+            and b[3] >= a[3] - 1e-9
+            and (b[2] - b[0]) * (b[3] - b[1]) > (a[2] - a[0]) * (a[3] - a[1]) + 1e-9
+            for b in found
+        ):
+            maximal.append(a)
+    return sorted(set(maximal), key=lambda r: -(r[2] - r[0]) * (r[3] - r[1]))
+
+
+def usable_area(rectangles, remaining) -> float:
+    """Free area that could host at least one of `remaining`, without
+    double-counting overlapping rectangles.
+
+    The distinction this exists to draw: the strip's *total* free area says
+    the analog half closes at 98.5%, and the usable figure says it is short
+    by about a thousand square micrometres, because a sliver 23.78 um wide
+    is free silicon that no remaining block fits in. Totalling the first and
+    calling it headroom is how a floorplan is declared to close and then
+    does not.
+
+    Maximal rectangles overlap by construction, so the area is taken over
+    their union on a grid of their own edges rather than by summing them.
+    `remaining` is `{name: (w, h)}`; a rectangle counts if some block fits
+    it in either orientation.
+    """
+    live = [
+        r
+        for r in rectangles
+        if any(
+            (w <= r[2] - r[0] + 1e-9 and h <= r[3] - r[1] + 1e-9)
+            or (h <= r[2] - r[0] + 1e-9 and w <= r[3] - r[1] + 1e-9)
+            for w, h in remaining.values()
+        )
+    ]
+    if not live:
+        return 0.0
+    xs = sorted({v for r in live for v in (r[0], r[2])})
+    ys = sorted({v for r in live for v in (r[1], r[3])})
+    total = 0.0
+    for x0, x1 in zip(xs, xs[1:], strict=False):
+        for y0, y1 in zip(ys, ys[1:], strict=False):
+            mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+            if any(r[0] <= mx <= r[2] and r[1] <= my <= r[3] for r in live):
+                total += (x1 - x0) * (y1 - y0)
+    return total

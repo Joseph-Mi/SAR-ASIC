@@ -1,0 +1,103 @@
+"""The one definition of free space every fit study is graded against.
+
+Five times this project has totalled a free *area*, found it sufficient and
+discovered the space was bands or slivers nothing fits in. The fix is not
+care; it is having one function that returns rectangles and one that refuses
+to count a rectangle no remaining block fits.
+
+These hold the instrument rather than the floorplan: a decomposition that
+missed a rectangle, counted an occupied one, or double-counted the overlap
+between two maximal ones would all read as a comfortable answer.
+"""
+
+import pytest
+
+import tile_draft
+
+
+def test_an_empty_strip_is_one_rectangle():
+    got = tile_draft.maximal_free_rectangles((100.0, 50.0), {})
+    assert got == [(0.0, 0.0, 100.0, 50.0)]
+
+
+def test_a_block_in_a_corner_leaves_two_maximal_rectangles():
+    """Two, and they overlap -- which is the property `usable_area` has to
+    cope with and a naive sum does not."""
+    placed = {"a": ((0.0, 0.0), (40.0, 20.0))}
+    got = tile_draft.maximal_free_rectangles((100.0, 50.0), placed)
+    assert (40.0, 0.0, 100.0, 50.0) in got
+    assert (0.0, 20.0, 100.0, 50.0) in got
+    assert len(got) == 2
+
+
+def test_the_union_is_taken_rather_than_the_sum():
+    """The two rectangles above are 3,000 um2 each and overlap in 60 x 30, so
+    counts 1,800 um2."""
+    strip, placed = (100.0, 50.0), {"a": ((0.0, 0.0), (40.0, 20.0))}
+    rects = tile_draft.maximal_free_rectangles(strip, placed)
+    assert sum((r[2] - r[0]) * (r[3] - r[1]) for r in rects) == pytest.approx(6000.0)
+    # The truth is 100*50 - 40*20 = 4,200.
+    everything = {"tiny": (1.0, 1.0)}
+    assert tile_draft.usable_area(rects, everything) == pytest.approx(4200.0)
+
+
+def test_a_sliver_no_block_fits_is_not_counted():
+    """The failure this exists to prevent, in miniature.
+
+    A strip with a block leaving a 5 um sliver down one side: the free area
+    is 2,500 um2 and a block 10 um wide can reach only 2,000 of it. An
+    instrument that reports 2,500 says the floorplan closes.
+    """
+    strip = (100.0, 50.0)
+    placed = {"a": ((0.0, 0.0), (95.0, 25.0))}
+    rects = tile_draft.maximal_free_rectangles(strip, placed)
+    wide = {"b": (10.0, 10.0)}
+    narrow = {"c": (4.0, 4.0)}
+    assert tile_draft.usable_area(rects, narrow) == pytest.approx(2625.0)
+    # The 5 x 25 sliver beside the block is unreachable by a 10 um block.
+    assert tile_draft.usable_area(rects, wide) == pytest.approx(2500.0)
+
+
+def test_keepout_shrinks_the_free_space_it_is_charged_against():
+    strip, placed = (100.0, 50.0), {"a": ((20.0, 10.0), (40.0, 30.0))}
+    loose = tile_draft.maximal_free_rectangles(strip, placed)
+    tight = tile_draft.maximal_free_rectangles(strip, placed, keepout=2.0)
+    everything = {"tiny": (0.5, 0.5)}
+    assert tile_draft.usable_area(tight, everything) < tile_draft.usable_area(loose, everything)
+
+
+def test_the_analog_strip_reproduces_the_sliver_the_floorplan_is_short_by():
+    """The real case, which is what the shared definition is for.
+
+    Array bottom-left and input switches bottom-right leave an L of 22,610
+    um2 plus a sliver 23.775 um wide that only `top_switch` fits. The DAC,
+    phase generator and comparator need 23,678 -- so the arrangement is
+    short on area and not merely on shape, which is the finding that
+    reordered the whole plan.
+    """
+    strip = (334.880, 155.760)
+    placed = {
+        "cap_array": ((0.0, 0.0), (199.170, 93.640)),
+        "input_switches": ((199.170, 0.0), (311.105, 80.320)),
+    }
+    rects = tile_draft.maximal_free_rectangles(strip, placed)
+
+    remaining = {
+        "dac_switches": (319.070, 59.835),
+        "phase_gen": (162.560, 22.890),
+        "strongarm": (25.770, 33.595),
+    }
+    usable = tile_draft.usable_area(rects, remaining)
+    need = sum(w * h for w, h in remaining.values())
+    assert need == pytest.approx(23678.3, abs=1.0)
+    assert usable < need, (
+        f"the arrangement now has {usable:.0f} um2 usable against {need:.0f} needed, so "
+        "it is no longer short on area -- the floorplan finding should be re-read"
+    )
+
+    # The control: a block small enough to use the sliver sees more space,
+    # which is what proves the shortfall is the sliver's shape and not a
+    # bug in the decomposition.
+    with_tiny = tile_draft.usable_area(rects, {**remaining, "top_switch": (3.440, 11.380)})
+    assert with_tiny > usable
+    assert with_tiny - usable == pytest.approx(23.775 * 80.320, abs=5.0)
