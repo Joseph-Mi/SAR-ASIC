@@ -101,3 +101,51 @@ def test_the_analog_strip_reproduces_the_sliver_the_floorplan_is_short_by():
     with_tiny = tile_draft.usable_area(rects, {**remaining, "top_switch": (3.440, 11.380)})
     assert with_tiny > usable
     assert with_tiny - usable == pytest.approx(23.775 * 80.320, abs=5.0)
+
+
+def test_filling_the_column_closes_the_area_and_folding_a_block_does_not():
+    """The ranking the floorplan plan now rests on, as arithmetic.
+
+    At the declared split what binds is **area**, and folding a block
+    conserves area -- so folding the phase generator narrow leaves the
+    shortfall where it was, while widening the input switches to fill their
+    column closes it. Folding attacks the three-block stack, which is a
+    geometry constraint and only becomes the binding one once area closes.
+
+    Picking the lever therefore depends on which constraint is active, and
+    every study before this one attacked the block that was over rather than
+    the block that was wasting the room.
+    """
+    strip = (334.880, 155.760)
+    array = (199.170, 93.640)
+    remaining_base = {"dac_switches": (319.070, 59.835), "strongarm": (25.770, 33.595)}
+
+    def usable(input_switches, phase_gen):
+        placed = {
+            "cap_array": ((0.0, 0.0), array),
+            "input_switches": (
+                (array[0], 0.0),
+                (array[0] + input_switches[0], input_switches[1]),
+            ),
+        }
+        rects = tile_draft.maximal_free_rectangles(strip, placed)
+        remaining = {**remaining_base, "phase_gen": phase_gen}
+        return tile_draft.usable_area(rects, remaining) - sum(w * h for w, h in remaining.values())
+
+    today = usable((111.935, 80.320), (162.560, 22.890))
+    folded = usable((111.935, 80.320), (81.300, 45.800))
+    filled = usable((135.590, 62.940), (162.560, 22.890))
+
+    assert today < 0, "the declared split is no longer short on area"
+    assert today == pytest.approx(-1068.0, abs=5.0)
+
+    # Folding conserves area, so it cannot move an area shortfall.
+    assert folded < 0
+    assert abs(folded - today) < 10.0, (
+        "folding the phase generator now moves the area verdict, which it should not "
+        "-- a fold conserves area, so either its area changed or the instrument did"
+    )
+
+    # Filling the column does, and by more than the sliver alone.
+    assert filled > 0
+    assert filled == pytest.approx(1291.0, abs=5.0)

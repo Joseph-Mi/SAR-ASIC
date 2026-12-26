@@ -92,6 +92,37 @@ has no free metal3 column in 132.78..132.98`. That is a router limit on one
 net in one row, not a geometric impossibility, and it is a far smaller
 problem than 20.605 um of block height. **This is the top item on the list.**
 
+### Every lever on one scale
+
+Graded with `tile_draft.usable_area`, which drops a rectangle no remaining
+block fits. **These are area verdicts: necessary, not sufficient** -- the
+exhaustive placement search says geometry fails at 65 even where area
+passes.
+
+| strategy | DH 70 | DH 65 | DH 61 |
+|---|---|---|---|
+| today | **short 1,068** | fits 607 | fits 3,856 |
+| input switches at row width 128 | short 365 | fits 1,309 | fits 2,649 |
+| **input switches at row width 130** | **fits 1,291** | fits 2,965 | fits 4,305 |
+| DAC switches halved (2:2) | fits 1,963 | fits 3,637 | fits 6,887 |
+| both | fits 4,322 | fits 5,996 | fits 7,336 |
+| phase generator folded narrow | short 1,070 | fits 604 | fits 1,943 |
+
+Two things to read off it.
+
+**Folding the phase generator buys nothing at the declared split**, and the
+reason is worth keeping: folding conserves area, and at 70 um what binds
+*is* area. Folding changes which block spans the width, so it attacks the
+stack -- a geometry constraint that only becomes the binding one once area
+closes. The right lever depends on which constraint is active, and at 70 um
+that is not the one every study has been attacking.
+
+**The input switches win because they do two things at once.** At row width
+130 the block is 8,534 um2 against 8,990 -- 456 smaller, because filling the
+column takes fewer rows and each row carries ring allowance -- *and* it
+retires the 1,910 um2 sliver. 456 + 1,910 = 2,366, which is the 1,068 +
+1,291 swing. The arithmetic closes on itself.
+
 ## What is already closed, so nobody re-opens it
 
 - **Under-array silicon.** Dead. met1/met2/met3 repeat every 4.08 um, the
