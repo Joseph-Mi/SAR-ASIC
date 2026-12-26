@@ -1658,6 +1658,33 @@ make shell first, then:
 
 Delete each one when it is fixed.
 
+- **Two extractions cannot run at once, and the failure is silent.** Magic
+  writes its `.mag` and `.ext` files into the working directory, which for
+  every LVS and PEX script here is the repository root, and eight of them
+  open with `rm -f ./*.mag ./*.ext` to stop a stale cell winning over the
+  GDS (`array-lvs`, `array-pex`, `comparator-lvs`, `comparator-pex`,
+  `dac-switch-lvs`, `input-switch-lvs`, `phase-gen-lvs`, `top-switch-lvs`).
+  So two concurrent runs delete each other's intermediates and each reads
+  whatever the other left.
+
+  Found by it happening: a batch of parallel extractions failed this way
+  while a `verify-layout` / `drc-array` / `lvs-array` chain was running, and
+  the chain's own result had to be discarded and re-run. Nothing reported a
+  conflict -- an extraction that reads a half-deleted `.ext` produces a
+  netlist, and a netlist is what the next stage expects.
+
+  No tracked file is at risk: the three committed `.mag` files are under
+  `sandbox/inv-example/` and the glob only reaches the root. The cost is
+  silently wrong verification, which is worse.
+
+  The fix is one shared helper that runs Magic with a private scratch
+  directory as its working directory, rather than eight scripts each
+  clearing a shared one -- a per-run directory makes the `rm` unnecessary as
+  well as the collision impossible. Deferred rather than done because it
+  touches every LVS and PEX gate at once and each would want re-running to
+  confirm it still reports what it did; serialise extraction runs until then.
+
+
 - ~~**The committed array folds a code, and every gate it has is green.**~~
   Fixed -- `FIRST_LANE` = 3, DD-17's third amendment: DNL -0.101 with none
   folded, better than the array has ever measured, at an unchanged
