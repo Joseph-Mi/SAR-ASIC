@@ -24,62 +24,84 @@ import tile_draft  # noqa: E402
 
 OUT = ROOT / "build" / "tile"
 
-#: Where each block sits in the tile, lower-left corner, micrometres.
+#: Where each block sits in the tile and which way up: (x, y, orientation),
+#: micrometres, where (x, y) is the lower-left corner of the block *as turned*.
 #:
 #: The analog strip is the bottom `template.analog_strip()` of the die and the
-#: digital macro sits above it. These follow the arrangement the floorplan
-#: findings reason about -- array bottom-left, input switches bottom-right,
-#: phase generator above the input switches -- so that the draft measures the
-#: scheme already argued for rather than a new one.
+#: digital macro sits above it.
+#:
+#: These are a signal-flow study's result at the 70 um digital half: blocks are
+#: turned so that connected ports face each other. Measured output, so do not
+#: nudge a coordinate by hand -- re-run the study, or say that it no longer is
+#: that result.
 PLACE = {
-    # The array is the anchor: a solid rectangle across 59% of the strip's
-    # width, so everything else is placed around it rather than with it.
-    "cap_array": (0.0, 0.0),
-    # Beside it, and it fits there now -- 199.170 + 135.495 = 334.665 against
-    # a 334.880 um strip, which leaves **0.215 um** and is the single number
-    # the whole fit turned on. Measured rather than assumed: these two blocks
-    # abutted at 0.215 are clean on Magic and all four KLayout decks, and a
-    # 1.5 um overlap of the same pair fires 617 FEOL and 429 BEOL errors. At
-    # the 0.38 um that applies between two p-ringed cells nothing closes at
-    # any digital height.
-    "input_switches": (199.385, 0.0),
-    # Above the input switches, in the notch. This is what changed: the
-    # generator was 162.560 um wide against a 135.710 um notch, which is the
-    # floorplan finding's own measurement of why it could not go there, and
-    # at 103.160 it clears by 32.550.
-    # 0.380 - 0.055 of its own psdm inset = 0.325 of bounding box, so its
-    # implant clears the array's by `psdm.1`. At the 0.215 the first draft
-    # used, the gap came to 0.270 and fired.
-    "phase_gen": (199.550, 63.155),
-    # 1.200 from the phase generator, not 0.380: the comparator carries five
-    # MiM plates (DD-19) and `capm.2b_a` holds a plate 1.2 um off unrelated
-    # met3, which is a longer reach than any implant rule. At 0.380 the gap
-    # came to 1.090 and fired -- the first rule in this tile that is neither a
-    # spacing between like layers nor visible from either block alone.
-    "strongarm": (302.880, 63.155),
-    "top_switch": (329.030, 63.155),
-    # The band above the array, which the DAC now fits: 281.565 um against the
-    # 309.110 clear of the comparator, inside by 27.545. The 0.380 is
-    # `psdm.1`'s whole spacing, because neither the array's implant nor the
-    # DAC's is inset from its bounding box on this edge -- so unlike the
-    # boundary to the right of the array, there is no margin to borrow.
-    "dac_switches": (0.0, 94.020),
+    # Lower-left of the turned block, so a coordinate means the same thing at
+    # any orientation. Clearances are per-pair and measured, not one number:
+    # the needed bounding-box gap is 0.38 (`psdm.1`) minus whichever block
+    # insets its implant, and the array insets nothing on any side.
+    "cap_array": (0.0, 0.0, "R0"),
+    "input_switches": (199.385, 0.0, "R0"),  # 0.215 gap; psdm clears by 0.965
+    "phase_gen": (199.550, 63.155, "R0"),  # 0.380 - 0.055 inset = 0.325
+    "strongarm": (302.880, 63.155, "R0"),  # 1.200 for capm.2b_a, not 0.380
+    "top_switch": (329.030, 63.155, "R0"),
+    "dac_switches": (0.0, 94.020, "R0"),  # 0.380: neither implant is inset
 }
 
-#: Found by corner-point placement over every permutation of the six drawn
-#: blocks, each with and without a quarter turn -- 46,080 arrangements -- at
-#: the 0.215 um clearance above. It closes at 70, 65 and 61 um and fails at 75
-#: and 80, and corner-point is exact for rectangle packing (any packing slides
-#: down and left until it touches), so the failures mean something too.
+#: The wire saving that chose this is an estimate from port positions; nothing
+#: between the blocks is routed. No supply stripe lane was part of the choice,
+#: so `make tile-stripes` is a separate question about it.
+#: Why this arrangement and not the better-wired one. A corner-point search
+#: over all 46,080 arrangements of the six blocks -- every permutation, each
+#: with and without a quarter turn -- places them legally at a 70, 65 and
+#: 61 um digital half and fails at 75 and 80. Corner-point placement is exact
+#: for rectangle packing, since any packing slides down and left until it
+#: touches, so that is a search space rather than a heuristic.
 #:
-#: **It is first fit and is not a plan.** Nothing in the search weighs signal
-#: flow, and one consequence is visible in the dict above: the DAC sits in the
-#: band above the array while the input switches sit beside it, and *both*
-#: drive the array's ten bottom plates -- one while sampling, the other while
-#: converting. Those ten nets therefore cross two faces of the array. Choosing
-#: the arrangement for that is open, and may cost some of the 2.285 um of
-#: height this one leaves.
-PLACEMENT = "corner-point first fit, not signal flow"
+#: A signal-flow study then measured arrangements cutting estimated wire by
+#: 36-39%, chiefly by turning blocks so their ports face each other, and its
+#: best at 70 um drops the floating `top` net from 171 um to 19. **Those are
+#: not taken, and the reason is measured**: the platform's supply stripes run
+#: vertically through the strip on met4, and the lane they need survives in
+#: the first-fit family alone. Over every arrangement the study produced --
+#: A61, A65, A70, B61, B65, B70, B70up, Bu70 -- the widest met4-free window
+#: is 1.35 to 1.38 um usable, where two stripes at the electromigration width
+#: need 6.18. The first fit leaves 6.94, at x 190.70..198.24.
+#:
+#: The lane exists there by accident rather than by design: it is where the
+#: array's met4 comb happens to end before the input switches begin, and
+#: every signal-flow variant moves the array across it. So the two goals are
+#: mutually exclusive in this arrangement set, and the wire is given up
+#: because a tile that cannot be powered is not a tile. A placement that
+#: optimises wire *subject to* a lane is the open question; the study could
+#: not have found one, because it did not know the constraint existed.
+PLACEMENT = "corner-point first fit; signal flow declined, see above"
+
+
+#: Orientation name to gdspy's (rotation in degrees, x_reflection). gdspy
+#: mirrors about the x axis first and rotates second, so MY is MX turned 180.
+#: The names are KLayout's and DEF's: MX mirrors about the x axis.
+ORIENTATIONS = {
+    "R0": (0, False),
+    "R90": (90, False),
+    "R180": (180, False),
+    "R270": (270, False),
+    "MX": (0, True),
+    "MY": (180, True),
+}
+
+
+def place(cell, x: float, y: float, orientation: str = "R0"):
+    """A reference to `cell`, turned, with its lower-left corner at (x, y).
+
+    The corner is the turned block's and not the generator's origin, so a
+    declared coordinate means the same thing in every orientation.
+    """
+    rotation, x_reflection = ORIENTATIONS[orientation]
+    turned = gdspy.CellReference(cell, rotation=rotation, x_reflection=x_reflection)
+    (bx0, by0), _ = turned.get_bounding_box()
+    return gdspy.CellReference(
+        cell, origin=(x - bx0, y - by0), rotation=rotation, x_reflection=x_reflection
+    )
 
 
 SOURCES = {
@@ -133,7 +155,7 @@ def main() -> int:
 
     placed, total = {}, 0.0
     outside: list[str] = []
-    for name, (x, y) in PLACE.items():
+    for name, (x, y, orientation) in PLACE.items():
         path = ROOT / SOURCES[name]
         if not path.exists():
             print(f"  {name:16} MISSING {SOURCES[name]}")
@@ -143,10 +165,9 @@ def main() -> int:
         for sub in src.cells.values():
             if sub.name not in lib.cells:
                 lib.add(sub, overwrite_duplicate=True)
-        (bx0, by0), (bx1, by1) = cell.get_bounding_box()
-        # Place by lower-left, so the declared coordinate means what it says
-        # rather than meaning wherever the generator happened to put the origin.
-        tile.add(gdspy.CellReference(cell, origin=(x - bx0, y - by0)))
+        ref = place(cell, x, y, orientation)
+        tile.add(ref)
+        (bx0, by0), (bx1, by1) = ref.get_bounding_box()
         w, h = bx1 - bx0, by1 - by0
         placed[name] = ((x, y), (x + w, y + h))
         total += w * h
@@ -157,7 +178,7 @@ def main() -> int:
             over = f"  OVER THE STRIP BY {y + h - strip_h:.2f} um"
         elif x + w > width + 1e-6:
             over = f"  OVER THE STRIP BY {x + w - width:.2f} um in x"
-        print(f"  {name:16} at ({x:7.2f}, {y:7.2f})  {w:7.2f} x {h:6.2f}{over}")
+        print(f"  {name:16} at ({x:7.2f}, {y:7.2f}) {orientation:4}  {w:7.2f} x {h:6.2f}{over}")
 
     print()
     print(f"  analog device area {total:10.1f} um2 against a strip of {width * strip_h:.1f}")
