@@ -15,6 +15,7 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / p) for p in ("tech", "layout")]
 
+import device_strap  # noqa: E402
 import input_switch_guard as guard  # noqa: E402
 
 
@@ -84,12 +85,54 @@ def test_groups_that_do_not_partition_the_rows_are_refused():
         guard.add_rings(None, arranged, {}, {}, groups=[("n0", "n0")])
 
 
-def test_what_a_pair_saves_is_the_allowance_it_stops_paying_twice():
-    """The arithmetic the decision rests on, against the rules it reads."""
-    for row, expected in (("n0", 3.380), ("p0", 4.630)):
+def test_what_a_pair_saves_is_the_allowance_less_the_gap_the_rails_need():
+    """The arithmetic the decision rests on, against the rules it reads.
+
+    **The first version of this test asserted 3.380 and 4.630**, taking the
+    inner gap to be the implant spacing. It is not. Each device's metal2
+    rails run *outside* it -- `device_strap.outside_reach()` is 0.46 um a
+    side -- so two stacked rows are held apart rail to rail, 2 x 0.46 plus
+    metal2's own 0.14, which is 1.060 and not 0.380. The saving is the
+    allowance a pair stops paying twice **less** that gap, so it is 2.700
+    and 3.950, and the two safe pairs on this block are worth 6.650 um
+    rather than 8.010.
+
+    Asserted from the modules rather than as literals, so a rail that grows
+    moves this with it. The literals are here only as the figures the
+    floorplan quotes, which is the pair of numbers that went wrong.
+    """
+    inner = 2 * device_strap.outside_reach() + device_strap.RAIL_GAP
+    assert inner == pytest.approx(1.060, abs=0.001), (
+        "the gap between two rows inside one ring is set by their rails, not "
+        "by the implant -- which is the error this test was written with"
+    )
+    assert inner > guard.IMPLANT_SPACING["n"], (
+        "if the implant ever became the binding term this test is measuring "
+        "the wrong rule and the saving is larger than it says"
+    )
+
+    for row, expected in (("n0", 2.700), ("p0", 3.950)):
         allowance, gap = guard.ring_allowance(row), guard.row_gap(row)
         separate = 2 * allowance + gap + 2 * allowance
-        shared = 2 * allowance + guard.IMPLANT_SPACING[row[0]]
+        shared = 2 * allowance + inner
         assert separate - shared == pytest.approx(expected, abs=0.001)
+
     # the pfet pair saves more because `nwell.2a` makes its row gap 1.630
     assert guard.row_gap("p0") > guard.row_gap("n0")
+
+
+def test_the_two_pairs_this_block_can_share_are_worth_the_floorplan_figure():
+    """What the floorplan is allowed to quote, in one place.
+
+    Only `n0+n1` and `p0+p1` are adjacent same-flavour rows in this block's
+    stack, and only those two are taken: the logic rows alternate, so
+    pairing them needs a reorder, and that is where latch-up margin is
+    thinnest -- about 2.2x against Magic's 15 um `LU.2` reach, against 5.6x
+    and 4.6x for the switch pairs.
+    """
+    inner = 2 * device_strap.outside_reach() + device_strap.RAIL_GAP
+    total = 0.0
+    for row in ("n0", "p0"):
+        allowance = guard.ring_allowance(row)
+        total += (2 * allowance + guard.row_gap(row) + 2 * allowance) - (2 * allowance + inner)
+    assert total == pytest.approx(6.650, abs=0.001)
