@@ -98,6 +98,7 @@ known-first-party = [
     "spectrum",
     "spi",
     "start",
+    "stripe_lanes",
     "strongarm",
     "study_points",
     "submission",

@@ -33,6 +33,7 @@ import pathlib
 import pytest
 
 import sky130
+import stripe_lanes
 import tinytapeout as tt
 
 klayout_db = pytest.importorskip("klayout.db")
@@ -40,9 +41,19 @@ klayout_db = pytest.importorskip("klayout.db")
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build" / "layout"
 
-#: The window every block's met4 leaves free, micrometres in tile
-#: coordinates. Measured, not chosen: see the module docstring.
-LANE = (190.27, 198.72)
+#: Where the stripes go, read from the module that opens the lane for them so
+#: there is one declaration rather than two that can drift apart. The checked
+#: window is the stripes' own span: the first stripe's left edge to the last
+#: one's right edge, which is what a stripe would short to.
+#:
+#: Not the widest window available. Each block's met4 leaves x 190.27 .. 198.72
+#: free, 8.4 um, and the stripes sit inside that with room over -- so the gate
+#: holds what the design needs rather than everything it was once offered, and
+#: moving a stripe moves the gate with it.
+LANE = (
+    stripe_lanes.STRIPE_X[0],
+    stripe_lanes.STRIPE_X[-1] + stripe_lanes.STRIPE_WIDTH,
+)
 
 #: Where each block sits, mirroring `scripts/tile-draft.py`. Stated here
 #: rather than imported because a test that reads the value it is checking
@@ -125,29 +136,7 @@ ROUTES_ON_MET4 = {
 }
 
 
-#: The DAC is the one block still in the lane, and it is being opened. Marked
-#: strict so that **closing the finding fails this test**: when the block stops
-#: reaching into the lane the case passes unexpectedly, pytest reports XPASS as
-#: a failure, and whoever fixed it is told to delete this marker rather than
-#: leaving a gate that no longer guards anything.
-STILL_IN_THE_LANE = {"dac_switches"}
-
-
-@pytest.mark.parametrize(
-    "name",
-    [
-        pytest.param(
-            n,
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="the DAC's met4 has not been opened for the lane yet",
-            ),
-        )
-        if n in STILL_IN_THE_LANE
-        else n
-        for n in sorted(PLACE)
-    ],
-)
+@pytest.mark.parametrize("name", sorted(PLACE))
 def test_no_blocks_met4_reaches_into_the_lane(name):
     """What a deck cannot see: metal that would merge with the stripe."""
     region, dbu = met4_of(name)

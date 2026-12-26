@@ -256,10 +256,7 @@ def main() -> int:
             "of a width the floorplan does not have"
         )
     setter = "ladder" if width > logic_width + 1e-6 else "logic"
-    print(
-        f"  the {setter} sets the width, {width:.2f} um, inside the band's "
-        f"{band_width:.2f}"
-    )
+    print(f"  the {setter} sets the width, {width:.2f} um, inside the band's {band_width:.2f}")
 
     # The ladder's gate escapes must not cost a ROW, and must leave the
     # ladder inside the width the logic already sets. Not "must not cost
@@ -737,6 +734,25 @@ def main() -> int:
     places = dac_switch_route.port_places(
         analog.dac_switch_terminals(), lanes, (runs, bulk), joined, spines
     )
+
+    # --- the supply stripes' lanes ------------------------------------------
+    #
+    # Last, on the finished routing, and before the labels: the platform's
+    # vertical metal4 stripes would short whatever metal4 they cross, so each
+    # crossing lane is carried under them on a lower layer.
+    import stripe_lanes
+
+    before = stripe_lanes.lanes(written)
+    keepouts = stripe_lanes.windows(written.get_bounding_box()[0][0])
+    for window, tally in zip(
+        keepouts, stripe_lanes.open_lanes(written, keepouts, array_bottom.rectangle), strict=True
+    ):
+        print(
+            f"  stripe lane x {window[0]:.3f}..{window[1]:.3f}: {tally['lanes']} metal4 "
+            f"lanes crossed, bridged on met3 {tally['met3']}, met2 {tally['met2']}, "
+            f"met1 {tally['met1']}"
+        )
+    places = stripe_lanes.relabel(written, places, before, keepouts)
     ports = input_switch_route.add_ports(written, analog.dac_switch_terminals(), places)
     print(f"  ports: {len(ports)} -- {' '.join(ports)}")
 
