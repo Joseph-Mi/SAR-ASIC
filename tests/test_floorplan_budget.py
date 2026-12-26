@@ -35,7 +35,7 @@ import template  # noqa: E402
 #: which is drawn, is 39.1 um2, and had no row. Both are now read as the
 #: written GDS's bounding box, which is the only figure a floorplan question
 #: can use.
-UTILISATION = 0.976
+UTILISATION = 0.907
 
 
 def test_the_analog_half_holds_the_blocks_now_drawn_again():
@@ -89,8 +89,14 @@ def test_the_split_the_area_alone_would_need():
 
     Area is a lower bound no packing can beat, so this is the first thing any
     floorplan scheme has to clear and the cheapest to check. The drawn blocks
-    need 151.982 um of strip height, which leaves **73.778 um** for the
-    digital half against a declared 70.00 -- clear by 3.778 um.
+    need 141.220 um of strip height, which leaves **84.540 um** for the
+    digital half against a declared 70.00 -- clear by 14.540 um.
+
+    **That figure is not a split the tile closes at**, and the distinction is
+    the whole reason this test says "area alone". A corner-point search over
+    every arrangement of the six drawn blocks closes at 70 and fails at 75
+    and 80, so the packing needs 14.5 um more height than the area does.
+    Area is a lower bound no packing can beat; it is not a packing.
 
     It was short by 1.372 um until the DAC's pfet switch rows went under one
     guard ring, which took it to 153.368 and 72.392; filling the input
@@ -109,8 +115,8 @@ def test_the_split_the_area_alone_would_need():
     """
     die_width, die_height = template.die_area()
     need = floorplan.drawn_area() / die_width
-    assert need == pytest.approx(151.982, abs=0.01)
-    assert die_height - need == pytest.approx(73.778, abs=0.01)
+    assert need == pytest.approx(141.220, abs=0.01)
+    assert die_height - need == pytest.approx(84.540, abs=0.01)
     assert die_height - need > template.DIGITAL_HEIGHT, (
         "the declared split no longer clears even the area bound, which is "
         "the weakest of the three -- say which block grew"
@@ -140,9 +146,14 @@ def test_both_borrowed_estimates_were_low_against_the_drawn_block():
     reading is "somewhere in here, and nothing says it fits until it is
     drawn", not the midpoint and not the lower figure.
 
-    Drawn, it is **outside the range entirely**: 19,093.1 um2 against 10,148
-    to 15,857, so the optimistic metric is out by 1.88x and even the
-    pessimistic one by 1.20x. The caution was right and this is its size.
+    Drawn, it is **outside the range entirely**: 16,847.4 um2 against 10,148
+    to 15,857, so the optimistic metric is out by 1.66x and even the
+    pessimistic one by 1.06x. The caution was right and this is its size.
+
+    The pessimistic metric has nearly caught up, and not by getting better: the
+    block came down from 19,093.1 um2 when each NOR's two halves were merged
+    into one column. A borrowed estimate that is within 6% of a block it was
+    never measured from is a coincidence, not a validation.
 
     The ratios were 1.90x and 1.22x against a 20,353.5 um2 block, before the
     pfet switch rows went under one guard ring, and 1.78x and 1.14x after.
@@ -166,8 +177,8 @@ def test_both_borrowed_estimates_were_low_against_the_drawn_block():
         "estimate. If a redraw brought it under, say so here -- the finding is "
         "that a borrowed density underestimated, and it would have stopped being true"
     )
-    assert dac.area / high == pytest.approx(1.20, abs=0.01)
-    assert dac.area / low == pytest.approx(1.88, abs=0.01)
+    assert dac.area / high == pytest.approx(1.06, abs=0.01)
+    assert dac.area / low == pytest.approx(1.66, abs=0.01)
 
 
 def test_no_block_is_carrying_an_unallocated_budget_as_though_it_were_allocated():
@@ -233,11 +244,24 @@ def test_the_split_is_the_lever_it_is_claimed_to_be():
     at_110 = floorplan.strip_area_at(110.0)
     at_80 = floorplan.strip_area_at(80.0)
     assert at_110 - at_130 == pytest.approx(6697.6, abs=1.0), "20 um is about 6,700 um2"
-    assert floorplan.drawn_area() > at_80 > at_130, (
-        "the drawn blocks used to sit between these two, which is what made the "
-        "split a live question. They now exceed even the strip an 80 um digital "
-        "half would leave, so the question is not how much reserve to spend but "
-        "whether any split closes it -- see test_the_split_the_area_alone_would_need"
+    # The blocks now fit by **area** even at the split the digital half
+    # actually hardened at, which they did not two redraws ago. That does not
+    # make 80 the answer: a corner-point search over every arrangement of the
+    # six closes at 70 and fails at 75 and 80, so the packing wants 14.5 um
+    # more height than the area does. Keeping both numbers is the point --
+    # this file is where the difference between a bound and a placement has
+    # been confused twice, and an area figure that fits is exactly when the
+    # confusion is cheapest to make.
+    assert at_80 > floorplan.drawn_area() > at_130, (
+        f"the drawn blocks are {floorplan.drawn_area():,.0f} um2 against "
+        f"{at_80:,.0f} at an 80 um digital half and {at_130:,.0f} at 130. If "
+        "they no longer sit between these two, say which way: below 130's "
+        "strip means the reserve is not needed at all, above 80's means no "
+        "split closes it -- see test_the_split_the_area_alone_would_need"
+    )
+    assert at_80 - floorplan.drawn_area() == pytest.approx(1520.1, abs=5.0), (
+        "the area margin at the hardened split has moved; it is the figure a "
+        "reader will weigh against the packing's needing 70"
     )
 
     with pytest.raises(ValueError):

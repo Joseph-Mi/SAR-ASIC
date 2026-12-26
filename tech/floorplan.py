@@ -103,7 +103,7 @@ BLOCKS: tuple[Block, ...] = (
     # channels from 6, 6, 8 tracks to 2, 6, 2 where 13 nets want one.
     Block(
         "dac_switches",
-        (281.560, 59.835),
+        (281.565, 59.835),
         "build/layout/dac_switches.gds bounding box; make dac-switch-layout",
     ),
 )

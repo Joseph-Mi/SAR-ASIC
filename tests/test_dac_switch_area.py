@@ -226,13 +226,13 @@ def test_the_drawn_block_now_fits_what_the_committed_split_leaves(dac, insw):
     become is a claim that the block fits", because both were densities
     borrowed from the input-switch row.
 
-    The block is drawn now, and the third answer is **+1,265 um2** -- it fits
+    The block is drawn now, and the third answer is **+4,869 um2** -- it fits
     on area, where it did not at -459. What closed it is not a better
     estimate: the pfet switch rows went under one guard ring, which is
     1,260.4 um2, and the pessimistic estimate is still 1.14x too small
     (`tests/test_floorplan_budget.py` holds that ratio).
 
-    **1,265 um2 of 52,161 is 2.4%, and it is area and not a placement.** The
+    **4,869 um2 of 52,161 is 9.3%, and it is area and not a placement.** The
     band reasoning in CLAUDE.md's open finding still puts the bound at
     66.510 um against the declared 70, and no legal arrangement of the six
     blocks has been shown at any split -- a branch-and-bound over the drawn
@@ -251,8 +251,8 @@ def test_the_drawn_block_now_fits_what_the_committed_split_leaves(dac, insw):
     )
 
     free = floorplan.strip_area() - floorplan.drawn_area()
-    assert free == pytest.approx(1265.0, abs=20.0), (
-        f"the strip has {free:.0f} um2 left against a recorded 1,265. Say which "
+    assert free == pytest.approx(4869.0, abs=20.0), (
+        f"the strip has {free:.0f} um2 left against a recorded 4,869. Say which "
         "block moved -- this figure is 1.5% of the strip and a redraw either "
         "way is worth naming"
     )

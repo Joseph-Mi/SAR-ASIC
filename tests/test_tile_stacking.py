@@ -21,7 +21,6 @@ ordering, rotation or choice of which block goes where changes a sum.
 
 from __future__ import annotations
 
-import itertools
 import pathlib
 import sys
 
@@ -45,27 +44,62 @@ def _drawn() -> dict[str, tuple[float, float]]:
     return out
 
 
-def test_no_two_of_the_three_fit_side_by_side():
-    """The premise. Each pair is checked, because it is the *pairwise*
-    failure that forces a stack -- one pair fitting would be enough to
-    break it."""
+def test_the_phase_generator_now_fits_beside_the_array():
+    """The premise, and it has been broken on purpose.
+
+    This file was written to pin the constraint that **no two** of the array,
+    the DAC switches and the phase generator fit side by side in the strip,
+    so all three stack to 176.365 um against a 155.760 um strip and the
+    arrangement is infeasible at every digital height. That was true, and it
+    was the right thing to assert: it is what said the problem was the stack
+    rather than any one block being too big.
+
+    It is no longer true, because the phase generator was narrowed from
+    162.560 to 103.160 um -- the whole point of doing so. It now shares a row
+    with the array at 302.330 um against the strip's 334.880, leaving 32.550.
+    So the test flips: it asserted the stack was forced, and now asserts the
+    pair that breaks it.
+
+    The DAC's pairings still do not fit, and that is kept rather than
+    dropped. The DAC is 281.565 um wide, so it takes a full-width band
+    wherever it goes; the strip closing at all depends on exactly one pair
+    fitting beside the array, not on the stack having dissolved.
+    """
     import template
 
     width = template.analog_strip()[0]
     drawn = _drawn()
-    for a, b in itertools.combinations(STACKED, 2):
-        together = drawn[a][0] + drawn[b][0]
-        assert together > width, (
-            f"{a} and {b} are {together:.3f} um wide together against a {width:.3f} um "
-            f"strip, so they could share a row and the stack is not forced -- this "
-            f"test is the premise of the whole floorplan argument and it has changed"
+
+    together = drawn["cap_array"][0] + drawn["phase_gen"][0]
+    assert together <= width, (
+        f"the array and the phase generator are {together:.3f} um wide together "
+        f"against a {width:.3f} um strip, so the pair that makes the strip close "
+        "no longer fits and the stack is forced again"
+    )
+    assert width - together == pytest.approx(32.550, abs=0.05)
+
+    # Every pair involving the DAC still fails, which is why it bands.
+    for other in ("cap_array", "phase_gen"):
+        with_dac = drawn["dac_switches"][0] + drawn[other][0]
+        assert with_dac > width, (
+            f"dac_switches and {other} are {with_dac:.3f} um together, inside the "
+            f"{width:.3f} um strip -- the DAC no longer needs a full-width band, "
+            "which changes the shape of the whole argument"
         )
-    # The narrowest pair, so a reader knows how far from fitting this is.
-    closest = min(drawn[a][0] + drawn[b][0] for a, b in itertools.combinations(STACKED, 2))
-    assert closest - width == pytest.approx(26.850, abs=0.05)
 
 
 def test_the_stack_does_not_fit_the_strip_at_any_committed_split():
+    """Still true, and no longer binding, which is worth keeping separate.
+
+    The three heights have not moved -- 93.640 + 59.835 + 22.890 is still
+    176.365 against a 155.760 strip -- so if all three *had* to stack the
+    half would still be infeasible. What changed is that they no longer have
+    to: the phase generator fits beside the array now.
+
+    Kept as the guard on that. If the phase generator ever widens past the
+    column again, the pairwise test above fails and this one explains what it
+    costs.
+    """
     import template
 
     drawn = _drawn()
@@ -101,44 +135,29 @@ def test_the_digital_half_the_stack_would_permit():
     )
 
 
-def test_which_of_the_three_could_leave_the_stack_is_decided_by_width():
-    """Which of the three to attack, measured rather than chosen.
+def test_width_is_what_decided_which_block_had_to_be_narrowed():
+    """Why the phase generator was the block that moved, and not the DAC.
 
-    **Removing any one of them closes the height**, which is the thing this
-    test was first written to deny and which it caught: 82.725, 116.530 and
-    153.475 um are all inside 155.760. So the arithmetic of the stack does
-    not choose, and a test that said only the phase generator closes it was
-    asserting a preference as a measurement.
+    Both were over the width that lets a block sit beside the array. The
+    phase generator was over by 26.850 um and the DAC by 183.360 -- a factor
+    of nearly seven -- so the cheap narrowing was never a judgement call.
+    Narrowed, the phase generator clears the column by 32.550.
 
-    What chooses is whether the removed block has anywhere to go, and that
-    is width: beside the array there are 135.710 um. The array is the anchor
-    and does not move. The DAC is 319.070 wide, over by 183.360, and
-    narrowing it is measured to add height rather than remove it. The phase
-    generator is 162.560, over by **26.850** -- an order of magnitude closer
-    than the alternative and on the smallest of the three at 3,721 um2.
-
-    So the lever is a reshape of one logic block. It is **not** a placement
-    that exists: `strongarm` still needs a home, and the notch left above
-    the input switches is 13.320 um tall against the generator's 22.890.
+    The DAC's gap is unchanged, which is the point: it was never a candidate,
+    and the effort that went into resizing its switches was spent on the
+    block that could not have been the answer.
     """
     import template
 
-    strip_w, strip_h = template.analog_strip()
+    width = template.analog_strip()[0]
     drawn = _drawn()
+    beside = width - drawn["cap_array"][0]
 
-    without = {name: sum(drawn[n][1] for n in STACKED if n != name) for name in STACKED}
-    assert all(height <= strip_h for height in without.values()), (
-        "some removal no longer closes the height, so the stack is over by more than "
-        "its smallest member and the reasoning below needs redoing"
+    assert drawn["phase_gen"][0] <= beside
+    assert beside - drawn["phase_gen"][0] == pytest.approx(32.550, abs=0.05)
+
+    over = drawn["dac_switches"][0] - beside
+    assert over == pytest.approx(145.855, abs=0.05), (
+        "the DAC's distance from fitting beside the array has moved; it was "
+        "183.360 before the NOR columns were merged"
     )
-    assert without["phase_gen"] == pytest.approx(153.475, abs=0.05)
-
-    # The discriminator: how far each is from fitting beside the array.
-    beside = strip_w - drawn["cap_array"][0]
-    assert beside == pytest.approx(135.710, abs=0.01)
-    over = {name: drawn[name][0] - beside for name in STACKED if name != "cap_array"}
-    assert over["phase_gen"] == pytest.approx(26.850, abs=0.05)
-    assert over["dac_switches"] == pytest.approx(183.360, abs=0.05)
-    assert min(over, key=lambda n: over[n]) == "phase_gen"
-    # An order of magnitude, which is what makes this a choice and not a toss-up.
-    assert over["dac_switches"] / over["phase_gen"] > 6.0

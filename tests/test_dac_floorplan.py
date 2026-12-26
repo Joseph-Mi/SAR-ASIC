@@ -487,29 +487,32 @@ def test_the_row_that_closes_it_is_the_cheapest_one_to_move():
 
 
 @needs_pdk
-def test_the_band_is_also_too_narrow_for_the_block_as_drawn():
-    """Height is not the only axis the band fails on, and the other one has
-    never been stated.
+def test_the_band_is_wide_enough_now_and_was_not():
+    """The width axis of the band, which was the one nobody had stated.
 
     Everything written about this band -- the finding, the cost model, the
-    levers -- is about **height**, and treats the band as though its width
+    levers -- was about **height**, and treated the band as though its width
     were the strip's. It is not: the comparator sits at x 0 to 25.770 in the
-    same band, so the clear run above it is 309.110 um, and the block as
-    drawn is 319.070 wide. It misses by **9.960 um** in a dimension no
-    lever in this file touches, because every one of them trades rows
-    against height.
+    same band, so the clear run above it is 309.110 um. The block was 319.070
+    wide and missed by 9.960 in a dimension no lever in this file touches,
+    because every one of them trades rows against height.
 
-    Which is the free-rectangle error once more, from the other side. The
-    band has the area and even, after the shared ring, nearly the height;
-    what it does not have is a *rectangle* of the block's shape, and three
-    documents in this repository record making exactly that mistake before
+    That was the free-rectangle error once more, from the other side: the band
+    had the area and nearly the height, and not a *rectangle* of the block's
+    shape. Three documents here record making exactly that mistake before
     (`docs/floorplan.md` on the array's pitch, DD-19 on the capacitor band,
     and the DAC area finding on the region beside the comparator).
 
-    So closing the height does not close the band. Either the comparator
-    leaves this band -- it is 25.770 x 33.595 and the strip has room beside
-    the input switches -- or the DAC's rows come below 309.110, which is a
-    `ROW_WIDTH` change and costs rows, which costs the height back.
+    **It closes now**, and not by any of the levers this file weighs.
+    `phase_gen_place.gate_of` is `name[1:-1]`, so `Xgn0n0` and `Xgn0p0` became
+    two separate "gates" each with one row empty -- the NORs the placer is
+    built around were never aligned. Merging each NOR's halves into one column
+    takes the block to 281.565 um, inside the band by 27.545, with the height
+    unchanged at 59.835.
+
+    So the lesson survives the fix and is worth more than it: the axis that
+    bound was the one no measurement had been taken on, and it was invisible
+    because every lever anyone had thought of moved the other axis.
     """
     import template
 
@@ -519,24 +522,14 @@ def test_the_band_is_also_too_narrow_for_the_block_as_drawn():
 
     import floorplan
 
-    drawn = next(b for b in floorplan.BLOCKS if b.name == "dac_switches")
-    assert drawn.drawn is not None
-    width = drawn.drawn[0]
-    assert width == pytest.approx(319.070, abs=0.01)
-
-    assert width > clear, (
-        f"the block is {width:.3f} um wide and the band clears {clear:.3f} -- if this "
-        "has closed, the comparator moved or the rows narrowed, and the band finding "
-        "needs re-reading rather than this test deleting"
+    block = next(b for b in floorplan.BLOCKS if b.name == "dac_switches")
+    assert block.drawn[0] <= clear, (
+        f"the DAC is {block.drawn[0]:.3f} um wide against the band's {clear:.3f} "
+        "-- the width axis has reopened"
     )
-    assert width - clear == pytest.approx(9.960, abs=0.05)
-
-    # The control: the band *would* be wide enough if the comparator were not
-    # in it, so this is the comparator's placement and not the block's width.
-    assert width < strip_width
+    assert clear - block.drawn[0] == pytest.approx(27.545, abs=0.01)
 
 
-@needs_pdk
 def test_what_is_optimistic_is_the_minimisation_and_not_the_cost_model():
     """The band figure the finding quotes is 4.475 um under the drawn block,
     and the cost model is not where that comes from.
@@ -684,7 +677,15 @@ def test_six_rows_is_not_a_configuration_the_placer_can_produce() -> None:
     )
     # The control: the constant does move the count, upward, so a flat
     # column here is not simply an instrument that cannot see the lever.
-    phase_gen_place.GATE_GAP = 3.800
+    #
+    # It was 3.800 and had to be re-aimed. Merging each NOR's two halves into
+    # one column roughly halves the column count, so the wrap gained a whole
+    # gap step of headroom: 3.800 now wraps into four rows where it used to
+    # force six, and the threshold is between 3.800 and 4.400. The control
+    # *reported* that rather than passing quietly, which is the only reason
+    # the shift was noticed -- a saturated column and a blind instrument look
+    # identical, and this is the assertion that tells them apart.
+    phase_gen_place.GATE_GAP = 4.400
     try:
         _placed, baseline = dac_switch_place.place(found, sizes)
         wider = len([row for row in baseline if row.startswith(("nl", "pl"))])
