@@ -103,6 +103,11 @@ PHASE_GEN = (162.560, 22.890)
 #: The comparator, which shares the DAC's band and is why that band's clear
 #: width is not the strip's. Read from its own streamed GDS like the rest.
 COMPARATOR = (25.770, 33.595)
+
+#: The order the block's rows are actually drawn in, which is what any cost
+#: figure has to be evaluated at before it is quoted. A minimum over every
+#: ordering is not a figure for this block.
+DRAWN_ORDER = ("n0", "n1", "p0", "p1", "nl0", "pl0", "nl1", "pl1")
 #: The narrowest row the DAC's ladder can be packed into.
 NARROWEST_DAC_ROW = 255.680
 #: The two logic rows a single row-pair removes.
@@ -532,29 +537,36 @@ def test_the_band_is_also_too_narrow_for_the_block_as_drawn():
 
 
 @needs_pdk
-def test_the_band_cost_model_is_optimistic_against_the_block_as_drawn():
-    """What the band arithmetic says the eight rows need, against what they
-    measured when they were drawn.
+def test_what_is_optimistic_is_the_minimisation_and_not_the_cost_model():
+    """The band figure the finding quotes is 4.475 um under the drawn block,
+    and the cost model is not where that comes from.
 
-    **Every other test here grades the cost model against itself.** `_cost`
-    is asserted at 63.260 unshared and 55.360 with the pfet pair shared, and
-    both come out of the same arithmetic the assertion is written from -- so
-    the model could be optimistic by any amount and nine tests would pass.
-    It is optimistic by 4.475 um, which is 22% of the real shortfall, and
-    nothing in this file could say so.
+    Measured, all four against a drawn 59.835:
 
-    Where it goes: `best` searches every ordering and shares **both** pfet
-    pairs, where the block as drawn shares one. `tech/floorplan.py` records
-    why -- the gap a ring gives back is also a metal4 routing channel, and
-    sharing both takes the ladder's channels from 6, 6, 8 tracks to 2, 6, 2
-    where thirteen nets want one. So the model costs a configuration that
-    does not route, which is the same category error as a free area that is
-    not a free rectangle: an optimum over a space including illegal points.
+        drawn order, no share        65.760   +5.925
+        drawn order, share p         61.810   +1.975   <- the model, in the
+                                                          configuration that
+                                                          was actually built
+        best ordering, no share      63.260   +3.425
+        best ordering, share p       55.360   -4.475   <- the quoted figure
 
-    The consequence is the number to quote. Over the band by **20.605** um,
-    not the 16.130 the model gives -- and 20.605 is what `scripts/
-    tile-draft.py` independently reports as `OVER THE STRIP BY 20.61`, from
-    the placed GDS rather than from any of this arithmetic.
+    **So `_cost` is conservative where it is applied to what exists.** What
+    is optimistic is `min(... for o in permutations(...))`: minimising over
+    orderings buys 6.450 um, and it buys it by reordering rows in ways that
+    split the nfet and pfet rows forming each gate -- configurations the
+    block cannot be built in. An optimum over a space that includes illegal
+    points, which is the free-rectangle error in another coordinate.
+
+    This replaces a first version that asserted the same 4.475 and blamed
+    the *model*, and specifically blamed it for sharing both pfet pairs. The
+    direction and the number were right and the attribution was wrong, which
+    matters because the attribution is what a reader acts on: told the model
+    is optimistic they would re-derive it, where what needs fixing is that
+    the figure is quoted from an ordering the block cannot be built in.
+
+    The figure to quote for the block remains **20.605 um** over its band,
+    measured from the drawn GDS and reported independently by
+    `scripts/tile-draft.py` as `OVER THE STRIP BY 20.61`.
     """
     import itertools
 
@@ -566,23 +578,34 @@ def test_the_band_cost_model_is_optimistic_against_the_block_as_drawn():
     assert height == pytest.approx(59.835, abs=0.01)
 
     heights = _standalone_heights()
-    model = min(_cost(heights, o, ("p",)) for o in itertools.permutations(sorted(heights)))
-    assert model == pytest.approx(55.360, abs=0.05)
-
-    # The direction is the whole point: a model that *over*-states the need
-    # is a conservative bound, and this one is not.
-    assert model < height, (
-        f"the cost model asks {model:.3f} um and the block drew {height:.3f} -- if the "
-        "model has become the pessimistic one this test is stale rather than the model "
-        "wrong, and the band figures should be re-read from it"
+    order = [row for row in DRAWN_ORDER if row in heights]
+    assert set(order) == set(heights), (
+        f"the drawn order {DRAWN_ORDER} no longer names the rows {sorted(heights)}, so "
+        "the configuration under test is not the one that was built"
     )
-    assert height - model == pytest.approx(4.475, abs=0.05)
+
+    as_built = _cost(heights, order, ("p",))
+    assert as_built == pytest.approx(61.810, abs=0.05)
+    # Conservative in the configuration that exists, which is the property a
+    # floorplan bound has to have.
+    assert as_built > height, (
+        f"the model asks {as_built:.3f} um in drawn order and the block drew "
+        f"{height:.3f} -- it has stopped being a bound, which is a real change and not "
+        "a stale test"
+    )
+    assert as_built - height == pytest.approx(1.975, abs=0.05)
+
+    quoted = min(_cost(heights, o, ("p",)) for o in itertools.permutations(sorted(heights)))
+    assert quoted == pytest.approx(55.360, abs=0.05)
+    assert height - quoted == pytest.approx(4.475, abs=0.05)
+    # The gap is the reordering's and not the sharing's: both figures share p.
+    assert as_built - quoted == pytest.approx(6.450, abs=0.05)
 
     over = height - _available()
     assert over == pytest.approx(20.605, abs=0.05), (
         f"the block as drawn is {over:.3f} um over its band, and this is the figure to "
-        "quote rather than the model's -- tile-draft.py reports the same 20.61 from the "
-        "placed GDS"
+        "quote rather than either model figure -- tile-draft.py reports the same 20.61 "
+        "from the placed GDS"
     )
 
 
