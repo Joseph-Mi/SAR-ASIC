@@ -214,7 +214,7 @@ def test_the_lumped_block_misses_the_free_rectangle_on_every_switch_row_metric(d
 FREE_AT_110_UM2 = 12152.0
 
 
-def test_the_drawn_block_does_not_fit_what_the_committed_split_leaves(dac, insw):
+def test_the_drawn_block_now_fits_what_the_committed_split_leaves(dac, insw):
     """The question the estimates existed to answer, now answered by a layout.
 
     Two earlier versions of this test are worth keeping in view, because the
@@ -226,11 +226,19 @@ def test_the_drawn_block_does_not_fit_what_the_committed_split_leaves(dac, insw)
     become is a claim that the block fits", because both were densities
     borrowed from the input-switch row.
 
-    The block is drawn now, and it does not fit. The strip has **-459 um2**
-    left once six measured bounding boxes are charged against it, so the
-    quantity those estimates were approximating is negative and the
-    pessimistic estimate was 1.22x too small besides
+    The block is drawn now, and the third answer is **+801 um2** -- it fits
+    on area, where it did not at -459. What closed it is not a better
+    estimate: the pfet switch rows went under one guard ring, which is
+    1,260.4 um2, and the pessimistic estimate is still 1.14x too small
     (`tests/test_floorplan_budget.py` holds that ratio).
+
+    **801 um2 of 52,161 is 1.5%, and it is area and not a placement.** The
+    band reasoning in CLAUDE.md's open finding still puts the bound at
+    66.510 um against the declared 70, and no legal arrangement of the six
+    blocks has been shown at any split -- a branch-and-bound over the drawn
+    boxes found none at 70 or 65 with overlap forbidden. So this is a
+    necessary condition met, and reading it as a fit is the error this
+    project made once already with the array's per-layer occupancy.
 
     So the caution was right twice over: the metrics agreed, they agreed on
     the wrong answer, and the thing that settled it was drawing the block.
@@ -243,9 +251,14 @@ def test_the_drawn_block_does_not_fit_what_the_committed_split_leaves(dac, insw)
     )
 
     free = floorplan.strip_area() - floorplan.drawn_area()
-    assert free < 0, (
-        f"the strip has {free:.0f} um2 left, so the half closes on area again. "
-        "Say which block shrank -- this test asserts that it does not"
+    assert free == pytest.approx(801.0, abs=20.0), (
+        f"the strip has {free:.0f} um2 left against a recorded 801. Say which "
+        "block moved -- this figure is 1.5% of the strip and a redraw either "
+        "way is worth naming"
+    )
+    assert free > 0, (
+        "the half is over its strip on area again, which is the weakest of "
+        "the three bounds -- say which block grew"
     )
 
     # And the estimates the two metrics give are both *larger* than what is

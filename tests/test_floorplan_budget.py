@@ -35,10 +35,10 @@ import template  # noqa: E402
 #: which is drawn, is 39.1 um2, and had no row. Both are now read as the
 #: written GDS's bounding box, which is the only figure a floorplan question
 #: can use.
-UTILISATION = 1.009
+UTILISATION = 0.985
 
 
-def test_the_analog_half_no_longer_holds_the_blocks_now_drawn():
+def test_the_analog_half_holds_the_blocks_now_drawn_again():
     """The statement the per-block checks could not make.
 
     Not a prediction and not a budget: the sum of **six** measured bounding
@@ -54,9 +54,23 @@ def test_the_analog_half_no_longer_holds_the_blocks_now_drawn():
 
     What moved is not a block growing unnoticed, which is what this file
     exists to catch. The DAC switches were `None` in the ledger while they
-    had no layout and are 20,353.5 um2 now that they do, which is the row
+    had no layout and are 19,093.1 um2 now that they do, which is the row
     arriving rather than creeping. The next test says what that figure was
     estimated at and by how much the estimate was wrong.
+
+    **Inverted a third time, and the block that shrank is the DAC**: its pfet
+    switch rows now sit under one guard ring instead of two, which is 3.950 um
+    off its height and 1,260.4 um2 off the total -- 20,353.5 to 19,093.1.
+    100.9% -> 98.5%. The note the previous version left is honoured here in
+    the same terms it asked for.
+
+    **What this does NOT say is that the half closes.** Area is a lower bound
+    no packing can beat, so clearing it is necessary and not sufficient: the
+    band reasoning in CLAUDE.md's open finding charges guard-ring clearance
+    between rows and arrives at 66.510 um, which still binds, and no legal
+    placement of the six blocks has been demonstrated at any split. Quoting
+    this percentage as a fit would be the necessary-against-sufficient error
+    this project has already made once with the array's per-layer occupancy.
     """
     assert floorplan.utilisation() == pytest.approx(UTILISATION, abs=0.001), (
         f"the analog half is at {floorplan.utilisation():.3f} of its strip against a "
@@ -64,10 +78,9 @@ def test_the_analog_half_no_longer_holds_the_blocks_now_drawn():
         "if one grew, it grew without anything noticing, which is the whole reason "
         "this file exists"
     )
-    assert floorplan.utilisation() > 1.0, (
-        "the half fits again. That is good news and this gate now reads as a "
-        "problem, so invert it and record which block shrank -- the same note "
-        "the previous version of this test left, honoured once already"
+    assert floorplan.utilisation() < 1.0, (
+        "the half is over its strip again. Record which block grew -- the same "
+        "note this test has now left in both directions three times"
     )
 
 
@@ -76,22 +89,29 @@ def test_the_split_the_area_alone_would_need():
 
     Area is a lower bound no packing can beat, so this is the first thing any
     floorplan scheme has to clear and the cheapest to check. The drawn blocks
-    need 157.132 um of strip height, which leaves **68.628 um** for the
-    digital half against a declared 70.00 -- short by 1.372 um.
+    need 153.368 um of strip height, which leaves **72.392 um** for the
+    digital half against a declared 70.00 -- clear by 2.392 um.
+
+    It was short by 1.372 um until the DAC's pfet switch rows went under one
+    guard ring. So the declared split clears the area bound, and the sign of
+    this test flips with it: what it guards now is the margin going away
+    again rather than arriving.
 
     It is deliberately a weaker bound than the band reasoning in CLAUDE.md's
     open finding, which charges guard-ring clearance between rows and arrives
     at 66.510 um. A scheme has to satisfy both and the band figure is the one
     that binds; this one is here because it needs no placement argument at
     all, so it cannot be wrong about the packing the way an inferred band can.
+    **Clearing the weaker bound is not closing the half** -- the band figure
+    is 3.49 um under the declared split and nothing has moved it.
     """
     die_width, die_height = template.die_area()
     need = floorplan.drawn_area() / die_width
-    assert need == pytest.approx(157.132, abs=0.01)
-    assert die_height - need == pytest.approx(68.628, abs=0.01)
-    assert die_height - need < template.DIGITAL_HEIGHT, (
-        "the declared split now clears the area bound, so this test has "
-        "stopped measuring anything -- say which block shrank"
+    assert need == pytest.approx(153.368, abs=0.01)
+    assert die_height - need == pytest.approx(72.392, abs=0.01)
+    assert die_height - need > template.DIGITAL_HEIGHT, (
+        "the declared split no longer clears even the area bound, which is "
+        "the weakest of the three -- say which block grew"
     )
     # The control: the bound is a real function of the blocks and not a
     # constant, so a strip with nothing in it must clear any split.
@@ -118,9 +138,14 @@ def test_both_borrowed_estimates_were_low_against_the_drawn_block():
     reading is "somewhere in here, and nothing says it fits until it is
     drawn", not the midpoint and not the lower figure.
 
-    Drawn, it is **outside the range entirely**: 20,353.5 um2 against 10,699
-    to 16,718, so the optimistic metric was out by 1.90x and even the
-    pessimistic one by 1.22x. The caution was right and this is its size.
+    Drawn, it is **outside the range entirely**: 19,093.1 um2 against 10,699
+    to 16,718, so the optimistic metric was out by 1.78x and even the
+    pessimistic one by 1.14x. The caution was right and this is its size.
+
+    The ratios were 1.90x and 1.22x against a 20,353.5 um2 block, before the
+    pfet switch rows went under one guard ring. The block came down 1,260.4
+    um2 and the estimates did not move, which is the point of keeping them:
+    the gap narrowing is a real redraw and not a better guess.
 
     Kept rather than deleted because it is the measured verdict on borrowing a
     density from another block, which `test_no_blocks_density_transfers_to_
@@ -135,8 +160,8 @@ def test_both_borrowed_estimates_were_low_against_the_drawn_block():
         "estimate. If a redraw brought it under, say so here -- the finding is "
         "that a borrowed density underestimated, and it would have stopped being true"
     )
-    assert dac.area / high == pytest.approx(1.22, abs=0.01)
-    assert dac.area / low == pytest.approx(1.90, abs=0.01)
+    assert dac.area / high == pytest.approx(1.14, abs=0.01)
+    assert dac.area / low == pytest.approx(1.78, abs=0.01)
 
 
 def test_no_block_is_carrying_an_unallocated_budget_as_though_it_were_allocated():

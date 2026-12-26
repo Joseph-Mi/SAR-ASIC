@@ -94,9 +94,16 @@ BLOCKS: tuple[Block, ...] = (
     # Leaving it None also left the figure unchecked, because the test that
     # reads a footprint back out of the GDS skips a row without one. It had
     # gone stale at 315.175 um against a block that measures 319.070.
+    #
+    # 63.785 until the pfet switch rows were put under one guard ring: the
+    # allowance a shared pair stops paying twice, less the 1.060 um their
+    # rails still need between them, is 3.950 um off the height. The nfet
+    # pair could share too and does not -- the gap a ring gives back is also
+    # a metal4 routing channel, and sharing both takes the ladder's three
+    # channels from 6, 6, 8 tracks to 2, 6, 2 where 13 nets want one.
     Block(
         "dac_switches",
-        (319.070, 63.785),
+        (319.070, 59.835),
         "build/layout/dac_switches.gds bounding box; make dac-switch-layout",
     ),
 )

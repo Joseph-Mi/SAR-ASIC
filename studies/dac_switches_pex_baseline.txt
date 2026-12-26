@@ -1,35 +1,35 @@
 DAC switches -- extracted capacitance, by net and by pair
 
-capacitors                    1124
-total                  2255.189 fF
-worst_net               195.039 fF   b9
-worst_pair               58.305 fF   b9 <-> vref
+capacitors                    1127
+total                  2248.681 fF
+worst_net               193.720 fF   b9
+worst_pair               59.827 fF   b9 <-> vref
 
 control -- the rails, excluded from both figures above. A table
 that leaves something out has to show what it left out, or an
 exclusion cannot be told from an instrument blind to large numbers.
-vdd <-> vss             736.570 fF
+vdd <-> vss             758.850 fF
 
 the ten largest signal nets (fF)
-  b9                       195.039
-  vref                     177.276
-  tnd0p/G                  148.920
-  b8                        93.371
-  dp9_7/G                   83.078
-  dn4/G                     82.531
-  dp5/G                     75.744
-  dn5/G                     71.556
-  tp60p/G                   63.608
-  dn9_7/G                   63.425
+  b9                       193.720
+  vref                     179.238
+  tnd0p/G                  149.000
+  b8                        94.025
+  dp5/G                     81.462
+  dp9_7/G                   80.368
+  dn4/G                     78.881
+  dn5/G                     72.048
+  tp60p/G                   64.601
+  dn9_7/G                   63.122
 
 the ten largest signal pairs (fF)
-  b9              vref                58.305
-  b8              vref                28.232
-  dn4/G           dn5/G               25.449
-  b9              dp9_7/G             20.259
-  dn2/G           tnd0p/G             20.250
+  b9              vref                59.827
+  b8              vref                31.148
+  dn5/G           dp5/G               24.929
+  dn4/G           dp3/G               24.065
+  b9              dp9_7/G             20.793
   dnd/G           dp4/G               19.452
-  dp9_7/G         vref                19.403
-  b9              dn9_7/G             19.321
-  dn4/G           dp5/G               18.654
-  bn6p/D          tnd0p/G             18.590
+  dp9_7/G         vref                19.435
+  b9              dn9_7/G             19.323
+  dn4/G           dp5/G               18.679
+  bn6p/D          tnd0p/G             18.580
