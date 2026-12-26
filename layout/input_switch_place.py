@@ -77,7 +77,7 @@ MAX_FINGERS = 64
 #: strip's own 334.88 um: the array takes about 97 of that and the block
 #: has to leave room beside it, and a block three times as wide as it is
 #: tall is as awkward to route into as the sliver it replaced.
-ROW_WIDTH = 120.0
+ROW_WIDTH = 130.0
 
 
 def fold(devices, max_fingers: int = MAX_FINGERS) -> tuple:

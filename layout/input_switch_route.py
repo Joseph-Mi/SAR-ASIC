@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import math
 
+import rings
 import sky130
 from array_bottom import rectangle as _rectangle
 
@@ -605,35 +606,63 @@ BULK_NETS = {"n": "vss", "p": "vdd"}
 BULK_FREEDOM = 0.1
 
 
-def bulk_spans(placed, ringed) -> dict:
+def ring_stacks(placed, ringed) -> list:
+    """The rows of each flavour, bottom first: rings that are one net."""
+    stacks: dict[str, list[str]] = {}
+    for row in rows_of(placed):
+        stacks.setdefault(row[0], []).append(row)
+    return [sorted(s, key=lambda r: ringed[r]["centre"][0][1]) for s in stacks.values()]
+
+
+def bulk_spans(placed, ringed, stacked: bool = False) -> dict:
     """Where each ring's riser may sit: on its own right-hand segment.
 
-    The right-hand one because the left is where the `vs` spine runs, and
+    With `stacked`, one riser a flavour, on its topmost ring. The rings of one
+    flavour are one net, so `tie_bulk` joins them on metal1 in the gap between
+    rows, which costs no metal3 column. One riser a ring does cost one, and an
+    nfet and a pfet row ending at nearly the same x then ask for two columns
+    0.035 um apart on different nets -- which no assignment order can satisfy.
+
+    The right-hand side because the left is where the `vs` spine runs, and
     a metal2 landing there would sit a tenth of a micrometre from it --
     which is a short between the source of every switch and the body of
     half of them.
     """
     spans = {}
-    for row in sorted(rows_of(placed)):
+    if stacked:
+        rows = [stack[-1] for stack in ring_stacks(placed, ringed)]
+    else:
+        rows = sorted(rows_of(placed))
+    for row in rows:
         (_, _), (x1, _) = ringed[row]["centre"]
         spans[("bulk", row)] = (x1 - BULK_FREEDOM, x1 + BULK_FREEDOM, BULK_NETS[row[0]])
     return spans
 
 
-def tie_bulk(top, placed, ringed, columns, lanes, rectangle=_rectangle):
+def tie_bulk(top, placed, ringed, columns, lanes, rectangle=_rectangle, stacked=False):
     """Take each ring up to its rail.
 
-    One tap a ring, on the ring's own metal1, then the same climb every
-    other net makes. Twelve rings become two nets.
-
-    The climb is written from the ring outward for the reason
+    With `stacked`, ring to ring is a metal1 strap across the gap between rows, at the right
+    side of whichever of the two is narrower, so it lands on both, and only the
+    topmost ring of each flavour climbs. The climb
+    is one tap on the ring's own metal1, then the same climb every other net
+    makes. It is written from the ring outward for the reason
     `route_drains` gives: a lane in a channel can sit below the ring that
     feeds it.
     """
+    strap = rings.PSUB.strap_width / 2
+    for stack in ring_stacks(placed, ringed) if stacked else []:
+        for lower, upper in zip(stack, stack[1:], strict=False):
+            (_, _), (xa, ya) = ringed[lower]["centre"]
+            (_, yb), (xb, _) = ringed[upper]["centre"]
+            if ringed[lower]["centre"] == ringed[upper]["centre"]:
+                continue
+            x = min(xa, xb)
+            rectangle(top, (x - strap, ya), (x + strap, yb), sky130.METAL1_GDS)
     v1, v2, v3 = sky130.VIA1_SIDE / 2, sky130.VIA2_SIDE / 2, sky130.VIA3_SIDE / 2
     half_r, half_b = RISER_WIDTH / 2, BUS_WIDTH / 2
     drawn = {}
-    for row in sorted(rows_of(placed)):
+    for _, row in sorted(bulk_spans(placed, ringed, stacked)):
         (_, y0), (_, y1) = ringed[row]["centre"]
         x = columns[("bulk", row)]
         y = (y0 + y1) / 2

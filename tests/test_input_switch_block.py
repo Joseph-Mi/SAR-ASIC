@@ -147,6 +147,14 @@ def test_folding_narrows_the_block_on_the_real_geometry(modules, real):
     Unfolded the rows still wrap inside the strip -- the widest cell is
     246 um against 334.88 -- so the claim is the block's width and the
     worst cell's shape, not whether it fits.
+
+    **And the quantity is the row cap, not a halving.** This asserted
+    `narrow < wide / 2` for as long as `ROW_WIDTH` was 120, where the
+    packed width came out 105.73 against a half-width of 123.2 -- so it
+    passed on a margin that belonged to the cap rather than to the fold.
+    At 130 the same geometry packs to 129.38 and the assertion fails while
+    the fold works exactly as before. What folding does is bring the block
+    under whatever cap it is given; how far under is the cap's doing.
     """
     _, _, comparator_layout, place, _ = modules
     work = ROOT / "build" / "insw-test"
@@ -160,5 +168,9 @@ def test_folding_narrows_the_block_on_the_real_geometry(modules, real):
 
     wide, loose = packed(real)
     narrow, tight = packed(place.fold(real))
-    assert narrow < wide / 2, f"{wide:.1f} um became {narrow:.1f}, not the halving"
+    assert narrow <= place.ROW_WIDTH < wide, (
+        f"{wide:.1f} um became {narrow:.1f}, against a row cap of "
+        f"{place.ROW_WIDTH:.1f} -- the fold's job is to bring the block under "
+        "the cap, and the cap is what decides the width"
+    )
     assert tight < loose / 5, f"worst cell {tight:.1f}:1 against {loose:.1f}:1"
