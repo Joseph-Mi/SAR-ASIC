@@ -2843,14 +2843,53 @@ Delete each one when it is fixed.
   42 via3 cuts to bring 20 mA down off met4, at 0.48 mA a cut, which is the
   usual way a compliant width still fails.
 
-  What is open is only the drawing: three stripes at the minimum or one at
-  2.94 um, where they sit, and whether the analog half wants its own pair --
-  M9's, with the numbers now in hand rather than to be derived under
-  deadline. The laws are `model/pdn.py`, their four feed factors checked
+  The laws are `model/pdn.py`, their four feed factors checked
   against a solved ladder rather than asserted, and the process figures are
   read by `sky130.conductor()` from the LEF, whose unit is established rather
   than assumed: it says `RPERSQ 0.056` where Magic says `resist
   (allm4)/metal4 56`, and the two agree across all three corners.
+
+  **Where they sit is decided now, and asking that question found a blocker
+  this finding had not reached.** The stripes run *through* the analog strip,
+  because the platform's script paints them from y 5 to 220.76 over a tile
+  225.76 tall -- and the strip had **no met4 corridor at all** at the 2.0 um
+  that script draws, in any candidate placement. A stripe painted over
+  existing met4 merges with it into one legal polygon, a short to a supply,
+  and all five decks call that clean. So this finding was pricing the width
+  of a wire that could not have been drawn.
+
+  Opened at x 190.80 .. 198.14, which holds both stripes at 2.94 um, by
+  cutting the DAC's met4 lanes and carrying them underneath
+  (`layout/stripe_lanes.py`; stripes at x 191.0 and 195.0). Unchanged block
+  size, DRC clean on five decks, LVS matching uniquely, +0.23% on the DAC's
+  parasitics. `make tile-stripes` measures it and
+  `tests/test_stripe_lane.py` gates it.
+
+  **Three readings that were wrong, and all three were of the same kind --
+  a figure correct for the layer it came from and wrong for the one it was
+  read into**, which is this file's most repeated error shape:
+
+  * `POWER_STRIPES { VDPWR 1um  VGND 4um }` is net name and **x position**.
+    The width is a separate `POWER_STRIPE_WIDTH`, set to 2um. Read as a
+    width, 1 um says a lane narrower than the stripe the platform paints;
+    read as fixed positions, it sends a project to clear the tile's left
+    edge, where this one has both the array and the DAC. The positions are
+    the project's to choose and the comment says so.
+  * The specification's inset is 10 um; the script hard-codes **5**. Every
+    corridor measured against the bound was optimistic at both ends.
+  * The array's met4 was read as a 182 x 82 um **plane** and is a **comb** --
+    a spine plus one bar per row, about 12% of that box, stopping at x 189.97
+    inside a block 199.170 wide. So the expensive option this created, a slot
+    through the top plate with a supply over the array against DD-13, was
+    never necessary: the window was already free. Measured anyway, for the
+    record -- a slot costs DNL -0.129 against -0.101 and folds nothing, and
+    its real price is 3.62 fF of supply coupling onto the floating node that
+    no linearity gate would see. The lane costs 0.00 fF by the same
+    extraction, which is what makes that zero a measurement.
+
+  What is still open is whether the analog half wants its own pair, and how
+  the digital macro's straps join these two -- its own are at x about 22 and
+  175, so its grid needs re-pitching or bridging. M9's.
 
 - **The clock the board is asked for is undecided**, and `info.yaml` carries
   the platform's zero placeholder until it is. The settling law fixes how

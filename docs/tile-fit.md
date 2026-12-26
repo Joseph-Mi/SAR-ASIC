@@ -293,11 +293,37 @@ comparator and phase generator, so its outputs cross both.
 Nothing exists. Six islands.
 
 - [ ] The net list that crosses block boundaries, counted from the sheets
-      (`xschem/sar_analog.sch` is the authority, held to `sim/analog.py`)
+      (`xschem/sar_analog.sch` is the authority, held to `sim/analog.py`).
+      Partly counted: the input and DAC switches share **11** nets, not 10
+      (b0..b9 plus the dummy `bd`), and the array is on all 11. Also found
+      that `vin` reaches the input switches only through the forced-input
+      mux, which **is not drawn** -- three B-sources in `sim/analog.py`, no
+      transistors, no area, and DFT mode 4 is what every field calibration
+      in the record depends on
 - [ ] Which layers are free for it, measured per region rather than assumed
 - [ ] Drawn, then DRC and LVS at tile scope -- **a short is not a DRC error**
       (overlapping metal merges into one polygon), so the gate is the decks
       *and* an extraction's net count, as M7 learned
+- [x] **The supply stripes have a lane.** Done, and it was a blocker nobody
+      had checked: the platform paints vertical met4 stripes spanning the
+      tile, and the analog strip had **no corridor at all** at the 2.0 um its
+      script draws. A stripe there would have merged with existing met4 into
+      one legal polygon -- a short to a supply that all five decks call
+      clean. Now x 190.80..198.14 holds both at the 2.94 um electromigration
+      width, at an unchanged DAC size, clean DRC and LVS, and +0.23% on the
+      DAC's parasitics. `make tile-stripes`, gated by
+      `tests/test_stripe_lane.py`.
+      Three things it taught. **We choose the positions**: `POWER_STRIPES
+      { VDPWR 1um  VGND 4um }` is net and *x position*, the width is a
+      separate value, and the local record had been read as a width -- which
+      would have had this project clearing a lane too narrow for the stripe
+      the platform actually paints. **The script draws further than the
+      specification requires**, y 5 to 220.76 against the 10 um rule, so the
+      instrument was optimistic at both ends of every lane it reported until
+      it read the script. And **the array never needed slotting**: its met4
+      is a comb stopping at x 189.97 inside a block 199.170 wide, and it
+      shields nothing from above, so the expensive option was never on the
+      table -- the bounding box had been read as a plane
 
 ### 5. Signoff gaps nobody has run
 
