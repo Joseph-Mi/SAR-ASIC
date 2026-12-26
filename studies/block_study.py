@@ -153,9 +153,18 @@ GENERATOR_SOURCES: tuple[str, ...] = (
     "layout/array_place.py",
     "layout/array_bottom.py",
     "layout/array_gds.py",
-    "model/mismatch.py",
     "reference/plates.py",
 )
+
+#: `model/mismatch.py` is deliberately **not** in that list, and leaving it in
+#: was a real defect for one commit. This sweep overrides the permutation --
+#: `draw` rebinds `array_place.block_interleaved` to the block under test --
+#: so `PLACEMENT_BLOCK` cannot change a single row here. What it changes is
+#: which row the gate *reads*, and that selection is live rather than
+#: committed. Digesting it anyway made the sweep look stale whenever the
+#: constant moved, which is twenty minutes of rebuild to alter one header
+#: line, and a guard that fires on changes it is not watching is a guard
+#: people learn to re-run without reading.
 
 
 def generator_digest() -> str:

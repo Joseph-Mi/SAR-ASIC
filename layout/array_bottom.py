@@ -116,8 +116,8 @@ def route_dummy_tie(top, drawn: Placement) -> None:
     width at one y merge rather than violate a spacing. It was built and
     extracted before it was believed.
 
-    So the tie borrows a free *reserved* lane: the branches take ranks
-    0..k-1, leaving lane k. Nothing about the pitch guarantees that lane
+    So the tie borrows a free *reserved* lane: the lowest one `lane_ranks`
+    gave to no branch of that row. Nothing about the pitch guarantees that lane
     exists, so it is checked rather than assumed: `lane_ranks` refuses the
     placement and this function refuses the row.
     """
@@ -177,18 +177,16 @@ def route_dummy_tie(top, drawn: Placement) -> None:
         and 0 < unit.column < drawn.columns - 1
         and 0 < unit.row < drawn.rows - 1
     ]
+    ranks = lane_ranks(drawn)
     by_row: dict[int, list] = {}
     for unit in interior:
         by_row.setdefault(unit.row, []).append(unit)
     for row, filler in by_row.items():
         edge = next(u for u in rows[row] if u.column == drawn.columns - 1)
         used = {u.branch for u in rows[row] if u.slot is not None}
-        # The branches take ranks 0..len(used)-1, so the first free lane is
-        # exactly len(used). `next` over a range used to supply this and would
-        # fall through to StopIteration -- or worse, with the old global
-        # indexing, silently pick a lane the row's own pitch does not reserve.
-        free = len(used)
-        if free >= drawn.lanes:
+        taken = {ranks[(row, branch)] for branch in used}
+        free = next((n for n in range(drawn.lanes) if n not in taken), None)
+        if free is None:
             raise ValueError(
                 f"row {row} holds {len(used)} branches and has no free lane "
                 f"for its dummy tie among the {drawn.lanes} reserved; a tie on "
@@ -243,7 +241,7 @@ def route_bottom(top, drawn: Placement) -> None:
     trunks = {}
     ranks = lane_ranks(drawn)
     for (row, branch), units in channels.items():
-        # The lane is the branch's rank within this row, so a row draws only
+        # The lane follows the branch's rank within this row, so a row draws only
         # as many tracks as it holds branches. The trunk below is still indexed
         # by the branch number, because a trunk is per branch for the whole
         # array and every branch needs one of its own.

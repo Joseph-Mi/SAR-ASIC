@@ -408,8 +408,45 @@ load the DAC drivers charge halves, 3298 fF to 1722 fF, so settling
 improves rather than paying. Drawn and extracted, the array reads DNL
 -0.268 / +0.227 LSB and INL -0.315 / +0.328, with no code missing.
 
-**The lesson is about the order the two terms became knowable, not about
-either answer.** The gradient is closed-form, so it could be settled at M1
+**A third term was invisible to both, and it folded a code.** Everything
+above weighs the gradient and the trunk routing, and both are about *which
+plate* a branch owns. Neither can see **which metal1 lane inside a row** a
+branch's trunk is drawn on -- and that is a linearity term too, because a
+row's eight lanes span +-1.785 um about the plate centre while the bottom
+plate's own metal3 covers only +-1.14. The outer lanes are therefore
+unshielded from the top plate and the inner ones are not: a b9 row segment
+reads 187.06 fF on lane 3 and 187.55 on lane 7, and a one-unit b4 segment
+goes 6.346 fF to 6.667.
+
+Lanes were packed from lane 0 upward by rank within the row, which puts the
+light branches on the exposed outer lanes and keeps the MSB -- which ranks
+last -- under the plate. `p_k / 2^k` then ran 0.365 fF/unit at b9 against
+0.399 at b7, the MSB step came out 0.701 LSB short while b0..b8 were 0.715
+LSB over in total, and **the array folded a code**: DNL -1.416 with
+`PLACEMENT_BLOCK` = 16, where the same placement had measured -0.268.
+
+`FIRST_LANE` = 3 is the fix, and it is a one-line change that starts each
+row's block of ranks under the bottom plate instead of at the row's edge.
+Measured by extraction, worst DNL against first lane: 0 gives -1.416, 1
+gives -0.907, 2 gives -0.307, **3 gives -0.101 with INL 0.178 p-p and no
+code folded**. Lanes 4 and 5 reach a similar worst DNL with large positive
+error instead. So the array is now better than it has ever measured --
+-0.101 against the -0.112 of the routing this replaced and the -0.268 of
+the figure this file carried for a month -- at an unchanged 199.170 x
+93.640 um footprint.
+
+**And the chunk size was nearly changed instead, which would have worked
+and been wrong.** On the broken routing, `s*` recomputed over the whole
+sweep put its maximum at B=64, which folds no code -- so DD-17's own figure
+of merit, applied correctly to the layout as drawn, selected a different
+answer. It would have bought monotonicity by giving up three quarters of
+the gradient margin the decision exists to buy (`s*` 0.0255 against 0.106),
+to compensate for a defect one lane index away. **A figure of merit
+evaluated on a broken instance recommends working around the breakage**,
+and it reads exactly like a measurement.
+
+**The lesson is about the order the three terms became knowable, not about
+any of the answers.** The gradient is closed-form, so it could be settled at M1
 from arithmetic alone, and it was. Routing is geometry, so it could not be
 settled until M6 drew it -- and sky130 ships **no spatial model whatever**
 (zero files in `libs.tech/` mention a gradient, a systematic or an

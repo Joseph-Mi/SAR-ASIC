@@ -1,35 +1,35 @@
 capacitor array -- extracted capacitance, by net and by pair
 
 capacitors                      58
-total                  1824.512 fF
-worst_net               979.264 fF   b9
-worst_pair              351.920 fF   b8 <-> b9
+total                  1788.634 fF
+worst_net               973.801 fF   b9
+worst_pair              354.780 fF   b8 <-> b9
 
 control -- the rails, excluded from both figures above. A table
 that leaves something out has to show what it left out, or an
 exclusion cannot be told from an instrument blind to large numbers.
-b9 <-> vss              257.480 fF
+b9 <-> vss              257.560 fF
 
 the ten largest signal nets (fF)
-  b9                       979.264
-  b8                       739.210
-  b7                       416.981
-  top                      387.720
-  b6                       170.710
-  b5                        80.702
-  b4                        68.136
-  b2                        43.285
-  b1                        43.195
-  b3                        42.795
+  b9                       973.801
+  b8                       727.249
+  b7                       407.220
+  top                      375.969
+  b6                       161.747
+  b5                        75.119
+  b4                        64.643
+  b2                        44.329
+  b3                        44.267
+  b1                        43.900
 
 the ten largest signal pairs (fF)
-  b8              b9                 351.920
-  b9              top                187.110
-  b8              top                 98.645
-  b7              b8                  96.089
-  b7              b9                  94.878
-  b7              top                 51.101
-  b6              b9                  44.746
-  b6              b8                  35.156
-  b6              top                 25.335
-  b5              b9                  21.649
+  b8              b9                 354.780
+  b9              top                187.680
+  b7              b8                  95.895
+  b8              top                 93.724
+  b7              b9                  90.531
+  b7              top                 47.017
+  b6              b9                  41.748
+  b6              b8                  34.887
+  b6              top                 23.360
+  b5              b9                  19.873
