@@ -40,9 +40,9 @@ from __future__ import annotations
 
 import collections
 import itertools
-import math
 
 import input_switch_route as wire
+import rings
 import sky130
 from array_bottom import rectangle as _rectangle
 
@@ -215,14 +215,28 @@ def ladder_gate_spans(placed, sizes, nets, ringed) -> dict:
     The window is the gap less one `escape_margin()` each side, which clears
     the neighbouring cells' metal1 bars and metal2 rails. Metal3 is not
     charged here and `escape_margin` says why.
+
+    **The last branch gets the freedom its channel was reserved for, and
+    for three runs it got a point instead.** `GATE_CHANNEL` is a via2
+    landing plus a `METAL2_SPACING` each side plus `GATE_FREEDOM` -- the
+    freedom is a *term* in the width `input_switch_guard.add_rings` was
+    asked to keep clear -- and `input_switch_route.gate_spans`, the same
+    arithmetic for the block that constant was written for, hands out
+    `gate_x` plus or minus half of it. This handed out `gate_x` exactly, so
+    four of the twenty-one risers had no alternative column at all while
+    2.040 um of room stood reserved beside them. They are the four that had
+    to cross the logic and could not: the block does not route with a point
+    here and does with the window, which is the measurement that says the
+    freedom is not decoration.
     """
     spans = {}
+    half_channel = wire.GATE_FREEDOM / 2
     for row, groups in branches_of(placed, sizes, nets).items():
         channel = ringed[row]["gate_x"]
         for index, (net, _left, right) in enumerate(groups):
             last = index == len(groups) - 1
             if last:
-                lo = hi = channel
+                lo, hi = channel - half_channel, channel + half_channel
             else:
                 lo, hi = right, groups[index + 1][1]
                 margin = escape_margin()
@@ -238,10 +252,221 @@ def ladder_gate_spans(placed, sizes, nets, ringed) -> dict:
     return spans
 
 
+def riser_top(channel) -> float:
+    """How high a metal3 riser must reach to serve any track of `channel`.
+
+    A lane may be given any track the channel holds -- `assign_lanes` is
+    free to choose, and it chooses by riser length -- so a riser that is
+    to be met by a lane in this channel has to reach the *highest* track
+    it could be given, plus the enclosure a via3 wants on the metal3 under
+    it. Anything shorter is a riser that is clean until the lane lands
+    above its end, which `join_in_channels` would then refuse.
+    """
+    heights = track_heights(channel, channel_capacity(channel))
+    return heights[-1] + sky130.VIA3_SIDE / 2 + sky130.VIA3_METAL3_ENCLOSURE_CORNER
+
+
+def gate_reach(columns, boxes, rails, lowest: int, bottom: float) -> dict:
+    """How high each ladder gate riser's own column lets it climb.
+
+    **The seam's twenty-one risers are the only metal3 in this block that
+    has to cross the logic, and how far each can cross is a property of the
+    column it was given rather than of the scheme.** A riser climbing to
+    channel `c` passes every logic pad below `riser_top(rails[c])`, so the
+    answer is the largest `c` whose bar clears them -- measured with
+    `phase_gen_route._clear`, the same check the logic's own risers are
+    seated by, so the two halves agree about what "clear" means.
+
+    `lowest` is the first channel a logic pad can reach, the seam channel
+    between the two halves: below it a lane is of no use to the logic and
+    the net would be left disconnected, so that is the floor and a column
+    that cannot even reach it is refused by name.
+
+    Measured on this block: eighteen of the twenty-one clear every pad in
+    the block and three -- `gate_n3`, `gate_p3`, `gate_p7` -- stop one
+    channel short, which is what `stitch_windows` then has to carry.
+    """
+    import phase_gen_route as sheet
+
+    half = wire.RISER_REACH
+    out = {}
+    for net in sorted(columns):
+        x = columns[net]
+        best = None
+        for channel in range(len(rails) - 1, lowest - 1, -1):
+            bar = (x - half, x + half, bottom, riser_top(rails[channel]))
+            if sheet._clear(bar, boxes, sky130.METAL3_SPACING, net):
+                best = channel
+                break
+        if best is None:
+            raise SystemExit(
+                f"{net}'s ladder gate riser at x {x:.3f} cannot climb clear of the "
+                f"logic's pads as far as channel {lowest}, the lowest one a logic "
+                "pad can reach, so the seam has nowhere to meet"
+            )
+        out[net] = best
+    return out
+
+
+def seam_targets(boxes, nets, bands) -> dict:
+    """The lowest channel each seam net's logic pads can be seated in.
+
+    A pad in band `b` reaches the gap below it and the gap above it and no
+    further (`seat_options`), so the lowest lane a net can be given is one
+    below its lowest pad's band -- and that is how far up the ladder's riser
+    has to climb if the seam is to cost a via and nothing else.
+
+    It is a *floor* and not the answer: a riser that gets higher is better,
+    because then more of the net's lanes are on it, and `gate_reach` is what
+    says how high the column it was actually given goes. This is what the
+    column search is charged against, so that a riser is not seated against
+    pads it was never going to pass.
+    """
+    out: dict[str, int] = {}
+    for box in boxes:
+        if box[0] not in nets:
+            continue
+        want = band_of((box[3] + box[4]) / 2, bands) - 1
+        out[box[0]] = min(out.get(box[0], want), want)
+    return out
+
+
+def gate_columns(spans, bars, pads, drawn, rails, targets) -> dict:
+    """Seat the seam's risers, each charged only the metal its climb passes.
+
+    **`input_switch_route.assign_columns` cannot do this, for the two
+    reasons `assign_riser_columns` already gives about the logic's own
+    pads.** It knows nothing about *height*, which is right for a block
+    where every riser climbs above everything and wrong here: a gate riser
+    stopping in channel 3 passes one band of logic pads and one going to
+    channel 6 passes four, so charging every riser for every pad is what
+    left five of the twenty-one with no column at all. And its candidates
+    advance half a pitch at a time, which over a 1.36 um window is five
+    offers against the 273 the manufacturing grid holds -- `gate_p6` has a
+    clear column and that walk did not find it.
+
+    So the ledger is the rectangle and the grid is the process', exactly as
+    for the logic's risers: a candidate is taken if the bar from its row's
+    gate strap up to `riser_top` of its target clears every pad that reaches
+    below that top, every shape the ladder has already drawn, and every
+    riser seated before it. Outward from the middle of its window, so a
+    window gives up its edges last -- the edges are where a neighbouring
+    branch's landing has the least room.
+
+    **And it is a search and not a walk, because nine of the twenty-one
+    windows overlap another.** The two rows of each flavour hold the
+    branches in the same order, so a branch's nfet escape gap and its pfet
+    one sit within a micrometre of each other and the two risers climb past
+    each other the whole way -- different nets, so they want
+    `METAL3_SPACING` and cannot merge. Seated one at a time from the middle
+    of each window outward, `gate_n6` took 77.765 and `gate_p6`, whose
+    window is 77.855..79.215, had its remaining 78.435 upward taken by
+    `bit_n1` and `cnv_n`: 76 columns clear of every pad and not one clear of
+    its neighbour as well. So the risers are enumerated against the static
+    metal first -- the pads and the rails with no column to spare -- and
+    then fitted to each other by backtracking, fewest candidates first,
+    which is the same "least freedom first" rule `assign_columns` states,
+    measured against the obstacles rather than guessed from the window's
+    width.
+    """
+    import phase_gen_route as sheet
+
+    # `RISER_REACH` and not half the riser's width, which is 0.005 um
+    # narrower: the via3 landing that `join_in_channels` puts on this riser
+    # where the seam meets it is the wider shape, and that constant exists
+    # because this exact five-thousandth was reported by the deck once
+    # already. Charged here and drawn to match in `reach_ladder_gates`, so
+    # the shape the search cleared is the shape that appears.
+    half = wire.RISER_REACH
+    step = sky130.LAYOUT_GRID
+    options = {}
+    for key, (lo, hi, net) in spans.items():
+        top = riser_top(rails[targets[net]])
+        bottom = bars[key[1]] - half
+        charged = list(drawn) + [box for box in pads if box[3] < top + sky130.METAL3_SPACING]
+        options[key] = [
+            (x, (net, x - half, x + half, bottom, top))
+            for x in _grid_outward(lo, hi, step)
+            if sheet._clear((x - half, x + half, bottom, top), charged, sky130.METAL3_SPACING, net)
+        ]
+        if not options[key]:
+            raise SystemExit(
+                f"{net}'s gate riser found no metal3 column in {lo:.3f}..{hi:.3f} "
+                f"to climb from y {bottom:.3f} to {top:.3f}, which is channel "
+                f"{targets[net]}, the lowest its own logic pads can reach: "
+                f"{len(charged)} shapes are in the way"
+            )
+    order = sorted(options, key=lambda k: (len(options[k]), k))
+    standing: list = []
+    out: dict = {}
+
+    def seat(depth: int) -> bool:
+        if depth == len(order):
+            return True
+        key = order[depth]
+        for x, bar in options[key]:
+            if not sheet._clear(bar[1:], standing, sky130.METAL3_SPACING, bar[0]):
+                continue
+            standing.append(bar)
+            out[key] = x
+            if seat(depth + 1):
+                return True
+            standing.pop()
+            del out[key]
+        return False
+
+    if not seat(0):
+        raise SystemExit(
+            "the seam's risers cannot be fitted to each other: "
+            + ", ".join(f"{key[2]} has {len(options[key])}" for key in order[:6])
+            + " clear columns, and no choice among them leaves every riser one"
+        )
+    return out
+
+
+def _grid_outward(lo: float, hi: float, step: float):
+    """Columns on the manufacturing grid inside `lo..hi`, middle outward."""
+    middle = (lo + hi) / 2
+    count = int((hi - lo) / 2 / step)
+    for offset in range(count + 1):
+        reach = offset * step
+        for x in sorted({middle - reach, middle + reach}):
+            snapped = round(round(x / step) * step, 4)
+            if lo - 1e-9 <= snapped <= hi + 1e-9:
+                yield snapped
+
+
+def gate_bar_heights(placed, centres, sizes, library) -> dict:
+    """The y each ladder row presents its gate straps at: `{row: y}`.
+
+    Needed twice -- once to draw the bar and once to say where the riser
+    standing on it starts, which `gate_columns` has to know before anything
+    is drawn -- so it is one function rather than the same four lines in
+    both. A row whose devices disagree about either their cell's strap
+    offset or their own height is refused rather than averaged: no single
+    bar could join such a row, and the averaged answer would draw one
+    anyway.
+    """
+    import device_strap
+
+    out = {}
+    for row, names in wire.rows_of(placed).items():
+        if not is_ladder_row(row):
+            continue
+        offsets = {device_strap.gate_strap_offset(library.cells[sizes[n][2]]) for n in names}
+        if len(offsets) != 1:
+            raise ValueError(f"row {row} presents its gates at {sorted(offsets)}")
+        heights = {round(centres[n][1], 6) for n in names}
+        if len(heights) != 1:
+            raise ValueError(f"row {row} is not at one height, so no bar can join it")
+        out[row] = centres[names[0]][1] + offsets.pop()
+    return out
+
+
 def reach_ladder_gates(
-    top, placed, centres, sizes, library, nets, columns, lanes, rectangle=_rectangle
+    top, placed, centres, sizes, library, nets, columns, tops, rectangle=_rectangle
 ):
-    """Take every ladder branch's gate up to its own metal4 lane.
+    """Take every ladder branch's gate up to the channel the seam meets it in.
 
     `input_switch_route.tie_gates` draws one metal1 bar the length of a row,
     which is right when the row is one gate net and is a twenty-one-way short
@@ -253,24 +478,32 @@ def reach_ladder_gates(
 
     Everything above metal1 is `tie_gates`' stack unchanged, because the
     layers and their enclosures do not depend on how far the bar ran.
-    """
-    import device_strap
 
+    **Where it stops is `tops[net]`, and that is the whole seam.** The
+    riser used to climb to a lane of its own above the block, which put
+    all four of the logic's bands and their 388 metal3 pads between it and
+    its lane -- five of the twenty-one then had no clear column anywhere,
+    measured. It stops in a channel now: `gate_reach` says which one each
+    column can get to, `riser_top` how high that channel's tracks reach,
+    and the logic's own lane there lands the via3 on it. So the ladder
+    draws no via3 and no metal4 for a gate net at all, and the stub it
+    used to draw above the block -- one shape per net, connected to the
+    rest of its net only through the logic's lane anyway -- is gone with
+    the crossing.
+    """
     half1 = sky130.via1_landing() / 2
-    v1, v2, v3 = sky130.VIA1_SIDE / 2, sky130.VIA2_SIDE / 2, sky130.VIA3_SIDE / 2
-    half_r = wire.RISER_WIDTH / 2
+    v1, v2 = sky130.VIA1_SIDE / 2, sky130.VIA2_SIDE / 2
+    # The seam's riser is drawn `RISER_REACH` wide and not half a riser's
+    # width, because the landing the logic lands on it is that much wider
+    # and a landing wider than its own riser is a five-thousandth sliver on
+    # each side -- 96 `met3.2` items, and the one shape in the block whose
+    # clearance was charged at one width and drawn at another.
+    half_r = wire.RISER_REACH
     bar = sky130.METAL1_WIDTH_MIN / 2
+    bars = gate_bar_heights(placed, centres, sizes, library)
     drawn: dict[str, list] = {}
     for row, groups in branches_of(placed, sizes, nets).items():
-        names = [n for n in placed if placed[n][0] == row]
-        offsets = {device_strap.gate_strap_offset(library.cells[sizes[n][2]]) for n in names}
-        if len(offsets) != 1:
-            raise ValueError(f"row {row} presents its gates at {sorted(offsets)}")
-        offset = offsets.pop()
-        heights = {round(centres[n][1], 6) for n in names}
-        if len(heights) != 1:
-            raise ValueError(f"row {row} is not at one height, so no bar can join it")
-        y = centres[names[0]][1] + offset
+        y = bars[row]
         for net, left, _right in groups:
             x = columns[("gate", row, net)]
             rectangle(top, (left, y - bar), (x + half1, y + bar), sky130.METAL1_GDS)
@@ -296,46 +529,18 @@ def reach_ladder_gates(
                 rectangle,
             )
             rectangle(top, (x - v2, y - v2), (x + v2, y + v2), sky130.VIA2_GDS)
-            lane_y = lanes[net]
+            # The riser stops in the channel the seam meets it in, and it
+            # carries no via3 and no metal4 of its own: the logic's lane
+            # lands the via on it, which is the whole of `gate_anchors`'
+            # argument, and a stub above the block as well would be a
+            # second shape on the same net doing nothing.
             rectangle(
                 top,
                 (x - half_r, y - half_r),
-                (x + half_r, lane_y + half_r),
+                (x + half_r, tops[net] + half_r),
                 sky130.METAL3_GDS,
             )
-            wire.landing(
-                top,
-                x,
-                lane_y,
-                sky130.VIA3_SIDE,
-                sky130.VIA3_METAL3_ENCLOSURE_CORNER,
-                sky130.VIA3_METAL3_ENCLOSURE,
-                sky130.METAL3_GDS,
-                rectangle,
-            )
-            rectangle(top, (x - v3, lane_y - v3), (x + v3, lane_y + v3), sky130.VIA3_GDS)
-            # The whole bar, not only its column. This riser crosses every
-            # one of the logic's channels on its way out of the block, and
-            # that is what the logic's half of the same net connects to --
-            # `gate_anchors` says why a via3 on a passing riser is the
-            # shortest thing a seam can be.
-            drawn.setdefault(net, []).append((x, y, lane_y))
-    half_b = wire.BUS_WIDTH / 2
-    # The shortest metal4 a lane may be: `met4.4`'s minimum area over the bus
-    # width, rounded up to the grid. Derived the way `route_drains` derives
-    # it rather than restated, because a one-riser net's lane is a stub and
-    # the rule is what stops it being a sliver.
-    least = (
-        math.ceil(sky130.METAL4_MIN_AREA / wire.BUS_WIDTH / sky130.LAYOUT_GRID) * sky130.LAYOUT_GRID
-    )
-    for net, risers in drawn.items():
-        lane_y = lanes[net]
-        xs = [x for x, _bar, _lane in risers]
-        lo, hi = min(xs) - half_b, max(xs) + half_b
-        if hi - lo < least:
-            middle = (lo + hi) / 2
-            lo, hi = middle - least / 2, middle + least / 2
-        rectangle(top, (lo, lane_y - half_b), (hi, lane_y + half_b), sky130.METAL4_GDS)
+            drawn.setdefault(net, []).append((x, y, tops[net]))
     return {net: sorted(risers) for net, risers in drawn.items()}
 
 
@@ -374,9 +579,6 @@ def ring_limits(ringed, rows) -> dict:
     putting every gate net and both rings on one node. All five decks reported
     zero. Only the extraction's net count could see it.
     """
-    import rings
-    import sky130
-
     return {
         row: ringed[row]["centre"][1][0] - rings.PSUB.strap_width / 2 - sky130.METAL1_SPACING
         for row in rows
@@ -447,6 +649,29 @@ def channels(bands, ceiling=None) -> list:
     return out
 
 
+#: How many metal4 tracks the gap above the top band is given.
+#:
+#: **It is the one channel whose size is a choice, and it is block height.**
+#: Every other channel is a gap the placement already left between two rows;
+#: this one is open sky, so its height is drawn rather than found, and the
+#: block's bounding box ends where it ends. Thirteen because that is what
+#: `plan_lanes` was measured to need: twelve leaves channel 7 a track short
+#: of the band-7 pads it has to take, and the assignment then has nowhere
+#: to move them to, since a band-7 pad's only other gap is channel 6.
+CEILING_TRACKS = 13
+
+
+def ceiling_for(bands, tracks: int = CEILING_TRACKS) -> float:
+    """How high the gap above the top band must reach to hold `tracks`.
+
+    The inverse of `channel_capacity`, and written as the inverse rather
+    than guessed at: a stack of `tracks` lanes is one bus width plus
+    `tracks - 1` pitches, so that is exactly the room to leave and a
+    micrometre more would be a micrometre of block.
+    """
+    return bands[-1][2] + wire.BUS_WIDTH + (tracks - 1) * wire.BUS_PITCH
+
+
 def channel_capacity(channel) -> int:
     """How many metal4 lanes one channel holds.
 
@@ -468,10 +693,92 @@ def track_heights(channel, count: int) -> list:
     channel are as far from the outermost lanes as the pitch allows. Which
     lane goes on which of these is not a drawing preference and is settled
     by `place_tracks`.
+
+    **And the first one is snapped, because centring a stack in an arbitrary
+    gap does not land on the grid.** Three of this block's seven channels are
+    an odd number of grid steps tall, so their midpoint sits half a step off
+    it -- channel 6's is 52.6825 um -- and every lane and every via3 in them
+    was drawn between grid points. Magic rounds the two edges of a shape
+    independently, so a 0.330 um bus became 0.325 and a 0.730 um stub lost
+    its `met4.4a` area, a via3's metal4 cover lost `via3.4` on one side and
+    its metal3 cover lost `via3.5`: 612 errors across three rules, all of
+    them one grid step wide and none of them a routing mistake. The pitch
+    itself is 126 steps, so snapping the first track puts every track on the
+    grid, and the stack moves by at most half a step inside a gap that is
+    bounded by metal1. It is the error `rings.snap` exists for, met again on
+    another layer -- which is why it is that function's own doing here rather
+    than an arithmetic of this one.
     """
     span = (count - 1) * wire.BUS_PITCH
-    first = (channel[0] + channel[1]) / 2 - span / 2
+    first = rings.snap((channel[0] + channel[1]) / 2 - span / 2)
     return [first + index * wire.BUS_PITCH for index in range(count)]
+
+
+def ladder_lanes(rails, feeds, limit: int) -> dict:
+    """One metal4 lane per ladder net, inside the ladder's own channels.
+
+    **This is what `input_switch_route.bus_heights` cannot be on this
+    block, and the reason is the logic.** That function stacks a lane per
+    net above the whole block, which is right where there is nothing above
+    the rows: every riser passes under every lane but its own, on another
+    layer, so a crossing costs nothing. Here the rows above are a logic
+    sheet carrying 388 metal3 pads, and a riser from the bottom row to a
+    lane above the block must find one column that clears all of them --
+    measured, 15.1% of the block's width does, in 95 intervals the widest
+    2.195 um, against a riser window of 1.36 um at best. Fourteen of the
+    sixty-eight had no column anywhere.
+
+    Forty-seven of those sixty-eight never needed to leave the ladder. A
+    branch's segments and a ring's tap sit in bands 0 to 3, and the three
+    gaps between those bands hold `6 + 6 + 8 = 20` metal4 tracks that
+    nothing else in the block is on -- the guard rings are tap, li and
+    metal1, and the strap rails metal2. So the branch and bulk lanes go
+    there, and their risers cross only the ladder's own bands, where the
+    sole other metal3 is the ladder's own risers and
+    `input_switch_route.assign_columns` has already held every one of them
+    a pitch from every other.
+
+    **A track per net rather than a packing**, which is the one place this
+    is deliberately less clever than `pack_channels`. The thirteen nets'
+    spans barely overlap -- a binary ladder's branches are contiguous runs
+    in x, so `tracks_for` over all thirteen is 3 -- and sharing a track
+    would be nearly free. It is not taken because a lane is drawn to the
+    *risers'* columns and the packing would be done on the *rails'* spans,
+    which is the discrepancy `join_in_channels` has to check for after the
+    fact. Thirteen nets into twenty tracks needs no cleverness, so none is
+    spent.
+
+    `feeds` is `{net: [y, ...]}`, the heights the net's risers leave from;
+    the channel is the one nearest their mean that still has room, and
+    `place_tracks` then settles which track inside it, which is what
+    decides how far each riser climbs. Returns `{net: lane_y}`.
+    """
+    room = [channel_capacity(rails[c]) for c in range(limit)]
+    if sum(room) < len(feeds):
+        raise SystemExit(
+            f"the ladder's {limit} channels hold {sum(room)} metal4 tracks and "
+            f"{len(feeds)} nets want one: {', '.join(sorted(feeds))}"
+        )
+    middle = {net: sum(ys) / len(ys) for net, ys in feeds.items()}
+    mine: dict[int, list] = {}
+    for net in sorted(feeds, key=lambda n: (middle[n], n)):
+        order = sorted(
+            range(limit),
+            key=lambda c: (abs((rails[c][0] + rails[c][1]) / 2 - middle[net]), c),
+        )
+        for channel in order:
+            if len(mine.get(channel, ())) < room[channel]:
+                mine.setdefault(channel, []).append(net)
+                break
+        else:  # pragma: no cover - the capacity check above forbids it
+            raise SystemExit(f"{net} found no ladder channel with a free track")
+    lanes = {}
+    for channel, nets in mine.items():
+        heights = track_heights(rails[channel], room[channel])
+        index_of = place_tracks({net: feeds[net] for net in nets}, heights)
+        for net in nets:
+            lanes[net] = heights[index_of[net]]
+    return lanes
 
 
 def place_tracks(colours, heights) -> dict:
@@ -693,6 +1000,26 @@ def plan_lanes(boxes, bands, anchors=None, ceiling=None):
     names = sorted(mine)
 
     options = {net: seat_options({where[i] for i in mine[net]}, len(rails)) for net in names}
+    # An anchored net has to put at least one lane where its ladder riser
+    # can be met, or the ladder half of it is drawn and connected to
+    # nothing -- which is a break no deck and no spacing check would
+    # report, since every shape of it is clean. The seatings that leave
+    # every lane above the riser are dropped here rather than refused
+    # later, because a refusal after the plan has no alternative to offer.
+    for net, (_x, _low, _high, covered) in anchors.items():
+        if net not in options:
+            raise SystemExit(
+                f"{net} is anchored in the ladder and has no pad in the logic, so "
+                "there is nothing for the seam to join it to"
+            )
+        kept = [seats for seats in options[net] if min(c for _b, c in seats) <= covered]
+        if not kept:
+            raise SystemExit(
+                f"{net}'s ladder riser reaches channel {covered} and every way of "
+                f"seating its {len(mine[net])} logic pads puts all of them higher, "
+                "so the seam cannot be joined at all"
+            )
+        options[net] = kept
     reach = {
         (net, seats): lane_reach(boxes, mine[net], where, seats, anchors.get(net, (None,))[0])
         for net in names
@@ -826,19 +1153,26 @@ def stitch_windows(boxes, assigned, spans, anchors=None) -> dict:
     guarantees is the whole of it, so the bar may sit anywhere along the
     net's own reach.
 
-    An anchored net needs none: its ladder riser crosses every channel, so
-    each of its lanes is joined to the same wire there, and joining them to
-    each other as well would be a second path for no gain.
+    An anchored net needs one only where its riser stops short. The ladder
+    riser is metal3 through every channel up to the one `gate_reach` gave
+    it, so two lanes at or below that are already on one wire and a bar
+    between them would be a second path for no gain. A lane *above* it is on
+    nothing, and the step up to it is the one bar that net needs -- which is
+    why the pair is judged by the higher of the two channels and not by
+    whether the net is anchored at all. Measured on this block: eighteen of
+    the twenty-one gate nets reach every channel their pads are seated in
+    and pay nothing; three stop one short.
     """
     del boxes
     anchors = anchors or {}
     del assigned
     out = {}
     for net in sorted({key[0] for key in spans}):
-        if net in anchors:
-            continue
+        covered = anchors[net][3] if net in anchors else -1
         used = sorted(channel for owner, channel in spans if owner == net)
         for low, high in zip(used, used[1:], strict=False):
+            if high <= covered:
+                continue
             a, b = spans[(net, low)], spans[(net, high)]
             window = (max(a[0], b[0]), min(a[1], b[1]))
             if window[0] > window[1]:
@@ -952,8 +1286,8 @@ def _riser(x, pad, target: float, half: float, cap: float) -> tuple:
     return (x - half, x + half, target - cap, middle + half)
 
 
-def gate_anchors(gated) -> dict:
-    """Where each ladder gate net may be met on its way out: `{net: (x, y0, y1)}`.
+def gate_anchors(gated, reach) -> dict:
+    """Where each ladder gate net may be met: `{net: (x, y0, y1, channel)}`.
 
     **The twenty-one gate nets are the seam, and they are the one place both
     halves of this block put metal on the same wire.** The ladder reaches
@@ -972,6 +1306,16 @@ def gate_anchors(gated) -> dict:
     lane must reach the anchor's column in x, which is a term in
     `assign_lanes`' colouring and nothing more.
 
+    **The fourth number is how far up the riser gets, and it is not always
+    the top of the block.** The first version of this seam climbed past
+    every band, so any channel the logic chose was met and the channel did
+    not have to be recorded. Five of the twenty-one have no column that
+    clears all 388 pads, so a riser stops in whichever channel its own
+    column reaches (`gate_reach`) and a lane above that one is *not* joined
+    by it -- `stitch_windows` draws a bar for the step instead. Carrying the
+    channel is what lets the two cases be told apart: a lane at or below it
+    costs a via, and one above it costs a bar.
+
     Refuses a net with more than one riser rather than choosing among them:
     `reach_ladder_gates` draws one per branch, so two would mean the ladder
     had been folded in a way this does not understand.
@@ -984,7 +1328,7 @@ def gate_anchors(gated) -> dict:
                 "for one; which of them the logic should meet is not decided here"
             )
         x, low, high = risers[0]
-        out[net] = (x, min(low, high), max(low, high))
+        out[net] = (x, min(low, high), max(low, high), reach[net])
     return out
 
 
@@ -1030,7 +1374,7 @@ def foreign_metal3(top, boxes, anchors=None) -> list:
             seen.add(box)
             continue
         owner = None
-        for net, (x, low, high) in anchors.items():
+        for net, (x, low, high, _channel) in anchors.items():
             if (
                 x - half <= box[0]
                 and box[1] <= x + half
@@ -1215,21 +1559,27 @@ def join_in_channels(
     l_half = wire.BUS_WIDTH / 2
     rails = channels(bands, ceiling)
 
-    # Every anchored lane must sit inside the span of the riser it is
-    # meeting, or the via3 would land on nothing. Checked rather than
+    # Every lane the ladder riser is supposed to meet must sit inside that
+    # riser's span, or the via3 would land on nothing. Checked rather than
     # assumed: `assign_lanes` is free to put a lane on any track its channel
-    # holds, and only the riser's own extent says whether it reaches.
+    # holds, and only the riser's own extent says whether it reaches. A lane
+    # in a channel *past* the riser's is not its to meet -- `stitch_windows`
+    # has drawn a bar up to it -- so it is skipped here and asserted below.
+    seams = {}
     for key, target in sorted(lanes.items()):
         net = key[0]
         if net not in anchors:
             continue
-        _x, low, high = anchors[net]
+        x, low, high, covered = anchors[net]
+        if key[1] > covered:
+            continue
         if not low + cap <= target <= high - cap:
             raise SystemExit(
                 f"{net}'s lane in channel {key[1]} is at y {target:.3f}, outside the "
                 f"{low:.3f}..{high:.3f} its ladder riser spans: a via3 there would "
                 "land on no metal3 at all"
             )
+        seams[key] = x
 
     drawn_bars = []
     for (net, low, high), x in sorted(stitches.items()):
@@ -1238,17 +1588,22 @@ def join_in_channels(
         drawn_bars.append((net, x - half, x + half, y0, y1))
     columns = assign_riser_columns(boxes, assigned, lanes, list(boxes) + list(foreign) + drawn_bars)
 
-    # The seam's via3, on the riser the ladder already drew. The landing is
-    # `reach_ladder_gates`' own -- the symmetric pad `landing` builds, which
-    # is what `via3.5`'s two adjacent edges want and what that riser's other
-    # end already carries -- so this adds a via and a widening and no wire.
-    seams = {key: anchors[key[0]][0] for key in sorted(lanes) if key[0] in anchors}
+    # The seam's via3 is drawn from `seams` above, on the riser the ladder
+    # already put through that channel. The landing is `wire.landing`'s
+    # symmetric pad, which is what `via3.5`'s two adjacent edges want -- so
+    # this adds a via and a widening and no wire.
 
     bars = list(drawn_bars)
     for index, x in sorted(columns.items()):
         net, x0, x1, y0, y1 = boxes[index]
         bars.append((net, *_riser(x, (x0, x1, y0, y1), lanes[(net, assigned[index])], half, cap)))
-    bad = shorts_between(bars + [(None, *box[1:]) for box in foreign])
+    # Recorded on the function, so the count is something the build can
+    # print rather than a gate that is only visible when it fires. A short
+    # is not a DRC error and no deck will ever say this number, so the one
+    # place it can be read is here.
+    checked = bars + [(None, *box[1:]) for box in foreign]
+    bad = shorts_between(checked)
+    join_in_channels.checked = (len(checked), len(bad))
     if bad:
         first = bad[0]
         raise SystemExit(
@@ -1260,48 +1615,49 @@ def join_in_channels(
     reached: dict[tuple, list] = {}
     for _net, x0, x1, y0, y1 in drawn_bars:
         rectangle(top, (x0, y0), (x1, y1), sky130.METAL3_GDS)
-        rectangle(
-            top, (x0 + half - v3, y0 + cap - v3), (x0 + half + v3, y0 + cap + v3), sky130.VIA3_GDS
-        )
-        rectangle(
-            top, (x0 + half - v3, y1 - cap - v3), (x0 + half + v3, y1 - cap + v3), sky130.VIA3_GDS
-        )
     for (net, low, high), x in sorted(stitches.items()):
         reached.setdefault((net, low), []).append(x)
         reached.setdefault((net, high), []).append(x)
     for key, x in sorted(seams.items()):
-        target = lanes[key]
         wire.landing(
             top,
             x,
-            target,
+            lanes[key],
             sky130.VIA3_SIDE,
             sky130.VIA3_METAL3_ENCLOSURE_CORNER,
             sky130.VIA3_METAL3_ENCLOSURE,
             sky130.METAL3_GDS,
             rectangle,
         )
-        rectangle(top, (x - v3, target - v3), (x + v3, target + v3), sky130.VIA3_GDS)
         reached.setdefault(key, []).append(x)
     for index, x in sorted(columns.items()):
         net, x0, x1, y0, y1 = boxes[index]
-        target = lanes[(net, assigned[index])]
-        bar = _riser(x, (x0, x1, y0, y1), target, half, cap)
+        bar = _riser(x, (x0, x1, y0, y1), lanes[(net, assigned[index])], half, cap)
         rectangle(top, (bar[0], bar[2]), (bar[1], bar[3]), sky130.METAL3_GDS)
         rectangle(top, (min(x - half, x0), y0), (max(x + half, x1), y1), sky130.METAL3_GDS)
-        rectangle(top, (x - v3, target - v3), (x + v3, target + v3), sky130.VIA3_GDS)
         reached.setdefault((net, assigned[index]), []).append(x)
 
-    least = (
-        math.ceil(sky130.METAL4_MIN_AREA / wire.BUS_WIDTH / sky130.LAYOUT_GRID) * sky130.LAYOUT_GRID
-    )
+    # **The via3 are drawn per lane and not per shape, because two shapes of
+    # one net on one lane can be one shape.** A stitch and a riser of the
+    # same net landed 0.365 um apart in channel 3, which `_clear` allows and
+    # should -- closer than a riser is wide, they merge into one polygon --
+    # and their two via3 were then 0.165 um apart against `via3.2`'s 0.2.
+    # `one_via_each` is `input_switch_route`'s answer to exactly this on the
+    # ladder, reused: one merged shape needs one via. What makes it safe to
+    # reuse rather than merely convenient is the gap it thins at,
+    # `VIA3_APART` = 0.400 um, against what `_clear` permits two same-net
+    # shapes to be -- overlapping, under 0.380, or a full 0.680 clear, with
+    # nothing in between. So every pair it drops is a pair that merged, and
+    # no via it drops was anything's only connection.
+    for key, xs in sorted(reached.items()):
+        target = lanes[key]
+        for x in wire.one_via_each(xs):
+            rectangle(top, (x - v3, target - v3), (x + v3, target + v3), sky130.VIA3_GDS)
+
     drawn = {}
     for key, xs in sorted(reached.items()):
         target = lanes[key]
-        lo, hi = min(xs) - l_half, max(xs) + l_half
-        if hi - lo < least:
-            centre = (lo + hi) / 2
-            lo, hi = centre - least / 2, centre + least / 2
+        lo, hi = wire.grown_span(min(xs) - l_half, max(xs) + l_half)
         rectangle(top, (lo, target - l_half), (hi, target + l_half), sky130.METAL4_GDS)
         drawn[key] = (target, len(xs), lo, hi)
 
@@ -1336,5 +1692,15 @@ def join_in_channels(
                 f"{channel}, which is {bands_crossed(band, channel)} whole bands "
                 "away; every pad is supposed to take a gap beside its own band"
             )
+    # And every anchored net was actually met. The seam is the one place a
+    # break would be invisible: each half is drawn, each half is clean, and
+    # the only thing that says they are one net is a via3 the ladder's
+    # riser was supposed to have under it.
+    met = {key[0] for key in seams}
+    if met != set(anchors):
+        raise SystemExit(
+            f"{len(set(anchors) - met)} ladder gate nets got no via3 on their own "
+            f"riser, so the seam is open on them: {sorted(set(anchors) - met)[:4]}"
+        )
     assert len(rails) == len(bands) - (0 if ceiling else 1)
     return drawn
