@@ -105,8 +105,14 @@ def row_gap(row: str) -> float:
 GATE_CHANNEL = 0.0
 
 
-def pair_rows(rows, baseline) -> list[tuple[str, ...]]:
+def pair_rows(rows, baseline, flavours=None) -> list[tuple[str, ...]]:
     """Group stacked same-flavour rows so each pair can share one ring.
+
+    `flavours` restricts which flavour letters may pair, and must match what
+    the placer was given: the rings and the row pitch are two halves of one
+    decision, so a ring drawn around a pair the placer spaced apart encloses
+    a gap nobody asked for, and a pair the placer packed with no ring around
+    it is worse than that. `None` allows every adjacent same-flavour pair.
 
     Two rows may share a ring only if they are adjacent in y and of the same
     flavour -- a shared ring is one implant and, for pfets, one well, so a
@@ -118,11 +124,17 @@ def pair_rows(rows, baseline) -> list[tuple[str, ...]]:
     one.
     """
     order = sorted(rows, key=lambda r: baseline[r])
+    allowed = None if flavours is None else set(flavours)
     out: list[tuple[str, ...]] = []
     i = 0
     while i < len(order):
         a = order[i]
-        if i + 1 < len(order) and flavour_of(order[i + 1]) is flavour_of(a):
+        pairs = (
+            i + 1 < len(order)
+            and flavour_of(order[i + 1]) is flavour_of(a)
+            and (allowed is None or a[0] in allowed)
+        )
+        if pairs:
             out.append((a, order[i + 1]))
             i += 2
         else:

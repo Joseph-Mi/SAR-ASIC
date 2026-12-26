@@ -307,6 +307,7 @@ def place(
     sizes,
     row_width: float = LOGIC_ROW_WIDTH,
     ladder_width: float = LADDER_ROW_WIDTH,
+    share_rings=(),
 ) -> tuple[dict, dict]:
     """Place the whole block, returning what `comparator_layout.tcl` wants.
 
@@ -319,12 +320,19 @@ def place(
     switches, gates = split(devices)
 
     folded = ladder.fold(switches)
+    # `share_rings` reaches only the ladder, which is where the two
+    # shareable pairs are: its rows come out n0, n1, p0, p1, so the
+    # flavours are already adjacent. The logic rows below alternate, so
+    # pairing them would need a reorder, and that is where latch-up margin
+    # is thinnest -- about 2.2x against Magic's 15 um LU.2 reach, against
+    # 5.6x and 4.6x here. They keep a ring each.
     placed, baseline = ladder.pack(
         folded,
         sizes,
         row_width=ladder_width,
         escape=gate_escape(),
         gate_net=gate_nets(switches, folded),
+        share_rings=share_rings,
     )
     placed = dict(placed)
     baseline = dict(baseline)

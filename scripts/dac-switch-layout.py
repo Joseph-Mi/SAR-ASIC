@@ -141,6 +141,18 @@ def clear_output() -> None:
         OUT.unlink()
 
 
+#: Which ladder row flavours share a guard ring with the row above them.
+#:
+#: The gap a shared ring reclaims is also a routing channel, so this is a
+#: trade and not a free saving. Measured on this block: sharing both pairs
+#: takes the ladder's three channels from 6, 6, 8 metal4 tracks to 2, 6, 2,
+#: and 13 nets want one, so the router refuses it. The pfet pair alone is
+#: the better single choice -- it saves 3.950 um against the nfet pair's
+#: 2.700, because `nwell.2a` makes its row gap 1.630 -- and it costs one
+#: channel rather than two.
+SHARED_RING_FLAVOURS = ("p",)
+
+
 def main() -> int:
 
     import gdspy
@@ -162,7 +174,7 @@ def main() -> int:
     sizes = comparator_layout.extents(needed, WORK, options=GENCELL_OPTIONS)
     print(f"  measured {len(sizes)} device cells")
 
-    placed, baseline = dac_switch_place.place(found, sizes)
+    placed, baseline = dac_switch_place.place(found, sizes, share_rings=SHARED_RING_FLAVOURS)
     width, height = dac_switch_place.extent(placed, baseline, sizes)
     strip_w, strip_h = template.analog_strip()
     print(f"  {len(baseline)} rows, block {width:.2f} x {height:.2f} um")
@@ -292,11 +304,32 @@ def main() -> int:
     # nothing was routed and is not now: `ladder_gate_spans` gives branch `j`
     # the gap before its successor and the last branch the channel, which is a
     # bijection only if the channel exists.
+    # Stacked same-flavour rows share one ring, and `place` above left the
+    # room for exactly that: a shared pair is spaced rail to rail rather
+    # than ring-gap-ring. The two have to agree about which rows pair, so
+    # the grouping is derived from the baseline `place` produced rather
+    # than restated -- a ring drawn around a spacing nobody left room for
+    # lands on its own devices.
+    groups = input_switch_guard.pair_rows(
+        sorted({key for key, _ in placed.values()}),
+        baseline,
+        flavours=SHARED_RING_FLAVOURS,
+    )
     rung = input_switch_guard.add_rings(
-        written, placed, arrived, sizes, channel=input_switch_route.GATE_CHANNEL
+        written,
+        placed,
+        arrived,
+        sizes,
+        channel=input_switch_route.GATE_CHANNEL,
+        groups=groups,
     )
     taps = sum(v["taps"] for v in rung.values())
-    print(f"  rings: {len(rung)} rows, {taps} tap contacts")
+    shared = [g for g in groups if len(g) > 1]
+    print(
+        f"  rings: {len(groups)} over {len(rung)} rows, "
+        f"{len(shared)} shared ({', '.join('+'.join(g) for g in shared) or 'none'}), "
+        f"{taps} tap contacts"
+    )
 
     # --- the logic's pads --------------------------------------------------
     #
