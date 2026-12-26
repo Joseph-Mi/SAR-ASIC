@@ -36,36 +36,40 @@
 #     POSITION, so `analog.dac_switch_terminals()`' 25 ports are compared
 #     here as a sequence and not as a set.
 #
-# MEASURED, from the first extraction of this block, and NOT yet from a
-# passing run -- the difference matters and is the next two paragraphs.
-# The sheet netlists 205 devices and declares 117 distinct nets, 25 of
-# them ports (`analog.dac_switch_devices`, counted rather than quoted).
-# Magic's extraction of the routed layout carries 227 instances, which is
-# the 184 logic devices plus the ladder's 43 folded segments, and
-# `ext2spice lvs` parallels those back to the netlist's 21 switches.
+# MEASURED, from a passing run. The sheet netlists 205 devices and
+# declares 117 distinct nets, 25 of them ports (`analog.dac_switch_devices`,
+# counted rather than quoted). Magic's extraction of the routed layout
+# carries 227 instances, which is the 184 logic devices plus the ladder's 43
+# folded segments, and `ext2spice lvs` parallels those back to the netlist's
+# 21 switches. netgen then reads **205 devices and 117 nets on both sides**
+# and reports `Final result: Circuits match uniquely`, with no property
+# error.
 #
-# The net count it produces is **120 against the declared 117**, and the
-# three extra are accounted for exactly: `vdd` extracts in three pieces
-# (the ladder's two p-rings and their wells, then each logic p-row's ring
-# on its own) and `vss` in two (the substrate and every ring on it, then
-# the ladder's own nfet source spine, which nothing joins to them). Those
-# are opens in the supply distribution, not shorts: held against the
-# netlist device by device, no extracted node carries two declared nets.
-# Nothing joins a ring of one row to a ring of another, and the phase
-# generator never needed it because it has one p-row. A supply spine
-# outside the rows, the way `tie_ladder_sources` already spines the
-# sources, is what closes it.
+# **Those figures were 120 nets against 117 until the supplies were joined,
+# and the three extra were opens rather than shorts** -- which is why the
+# header carried them for a commit, labelled as measured and not as passing.
+# `vdd` extracted in three pieces, the ladder's two p-rings and their wells
+# and then each logic p-row's ring on its own, because nothing joined a
+# guard ring of one row to a ring of another; `vss` in two, the substrate
+# with every ring on it and then the ladder's own nfet source spine. An open
+# is an absence, so no DRC deck reports one and the net count is the only
+# instrument that can. Both are closed now:
+# `dac_switch_route.tie_rings_to_spine` runs a metal1 spine down the outside
+# of the rows and merges every `vdd` ring into it, and
+# `tie_sources_to_rings` puts a via1 where the `vss` source bar already
+# crosses its own ring -- and skips the pfet rows, because there the source
+# is `vref` and the ring is `vdd` and a via between them is the short two
+# paragraphs above.
 #
-# So a clean netgen verdict is blocked on two things, in this order: the
-# port labels, without which the extraction has no `.subckt` ports and
-# this script exits above; and those two supply nets, without which
-# netgen would correctly report a mismatch. Mutation-checked both ways
-# against the net map rather than against netgen (`build/dacsw/mutate.py`,
-# `build/dacsw/mutant.sh`): bridging two metal4 lanes merges `gate_p1`
-# with `gate_p3` and takes the count to 119, removing one of the two via3
-# on a lane splits `b7` and takes it to 121, and **both mutants are clean
-# on all five DRC decks** -- which is the whole reason the count is the
-# gate.
+# Mutation-checked both ways, now against netgen itself rather than only
+# against the net map (`build/dacsw/mutate.py`, `build/dacsw/mutant.sh`):
+# bridging two metal4 lanes merges `gate_p1` with `gate_p3`, takes the count
+# to 116, and fails as `Top level cell failed pin matching`; removing one of
+# the two via3 on a lane splits `b7`, takes the extraction to 207 devices and
+# 118 nets, and fails as `Netlists do not match`. **Both mutants are clean on
+# all five DRC decks** -- magic COUNT 0 and 0 items in each of beol, feol,
+# pincheck and zeroarea -- which is the whole reason the extraction is the
+# gate and not the decks.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)

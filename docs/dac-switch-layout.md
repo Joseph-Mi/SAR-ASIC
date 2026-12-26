@@ -5,8 +5,9 @@ DD-18 puts a per-branch driver behind every switch, so this block is a binary
 switch ladder *and* the logic that drives it, where the three drawn before it
 are each one kind of thing.
 
-**State: placed, strapped, ringed, clean on all five DRC decks. Not routed, so
-no LVS and no PEX.** What that means and what is left is at the bottom.
+**State: drawn, routed, clean on all five DRC decks, and LVS clean -- netgen
+matches uniquely at 205 devices and 117 nets with no property error. No PEX
+yet.** What is left is at the bottom.
 
 ## Commands
 
@@ -14,7 +15,7 @@ no LVS and no PEX.** What that means and what is left is at the bottom.
 |---|---|
 | `make dac-switch-layout` | draw it -- `build/layout/dac_switches.gds` |
 | `make drc-dac-switch` | all five decks |
-| `make lvs-dac-switch` | device LVS (needs routing; does not pass yet) |
+| `make lvs-dac-switch` | device LVS -- 205 devices, 117 nets, unique match |
 
 There is no `pex-dac-switch` yet: `tests/test_pex_registry.py` holds the
 Makefile and `studies/pex_table.BLOCKS` to one set of blocks, and a registry
@@ -110,7 +111,20 @@ extrapolation and the real placement exceeds its upper bound. The ledger's
 `dac_switches` row stays at `drawn = None` until the block routes, because a
 bounding box that will still grow is not a footprint.
 
-## What is left, and the shape of it
+## What was left, and what it turned into
+
+**Routing is done, and the plan below is kept because the decision it argues
+for is not the one that was taken.** It proposed one branch per ladder row,
+at eleven rows and about 7 um of ring allowance each. What was built instead
+keeps four ladder rows and escapes each gate net at a *gate-net boundary*
+inside the row -- `dac_switch_place.gate_escape` and the script's own guard
+-- with the lanes running in the channels between the rows rather than above
+the block. `dac_switch_route.join_in_channels` says why the obvious scheme
+could not route at all: with every lane above the block every riser crosses
+every row, and on four rows and 388 pads the column grid saturates. The row
+count the plan would have spent is the whole of what that bought.
+
+*The plan as it stood before the block routed, kept verbatim:*
 
 **Routing, and it needs one architectural decision first.** Every other stage
 reuses a drawn block's router; this one cannot reuse the gate stage.
@@ -132,15 +146,30 @@ drains -- the input switches' drains are `b0..b9` exactly as these are. The
 cost is rows: eleven of them against the two or three the current packing
 uses, at about 7 um of ring allowance each.
 
-Not done, in order:
+*And where it ended up:*
 
-1. one branch per ladder row, then `tie_gates` and `route_drains` unchanged;
-2. sources -- `dp*` to `vref`, `dn*` to `vss`, via `tie_sources`;
-3. the logic's own nets, which `phase_gen_route` handles as it stands;
-4. the two groups joined, and the 25 ports labelled in `PORTS` order;
-5. `shorts`, before writing -- a short is not a DRC error, and M7 measured
-   three of them passing all five decks with only the net count disagreeing;
-6. LVS, mutation-checked both ways, then PEX and a committed baseline.
+Done, in the order that list proposed and not by the means it proposed:
+the sources (`tie_ladder_sources`, two spines because there are two source
+nets), the logic's nets, the two groups joined across the seam, the 25 ports
+labelled in `analog.dac_switch_terminals()` order, the `shorts` check before
+writing -- 0 of 497 metal3 shapes -- and LVS, mutation-checked both ways.
+
+**Two supply nets were drawn in pieces and nothing could see it but the
+extraction.** `vdd` came out in three nodes and `vss` in two, because no ring
+of one row was joined to a ring of another and the ladder's nfet source spine
+was joined to neither the substrate nor the rings. An open is an absence, so
+all five decks called it clean; the net count is the only instrument that
+reports one. `dac_switch_route.tie_rings_to_spine` and `tie_sources_to_rings`
+close them -- a metal1 spine outside the rows, and a via1 where the source
+bar already crosses its own ring -- and `scripts/dac-switch-lvs.sh`'s header
+carries the figures either side of the fix.
+
+Not done:
+
+1. PEX, then a committed baseline and the `pex-dac-switch` target and
+   registry row that go with it;
+2. the ledger's `dac_switches` row, which stays at `drawn = None` until a
+   footprint is worth recording.
 
 ## Findings this block produced
 
