@@ -35,18 +35,52 @@ PLACE = {
     # The array is the anchor: a solid rectangle across 59% of the strip's
     # width, so everything else is placed around it rather than with it.
     "cap_array": (0.0, 0.0),
-    # Beside it, which is what makes the two x-disjoint and forces the DAC
-    # into the band above -- the first premise of the floorplan finding.
-    "input_switches": (199.170, 0.0),
-    # In the band. The phase generator is 162.56 um wide and the notch above
-    # the input switches is 135.71, which is the finding's own measurement of
-    # why it cannot go there.
-    "strongarm": (0.0, 93.640),
-    "top_switch": (26.500, 93.640),
-    "phase_gen": (31.000, 93.640),
-    # What is left for the DAC, and the draft is here to say whether it fits.
-    "dac_switches": (0.0, 116.530),
+    # Beside it, and it fits there now -- 199.170 + 135.495 = 334.665 against
+    # a 334.880 um strip, which leaves **0.215 um** and is the single number
+    # the whole fit turned on. Measured rather than assumed: these two blocks
+    # abutted at 0.215 are clean on Magic and all four KLayout decks, and a
+    # 1.5 um overlap of the same pair fires 617 FEOL and 429 BEOL errors. At
+    # the 0.38 um that applies between two p-ringed cells nothing closes at
+    # any digital height.
+    "input_switches": (199.385, 0.0),
+    # Above the input switches, in the notch. This is what changed: the
+    # generator was 162.560 um wide against a 135.710 um notch, which is the
+    # floorplan finding's own measurement of why it could not go there, and
+    # at 103.160 it clears by 32.550.
+    # 0.380 - 0.055 of its own psdm inset = 0.325 of bounding box, so its
+    # implant clears the array's by `psdm.1`. At the 0.215 the first draft
+    # used, the gap came to 0.270 and fired.
+    "phase_gen": (199.550, 63.155),
+    # 1.200 from the phase generator, not 0.380: the comparator carries five
+    # MiM plates (DD-19) and `capm.2b_a` holds a plate 1.2 um off unrelated
+    # met3, which is a longer reach than any implant rule. At 0.380 the gap
+    # came to 1.090 and fired -- the first rule in this tile that is neither a
+    # spacing between like layers nor visible from either block alone.
+    "strongarm": (302.880, 63.155),
+    "top_switch": (329.030, 63.155),
+    # The band above the array, which the DAC now fits: 281.565 um against the
+    # 309.110 clear of the comparator, inside by 27.545. The 0.380 is
+    # `psdm.1`'s whole spacing, because neither the array's implant nor the
+    # DAC's is inset from its bounding box on this edge -- so unlike the
+    # boundary to the right of the array, there is no margin to borrow.
+    "dac_switches": (0.0, 94.020),
 }
+
+#: Found by corner-point placement over every permutation of the six drawn
+#: blocks, each with and without a quarter turn -- 46,080 arrangements -- at
+#: the 0.215 um clearance above. It closes at 70, 65 and 61 um and fails at 75
+#: and 80, and corner-point is exact for rectangle packing (any packing slides
+#: down and left until it touches), so the failures mean something too.
+#:
+#: **It is first fit and is not a plan.** Nothing in the search weighs signal
+#: flow, and one consequence is visible in the dict above: the DAC sits in the
+#: band above the array while the input switches sit beside it, and *both*
+#: drive the array's ten bottom plates -- one while sampling, the other while
+#: converting. Those ten nets therefore cross two faces of the array. Choosing
+#: the arrangement for that is open, and may cost some of the 2.285 um of
+#: height this one leaves.
+PLACEMENT = "corner-point first fit, not signal flow"
+
 
 SOURCES = {
     "cap_array": "build/layout/cap_array.gds",
