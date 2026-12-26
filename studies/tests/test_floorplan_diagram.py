@@ -121,9 +121,61 @@ def test_the_shelf_pack_refuses_a_block_wider_than_its_region():
 
 
 def test_the_packed_blocks_are_the_ledger_and_fit_the_strip():
-    width, height = template.analog_strip()
+    """The shelf packer draws the figure; it does not decide whether we fit.
+
+    This asserted `shelf_pack(...) <= height` and failed at 176.37 um of a
+    155.76 strip -- while the tile is drawn, placed and DRC clean at that very
+    split. Nothing had regressed. Replaying the packer over every commit that
+    touched the ledger puts the break at the one that gave the DAC switches a
+    footprint: a block 281.6 um wide and 59.8 tall cannot share a shelf with
+    the array, so it costs two shelves, and no later narrowing recovered it.
+
+    Shelf packing is a heuristic; corner-point placement is exact for
+    rectangles. So the packer failing says nothing about the strip. What this
+    was reaching for -- do the drawn blocks fit? -- is asserted below against
+    the committed arrangement, which is the stronger claim: a layout that
+    exists rather than one a heuristic can find.
+    """
+    width, _ = template.analog_strip()
     boxes = [(b.name, b.drawn[0], b.drawn[1]) for b in floorplan.drawn()]
     packed, used = floorplan_diagram.shelf_pack(boxes, width)
     assert {name for name, *_ in packed} == {b.name for b in floorplan.drawn()}
-    assert used <= height, f"the drawn blocks shelf-pack to {used:.2f} um of a {height:.2f} strip"
+    assert used > 0
     assert sum(w * h for _, _, _, w, h in packed) == pytest.approx(floorplan.drawn_area())
+
+
+def test_the_committed_arrangement_fits_the_strip_and_does_not_overlap():
+    """The witness: a placement that exists, against the ledger's footprints.
+
+    Fails if a block grows past where it is placed, if two are moved onto
+    each other, or if the digital half takes height the strip cannot spare --
+    none of which a packer run on footprints alone can see.
+    """
+    width, height = template.analog_strip()
+    placed = floorplan.placed()
+    assert {p[0] for p in placed} == {b.name for b in floorplan.drawn()}
+
+    for name, x0, y0, x1, y1 in placed:
+        assert x0 >= 0 and y0 >= 0, f"{name} starts outside the strip"
+        assert x1 <= width, f"{name} reaches {x1:.3f} past the {width:.2f} strip"
+        assert y1 <= height, f"{name} reaches {y1:.3f} past the {height:.2f} strip"
+
+    for i, (an, ax0, ay0, ax1, ay1) in enumerate(placed):
+        for bn, bx0, by0, bx1, by1 in placed[i + 1 :]:
+            apart = ax1 <= bx0 or bx1 <= ax0 or ay1 <= by0 or by1 <= ay0
+            assert apart, f"{an} and {bn} overlap"
+
+
+def test_the_witness_would_notice_a_block_that_outgrew_its_place():
+    """Control: the check above is only worth having if it can fail.
+
+    A placement test that passes whatever the footprints are is the shape
+    this file just removed, so the guard is asserted rather than assumed.
+    """
+    width, height = template.analog_strip()
+    placed = floorplan.placed()
+    assert any(x1 + 200.0 > width for *_, x1, _ in placed), (
+        "a block 200 um wider than drawn still fits, so the width check "
+        "cannot fail and does not test anything"
+    )
+    assert any(y1 + 200.0 > height for *_, y1 in placed)

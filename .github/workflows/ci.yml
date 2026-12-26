@@ -283,8 +283,25 @@ jobs:
         # the other, which is the same as not existing. Run here, against the
         # real klayout and the real decks, rather than pip-installing a second
         # klayout into a runner that still would not have the PDK.
+        #
+        # Not under SAR_REQUIRE_TOOLS, though. That flag turns every skip into
+        # a failure, and in this job most of the skips are artifacts this job
+        # does not build by design -- PEX tables (`make pex-*` is not run
+        # here), and the GDS of the DAC switches, input switches, phase
+        # generator and top switch. Those are not tools, so requiring them
+        # here reads a deliberate choice as a missing dependency. The step
+        # therefore drops the flag, and checks the two things that really are
+        # the job's to have first: klayout must import and the PDK must be
+        # present. Without them this step fails loudly rather than skipping
+        # every geometry test. The tools the other steps need are still
+        # required by the flag there.
         id: geometry
-        run: sh scripts/in-image.sh make lint-py PYTHON=python3
+        run: |
+          sh scripts/in-image.sh sh -c '
+            python3 -c "import klayout.db" &&
+            test -d "$PDK_ROOT/$PDK" &&
+            unset SAR_REQUIRE_TOOLS &&
+            exec make lint-py PYTHON=python3'
 
       - name: Floorplan ledger against the built GDS
         timeout-minutes: 5

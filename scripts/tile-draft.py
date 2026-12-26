@@ -19,6 +19,7 @@ sys.path[:0] = [str(ROOT / p) for p in ("tech", "reference", "model", "layout")]
 
 import gdspy  # noqa: E402
 
+import floorplan  # noqa: E402
 import template  # noqa: E402
 import tile_draft  # noqa: E402
 
@@ -34,18 +35,7 @@ OUT = ROOT / "build" / "tile"
 #: turned so that connected ports face each other. Measured output, so do not
 #: nudge a coordinate by hand -- re-run the study, or say that it no longer is
 #: that result.
-PLACE = {
-    # Lower-left of the turned block, so a coordinate means the same thing at
-    # any orientation. Clearances are per-pair and measured, not one number:
-    # the needed bounding-box gap is 0.38 (`psdm.1`) minus whichever block
-    # insets its implant, and the array insets nothing on any side.
-    "cap_array": (0.0, 0.0, "R0"),
-    "input_switches": (199.385, 0.0, "R0"),  # 0.215 gap; psdm clears by 0.965
-    "phase_gen": (199.550, 63.155, "R0"),  # 0.380 - 0.055 inset = 0.325
-    "strongarm": (302.880, 63.155, "R0"),  # 1.200 for capm.2b_a, not 0.380
-    "top_switch": (329.030, 63.155, "R0"),
-    "dac_switches": (0.0, 94.020, "R0"),  # 0.380: neither implant is inset
-}
+PLACE = floorplan.PLACEMENT
 
 #: The wire saving that chose this is an estimate from port positions; nothing
 #: between the blocks is routed. No supply stripe lane was part of the choice,
@@ -104,14 +94,8 @@ def place(cell, x: float, y: float, orientation: str = "R0"):
     )
 
 
-SOURCES = {
-    "cap_array": "build/layout/cap_array.gds",
-    "input_switches": "build/layout/input_switches.gds",
-    "phase_gen": "build/layout/phase_gen.gds",
-    "strongarm": "build/layout/strongarm.gds",
-    "top_switch": "build/layout/top_switch.gds",
-    "dac_switches": "build/layout/dac_switches.gds",
-}
+#: Derived from the ledger's own `source`, so a block is named once.
+SOURCES = {b.name: f"build/layout/{floorplan.gds_stem(b)}.gds" for b in floorplan.drawn()}
 
 
 def digital() -> pathlib.Path | None:

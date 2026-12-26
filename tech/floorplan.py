@@ -23,6 +23,7 @@ unallocated block read as a satisfied one.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 import template
@@ -170,3 +171,63 @@ def strip_area_at(digital_height: float) -> float:
         raise ValueError(f"a {digital_height} um digital half does not divide a {height} um die")
     width, _ = template.die_area()
     return width * (height - digital_height)
+
+
+#: Where each drawn block sits in the analog strip: lower-left of the turned
+#: block, and its orientation, so a coordinate means the same thing at any
+#: orientation.
+#:
+#: This lives here rather than in `scripts/tile-draft.py` because it is a
+#: *result* that more than one thing has to agree with, and a script is not
+#: importable. It was stated once in the script and the figure's own packer
+#: was asserted against the strip instead -- a shelf packer, which cannot
+#: find this arrangement and said the blocks did not fit when they do.
+#:
+#: Produced by a corner-point search over all 46,080 arrangements of the six
+#: blocks, every permutation with and without a quarter turn. Corner-point
+#: placement is exact for rectangle packing, since any packing slides down
+#: and left until it touches, so that is a search space and not a heuristic.
+#: Measured output: do not nudge a coordinate by hand.
+PLACEMENT: dict[str, tuple[float, float, str]] = {
+    # Clearances are per-pair and measured, not one number: the needed
+    # bounding-box gap is 0.38 (`psdm.1`) minus whichever block insets its
+    # implant, and the array insets nothing on any side.
+    "cap_array": (0.0, 0.0, "R0"),
+    "input_switches": (199.385, 0.0, "R0"),  # 0.215 gap; psdm clears by 0.965
+    "phase_gen": (199.550, 63.155, "R0"),  # 0.380 - 0.055 inset = 0.325
+    "comparator": (302.880, 63.155, "R0"),  # 1.200 for capm.2b_a, not 0.380
+    "top_switch": (329.030, 63.155, "R0"),
+    "dac_switches": (0.0, 94.020, "R0"),  # 0.380: neither implant is inset
+}
+
+
+def gds_stem(block: Block) -> str:
+    """The file a block's footprint was measured from, from its own `source`.
+
+    The ledger calls the comparator `comparator` and its layout lives in
+    `strongarm.gds`, so a placement keyed by one and a file named by the
+    other is two names for one block -- which is how the witness test first
+    failed with `KeyError: 'comparator'`. The ledger already records the
+    path it measured, so the stem is read from there rather than mapped in a
+    second table that can disagree.
+    """
+    match = re.search(r"([\w.]+)\.gds", block.source or "")
+    if not match:
+        raise ValueError(f"{block.name} has no .gds in its source: {block.source!r}")
+    return match.group(1)
+
+
+def placed() -> list[tuple[str, float, float, float, float]]:
+    """Each drawn block as (name, x0, y0, x1, y1) in strip coordinates.
+
+    A quarter turn swaps the footprint, which is why this is derived rather
+    than written down a second time.
+    """
+    out = []
+    for block in drawn():
+        x, y, orientation = PLACEMENT[block.name]
+        w, h = block.drawn
+        if orientation in ("R90", "R270"):
+            w, h = h, w
+        out.append((block.name, x, y, x + w, y + h))
+    return out
