@@ -324,9 +324,34 @@ Nothing exists. Six islands.
       array) and met1 has no corridor at all over the array or the top switch,
       both being device layers. DD-13 still forbids signal routing over the
       array whatever the space says
-- [ ] Drawn, then DRC and LVS at tile scope -- **a short is not a DRC error**
-      (overlapping metal merges into one polygon), so the gate is the decks
-      *and* an extraction's net count, as M7 learned
+- [~] **Drawn and connected, not yet legal.** `make route-two-layer` routes
+      met3 (horizontal) and met4 (vertical) with via3 between, charging a via
+      eight steps so the preferred directions mean something. It connects
+      **15 of the 16 settled nets**, proven by conductor extraction with the
+      unrouted draft as the control (`make route-connected`: draft 0 whole of
+      16, routed 15); `bd` draws but does not join.
+
+      **702 DRC violations, every one the router's** -- the draft reads 0 on
+      all four decks:
+
+      ```
+        beol 225   via3.1_a/b 135   m3.2 29   m4.2 27   m3.1 4   via2.* 22
+        feol 477   via3_OFFGRID 217   m3/m4_OFFGRID 180   via2_OFFGRID 25
+                   capm.2b_a 55
+      ```
+
+      Four things the router does not know yet: nothing snaps to the
+      manufacturing grid; a via is a bare 0.2 um square with no enclosure;
+      only a wire's endpoint cell is marked as an obstacle rather than its
+      footprint plus keep-away; and the array's MiM plates want 1.2 um of
+      keep-away the obstacle map does not carry.
+
+      One layer carries six nets (`make route-draw`), two carry fifteen, and
+      what is left is bounded: grid snapping, via construction, footprint
+      marking, one keep-away. **A short is not a DRC error** (overlapping
+      metal merges into one polygon), so the gate stays the decks *and* an
+      extraction's net count -- and tile LVS at device scope has not been run
+      at all
 - [x] **The supply stripes have a lane.** Done, and it was a blocker nobody
       had checked: the platform paints vertical met4 stripes spanning the
       tile, and the analog strip had **no corridor at all** at the 2.0 um its
