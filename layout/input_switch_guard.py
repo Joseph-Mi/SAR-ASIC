@@ -138,8 +138,15 @@ def add_rings(top, arranged, centres, sizes, channel: float = GATE_CHANNEL, grou
     3.380 um of its own, because this drew one rectangle per row and nothing
     in the process requires that shape -- `nwell.4`, `LU.2`/`LU.3` and the
     implant rules are satisfied by any rectilinear closed loop. Two stacked
-    same-flavour rows under one ring pay it once, which is 3.380 um a pfet
-    pair and 4.630 for an nfet one, measured against `row_gap`.
+    same-flavour rows under one ring pay it once. What that is worth is the
+    allowance a pair stops paying twice LESS the gap the rows still need,
+    and that gap is not the implant's: each device's metal2 rails run
+    outside it, so the rows are held apart rail to rail --
+    `2 * device_strap.outside_reach() + device_strap.RAIL_GAP` = 1.060 um
+    against the implant's 0.380. So 2.700 um an nfet pair and 3.950 a pfet
+    one, the pfet worth more because `nwell.2a` makes its `row_gap` 1.630.
+    `layout/tests/test_shared_rings.py` holds that arithmetic against the
+    modules rather than as literals.
 
     **What that costs, and why it is acceptable here but not generally.**
     What disappears is the ring segment *between* the two rows, so an inner
