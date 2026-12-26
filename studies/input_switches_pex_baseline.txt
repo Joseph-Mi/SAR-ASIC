@@ -1,7 +1,7 @@
 input switches -- extracted capacitance, by net and by pair
 
 capacitors                      99
-total                   865.989 fF
+total                   865.988 fF
 worst_net               363.398 fF   vs
 worst_pair              103.840 fF   b9 <-> vs
 
