@@ -1900,15 +1900,44 @@ def join_in_channels(
     # print rather than a gate that is only visible when it fires. A short
     # is not a DRC error and no deck will ever say this number, so the one
     # place it can be read is here.
-    checked = bars + [(None, *box[1:]) for box in foreign]
+    # **Foreign shapes keep the net `foreign_metal3` gave them.** They used
+    # to be relabelled `None` here, and that made this verdict disagree with
+    # the picker it exists to second-guess: `assign_riser_columns` is handed
+    # the same list and `sheet._clear` lets a riser overlap its OWN net, so
+    # a lane landing its via3 on its anchor -- which is how the seam
+    # connects at all -- came back as "gate_p9 against None", two different
+    # nets overlapping. A short that is a short by relabelling and not by
+    # geometry. Only the anchors carry a net, so for every other foreign
+    # shape this changes nothing, and a same-net pair cannot be a short by
+    # definition, so nothing real is let through: the mutation that bridges
+    # two different nets still fails.
+    checked = bars + list(foreign)
+    gap_for_message = sky130.METAL3_SPACING
     bad = shorts_between(checked)
     join_in_channels.checked = (len(checked), len(bad))
     if bad:
-        first = bad[0]
+        # Enough to act on. The first version named the two nets and their
+        # left edges, which says a conflict exists and nothing about where
+        # to put either shape instead -- and `None` for a foreign shape says
+        # less still, since "foreign" covers the ring spines, the logic's
+        # pads and the ladder's own bars. Both full extents, the overlap in
+        # each axis, and whether they touch: a short and a spacing error
+        # want different fixes, and only one of them is a DRC error.
+        lines = []
+        for net_a, net_b, a, b in bad[:5]:
+            over_x = min(a[1], b[1]) - max(a[0], b[0])
+            over_y = min(a[3], b[3]) - max(a[2], b[2])
+            lines.append(
+                f"  {net_a or '<foreign>'} ({a[0]:.3f}..{a[1]:.3f}, "
+                f"{a[2]:.3f}..{a[3]:.3f}) against {net_b or '<foreign>'} "
+                f"({b[0]:.3f}..{b[1]:.3f}, {b[2]:.3f}..{b[3]:.3f}): "
+                f"{'overlapping' if over_x > 0 and over_y > 0 else 'clear by'} "
+                f"x {over_x:+.3f} y {over_y:+.3f} against {gap_for_message:.3f}"
+            )
+        more = "" if len(bad) <= 5 else f"\n  ... and {len(bad) - 5} more"
         raise SystemExit(
             f"{len(bad)} metal3 pairs of different nets are neither apart nor "
-            f"clear; the first is {first[0]} against {first[1]} at x "
-            f"{first[2][0]:.3f} and {first[3][0]:.3f}"
+            f"clear:\n" + "\n".join(lines) + more
         )
 
     reached: dict[tuple, list] = {}
