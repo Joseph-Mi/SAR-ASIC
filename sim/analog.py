@@ -105,6 +105,25 @@ class MosSwitches:
     #: an NMOS to ground and a PMOS to the reference, always both.
     w_dac_n: float = 0.5
     w_dac_p: float = 1.0
+    #: Divide each branch's DAC switch unit count by this, flooring at one
+    #: unit. 1 leaves the binary sizing alone and is what every committed
+    #: measurement was taken at.
+    #:
+    #: The knob exists because the two flavours are nowhere near matched:
+    #: measured per unit at the plate's final value, the NMOS is 2,330 ohm
+    #: at tt against the PMOS's 25,161, and 2,455 against 173,689 at
+    #: ss/-40 -- 4x to 70x. A switch sized for a settling budget the other
+    #: flavour misses by seventy times is not sized for anything, and the
+    #: widths are `MosSwitches` defaults with no derivation from a clock
+    #: anywhere in the tree.
+    #:
+    #: Dividing the count rather than the width keeps each device a whole
+    #: number of drawn units and lets the per-branch taper re-derive itself.
+    #: The floor breaks the binary ratio at the light end -- branch 0 is one
+    #: unit and stays one -- which is the safe direction, since a relatively
+    #: wider switch settles faster.
+    dac_divisor_n: int = 1
+    dac_divisor_p: int = 1
 
 
 @dataclass(frozen=True)
@@ -555,7 +574,9 @@ def _dac_switches(scheme: NonOverlap, tag: str, bottom: str, bit: str | None, un
     """
     sw, dev, g = scheme.switches, scheme.devices, scheme.gates
     gate_n, gate_p = f"gate_n{tag}", f"gate_p{tag}"
-    n_load = sw.w_dac_n * units
+    units_n = max(1, units // sw.dac_divisor_n)
+    units_p = max(1, units // sw.dac_divisor_p)
+    n_load = sw.w_dac_n * units_n
 
     if bit is None:
         lines = _taper(dev, f"tn{tag}", "cnv_n", gate_n, n_load, g, odd=True)
@@ -565,7 +586,7 @@ def _dac_switches(scheme: NonOverlap, tag: str, bottom: str, bit: str | None, un
             *_nor(dev, f"gn{tag}", ["cnv_n", bit], pre_n, g),
             *_taper(dev, f"tn{tag}", pre_n, gate_n, n_load, g, odd=False),
         ]
-    lines.append(dev.nmos(f"dn{tag}", bottom, gate_n, "vss", "vss", sw.w_dac_n, sw.length, units))
+    lines.append(dev.nmos(f"dn{tag}", bottom, gate_n, "vss", "vss", sw.w_dac_n, sw.length, units_n))
     if bit is None:
         return lines
 
@@ -573,8 +594,8 @@ def _dac_switches(scheme: NonOverlap, tag: str, bottom: str, bit: str | None, un
     return lines + [
         *_inverter(dev, f"bn{tag}", bit, bit_n, g),
         *_nor(dev, f"gp{tag}", ["cnv_n", bit_n], f"gp_pre{tag}", g),
-        *_taper(dev, f"tp{tag}", f"gp_pre{tag}", gate_p, sw.w_dac_p * units, g, odd=True),
-        dev.pmos(f"dp{tag}", bottom, gate_p, "vref", "vdd", sw.w_dac_p, sw.length, units),
+        *_taper(dev, f"tp{tag}", f"gp_pre{tag}", gate_p, sw.w_dac_p * units_p, g, odd=True),
+        dev.pmos(f"dp{tag}", bottom, gate_p, "vref", "vdd", sw.w_dac_p, sw.length, units_p),
     ]
 
 
