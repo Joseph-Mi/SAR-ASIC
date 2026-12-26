@@ -31,6 +31,17 @@ import crossing_nets  # noqa: E402
 import sky130  # noqa: E402
 
 STEP = 1.0
+GRID = sky130.LAYOUT_GRID
+
+
+def snap(um):
+    """To the manufacturing grid. 422 of the first run's 702 violations were
+    offgrid, because nothing did this: a port at an arbitrary coordinate plus
+    half a wire width lands between grid points, and only the FEOL deck sees
+    it (M7's lesson, which cost 46 shapes from two midpoint divisions)."""
+    return round(um / GRID) * GRID
+
+
 W, H = 334.88, 225.76
 WIRE = 1.0
 VIA_COST = 8  # steps; high enough that a turn is taken only when it pays
@@ -61,14 +72,30 @@ LAYERS = (
 )
 
 
+def dbox(dbu, x0, y0, x1, y1):
+    """A snapped box in database units."""
+    return db.Box(
+        int(round(snap(x0) / dbu)),
+        int(round(snap(y0) / dbu)),
+        int(round(snap(x1) / dbu)),
+        int(round(snap(y1) / dbu)),
+    )
+
+
 def rasterise(layout, nx, ny):
     dbu = layout.dbu
     tops = [c for c in layout.top_cells()]
     assert len(tops) == 1, [c.name for c in tops]
+    # The MiM plates keep unrelated metal further off than metal's own
+    # spacing: `capm.2b_a` is 1.2 from the bottom plate and `capm.11` is 1.34
+    # from the plate, the latter corroborated twice and so the one to trust.
+    # Neither was in the obstacle map, which cost 55 `capm.2b_a` violations.
+    capm = db.Region(tops[0].begin_shapes_rec(layout.layer(*sky130.MIM_GDS_PLATE)))
+    capm_keep = capm.sized(int(sky130.MIM_METAL_SPACING / dbu)).merged()
     out = []
     for spec, keep, _ in LAYERS:
         region = db.Region(tops[0].begin_shapes_rec(layout.layer(*spec)))
-        grown = region.sized(int(keep / dbu))
+        grown = (region.sized(int(keep / dbu)) + capm_keep).merged()
         blocked = bytearray(nx * ny)
         for poly in grown.merged().each():
             bb = poly.bbox().to_dtype(dbu)
@@ -219,12 +246,7 @@ def main():
             px, py = port.x + ox, port.y + oy
 
             def box(half, px=px, py=py):
-                return db.Box(
-                    int((px - half) / dbu),
-                    int((py - half) / dbu),
-                    int((px + half) / dbu),
-                    int((py + half) / dbu),
-                )
+                return dbox(dbu, px - half, py - half, px + half, py + half)
 
             for al in (0, 1):
                 routes.shapes(lay[al]).insert(box(WIRE / 2))
@@ -234,7 +256,10 @@ def main():
                     "router has no way up from -- it runs on met3 and met4"
                 )
             for via_spec, metal_spec in up[port.layer]:
-                routes.shapes(layout.layer(*via_spec)).insert(box(0.1))
+                routes.shapes(layout.layer(*via_spec)).insert(box(sky130.VIA2_SIDE / 2))
+                routes.shapes(lay[0]).insert(
+                    box(max(sky130.VIA2_SIDE / 2 + sky130.VIA2_METAL3_ENCLOSURE, WIRE / 2))
+                )
                 routes.shapes(layout.layer(*metal_spec)).insert(box(WIRE / 2))
         for path in paths:
             for i in range(len(path) - 1):
@@ -242,27 +267,38 @@ def main():
                 bx, by, bl = path[i + 1]
                 if al != bl:
                     nv += 1
-                    routes.shapes(via).insert(
-                        db.Box(
-                            int((ax * STEP - 0.1) / dbu),
-                            int((ay * STEP - 0.1) / dbu),
-                            int((ax * STEP + 0.1) / dbu),
-                            int((ay * STEP + 0.1) / dbu),
-                        )
-                    )
+                    # Two defects lived in the four lines this replaces.
+                    # `int()` TRUNCATES, and 81.1 / 0.001 is 81099.99999 in
+                    # binary, so the edge landed on 81.099 and 197 shapes
+                    # read offgrid -- the snapping helper existed and this
+                    # call was not using it. And a via is not a bare square:
+                    # it wants metal on both layers enclosing it by the rule,
+                    # which is the other 128.
+                    cx, cy = ax * STEP, ay * STEP
+                    h = sky130.VIA3_SIDE / 2
+                    routes.shapes(via).insert(dbox(dbu, cx - h, cy - h, cx + h, cy + h))
+                    for metal, enc in (
+                        (lay[0], sky130.VIA3_METAL3_ENCLOSURE_CORNER),
+                        (lay[1], sky130.VIA3_METAL4_ENCLOSURE),
+                    ):
+                        e = max(h + enc, WIRE / 2)
+                        routes.shapes(metal).insert(dbox(dbu, cx - e, cy - e, cx + e, cy + e))
                     continue
                 px0, px1 = sorted((ax * STEP, bx * STEP))
                 py0, py1 = sorted((ay * STEP, by * STEP))
                 routes.shapes(lay[al]).insert(
-                    db.Box(
-                        int((px0 - WIRE / 2) / dbu),
-                        int((py0 - WIRE / 2) / dbu),
-                        int((px1 + WIRE / 2) / dbu),
-                        int((py1 + WIRE / 2) / dbu),
-                    )
+                    dbox(dbu, px0 - WIRE / 2, py0 - WIRE / 2, px1 + WIRE / 2, py1 + WIRE / 2)
                 )
                 length += STEP
-                blocked[al][by * nx + bx] = 1
+                # Mark the whole segment plus a cell of keep-away, not just
+                # its endpoint. Marking the endpoint alone let two routes
+                # pass within the spacing rule and cost 56 m3.2/m4.2
+                # violations: a wire is a line, and only its last point was
+                # ever an obstacle to the next net.
+                for cx in range(min(ax, bx) - 1, max(ax, bx) + 2):
+                    for cy in range(min(ay, by) - 1, max(ay, by) + 2):
+                        if 0 <= cx < nx and 0 <= cy < ny:
+                            blocked[al][cy * nx + cx] = 1
         drawn += 1
         vias += nv
         total += length
