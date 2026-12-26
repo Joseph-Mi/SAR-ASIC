@@ -100,6 +100,9 @@ needs_pdk = pytest.mark.skipif(
 ARRAY = (199.170, 93.640)
 INPUT_SWITCHES = (111.935, 80.320)
 PHASE_GEN = (162.560, 22.890)
+#: The comparator, which shares the DAC's band and is why that band's clear
+#: width is not the strip's. Read from its own streamed GDS like the rest.
+COMPARATOR = (25.770, 33.595)
 #: The narrowest row the DAC's ladder can be packed into.
 NARROWEST_DAC_ROW = 255.680
 #: The two logic rows a single row-pair removes.
@@ -479,6 +482,110 @@ def test_the_row_that_closes_it_is_the_cheapest_one_to_move():
 
 
 @needs_pdk
+def test_the_band_is_also_too_narrow_for_the_block_as_drawn():
+    """Height is not the only axis the band fails on, and the other one has
+    never been stated.
+
+    Everything written about this band -- the finding, the cost model, the
+    levers -- is about **height**, and treats the band as though its width
+    were the strip's. It is not: the comparator sits at x 0 to 25.770 in the
+    same band, so the clear run above it is 309.110 um, and the block as
+    drawn is 319.070 wide. It misses by **9.960 um** in a dimension no
+    lever in this file touches, because every one of them trades rows
+    against height.
+
+    Which is the free-rectangle error once more, from the other side. The
+    band has the area and even, after the shared ring, nearly the height;
+    what it does not have is a *rectangle* of the block's shape, and three
+    documents in this repository record making exactly that mistake before
+    (`docs/floorplan.md` on the array's pitch, DD-19 on the capacitor band,
+    and the DAC area finding on the region beside the comparator).
+
+    So closing the height does not close the band. Either the comparator
+    leaves this band -- it is 25.770 x 33.595 and the strip has room beside
+    the input switches -- or the DAC's rows come below 309.110, which is a
+    `ROW_WIDTH` change and costs rows, which costs the height back.
+    """
+    import template
+
+    strip_width = template.analog_strip()[0]
+    clear = strip_width - COMPARATOR[0]
+    assert clear == pytest.approx(309.110, abs=0.01)
+
+    import floorplan
+
+    drawn = next(b for b in floorplan.BLOCKS if b.name == "dac_switches")
+    assert drawn.drawn is not None
+    width = drawn.drawn[0]
+    assert width == pytest.approx(319.070, abs=0.01)
+
+    assert width > clear, (
+        f"the block is {width:.3f} um wide and the band clears {clear:.3f} -- if this "
+        "has closed, the comparator moved or the rows narrowed, and the band finding "
+        "needs re-reading rather than this test deleting"
+    )
+    assert width - clear == pytest.approx(9.960, abs=0.05)
+
+    # The control: the band *would* be wide enough if the comparator were not
+    # in it, so this is the comparator's placement and not the block's width.
+    assert width < strip_width
+
+
+@needs_pdk
+def test_the_band_cost_model_is_optimistic_against_the_block_as_drawn():
+    """What the band arithmetic says the eight rows need, against what they
+    measured when they were drawn.
+
+    **Every other test here grades the cost model against itself.** `_cost`
+    is asserted at 63.260 unshared and 55.360 with the pfet pair shared, and
+    both come out of the same arithmetic the assertion is written from -- so
+    the model could be optimistic by any amount and nine tests would pass.
+    It is optimistic by 4.475 um, which is 22% of the real shortfall, and
+    nothing in this file could say so.
+
+    Where it goes: `best` searches every ordering and shares **both** pfet
+    pairs, where the block as drawn shares one. `tech/floorplan.py` records
+    why -- the gap a ring gives back is also a metal4 routing channel, and
+    sharing both takes the ladder's channels from 6, 6, 8 tracks to 2, 6, 2
+    where thirteen nets want one. So the model costs a configuration that
+    does not route, which is the same category error as a free area that is
+    not a free rectangle: an optimum over a space including illegal points.
+
+    The consequence is the number to quote. Over the band by **20.605** um,
+    not the 16.130 the model gives -- and 20.605 is what `scripts/
+    tile-draft.py` independently reports as `OVER THE STRIP BY 20.61`, from
+    the placed GDS rather than from any of this arithmetic.
+    """
+    import itertools
+
+    import floorplan
+
+    drawn = next(b for b in floorplan.BLOCKS if b.name == "dac_switches")
+    assert drawn.drawn is not None, "the DAC has no drawn footprint to grade against"
+    height = drawn.drawn[1]
+    assert height == pytest.approx(59.835, abs=0.01)
+
+    heights = _standalone_heights()
+    model = min(_cost(heights, o, ("p",)) for o in itertools.permutations(sorted(heights)))
+    assert model == pytest.approx(55.360, abs=0.05)
+
+    # The direction is the whole point: a model that *over*-states the need
+    # is a conservative bound, and this one is not.
+    assert model < height, (
+        f"the cost model asks {model:.3f} um and the block drew {height:.3f} -- if the "
+        "model has become the pessimistic one this test is stale rather than the model "
+        "wrong, and the band figures should be re-read from it"
+    )
+    assert height - model == pytest.approx(4.475, abs=0.05)
+
+    over = height - _available()
+    assert over == pytest.approx(20.605, abs=0.05), (
+        f"the block as drawn is {over:.3f} um over its band, and this is the figure to "
+        "quote rather than the model's -- tile-draft.py reports the same 20.61 from the "
+        "placed GDS"
+    )
+
+
 def test_six_rows_is_not_a_configuration_the_placer_can_produce() -> None:
     """The premise under every six-row figure in this file, measured.
 
