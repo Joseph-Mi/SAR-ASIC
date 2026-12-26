@@ -90,13 +90,13 @@ def flavour_of(line: str) -> str:
     raise ValueError(f"neither flavour is named in: {line[:60]}")
 
 
-def gates(devices) -> dict:
+def gates(devices, key=gate_of) -> dict:
     """The devices of each gate, in the order the netlist gives them."""
     found: dict[str, list] = collections.defaultdict(list)
     for line in devices:
         if not line.strip():
             continue
-        found[gate_of(line.split()[0])].append(line)
+        found[key(line.split()[0])].append(line)
     return dict(found)
 
 
@@ -371,7 +371,9 @@ GATE_GAP = max(
 )
 
 
-def pack_columns(devices, order, sizes, gap: float = GATE_GAP) -> tuple[dict, dict]:
+def pack_columns(
+    devices, order, sizes, gap: float = GATE_GAP, key=gate_of
+) -> tuple[dict, dict]:
     """Place each gate as a column: its nfets in one row, its pfets above.
 
     Two rows and not one per device, because a gate's two halves share
@@ -383,7 +385,7 @@ def pack_columns(devices, order, sizes, gap: float = GATE_GAP) -> tuple[dict, di
     Returns the placement, keyed by device name, and the two rows'
     baselines.
     """
-    found = gates(devices)
+    found = gates(devices, key)
     placed, x = {}, 0.0
     for gate in order:
         if gate not in found:
@@ -424,7 +426,7 @@ def pack_columns(devices, order, sizes, gap: float = GATE_GAP) -> tuple[dict, di
     return placed, {"n": 0.0, "p": lift}
 
 
-def measured_widths(devices, sizes, gap: float = GATE_GAP) -> dict:
+def measured_widths(devices, sizes, gap: float = GATE_GAP, key=gate_of) -> dict:
     """Each gate's real width, from what Magic reports for its cells.
 
     This is what replaces `finger_widths` once the gencells exist, and
@@ -432,7 +434,7 @@ def measured_widths(devices, sizes, gap: float = GATE_GAP) -> dict:
     block will actually have, not against a proxy for it.
     """
     widest = {}
-    for gate, lines in gates(devices).items():
+    for gate, lines in gates(devices, key).items():
         rows = {"n": 0.0, "p": 0.0}
         for line in lines:
             rows[flavour_of(line)] += sizes[device_name(line)][0] + gap

@@ -56,7 +56,7 @@ SWITCH = re.compile(r"^d[pn]")
 #: errors, and at 5.010 um the ranking inverts. Fewer wide rows beat more
 #: narrow ones because a guard ring's allowance is charged per row and paid
 #: across that row's whole width.
-LOGIC_ROW_WIDTH = 320.0
+LOGIC_ROW_WIDTH = 270.0
 
 #: How wide a ladder row may get. Not `input_switch_place.ROW_WIDTH`, which
 #: is 120 and tuned for a block that sits beside the array: every row pair
@@ -183,6 +183,16 @@ def gate_nets(switches, folded) -> dict:
     return out
 
 
+def column_of(name: str) -> str:
+    """Which column a logic device shares: both halves of a NOR, not one each.
+
+    `phase_gen_place.gate_of` drops one character from each end, which for
+    `Xgn0n0` / `Xgn0p0` leaves `gn0n` and `gn0p` -- two "gates", each with
+    one row empty.
+    """
+    return re.sub(r"^(g[np]\d)[np]$", r"\1", logic.gate_of(name))
+
+
 def is_switch(name: str) -> bool:
     """Is this device one of the DAC's own switches, rather than its logic?"""
     return SWITCH.match(name) is not None
@@ -259,7 +269,7 @@ def wrap(body, order, sizes, row_width: float = LOGIC_ROW_WIDTH) -> list[list[st
     the order rather than re-annealing keeps the ordering the anneal bought:
     gates that wanted to be neighbours still are, except across the few cuts.
     """
-    widths = logic.measured_widths(body, sizes)
+    widths = logic.measured_widths(body, sizes, key=column_of)
     rows, current, used = [], [], 0.0
     for gate in order:
         width = widths[gate]
@@ -341,14 +351,14 @@ def place(
     lift = max(tops) + group_gap()
 
     body = [_line_of(d) for d in gates]
-    order = slice_order(logic.measured_widths(body, sizes))
+    order = slice_order(logic.measured_widths(body, sizes, key=column_of))
     for index, chunk in enumerate(wrap(body, order, sizes, row_width)):
         # `gate_of` takes the raw first field -- it strips the SPICE letter
         # and the half suffix in one slice -- so passing `device_name`'s
         # output here strips one character too many and loses the gate.
         wanted = set(chunk)
-        part = [line for line in body if logic.gate_of(line.split()[0]) in wanted]
-        sub, bases = logic.pack_columns(part, chunk, sizes)
+        part = [line for line in body if column_of(line.split()[0]) in wanted]
+        sub, bases = logic.pack_columns(part, chunk, sizes, key=column_of)
         height = 0.0
         for name, (row, x, _, tall, _) in sub.items():
             key = f"{row}l{index}"

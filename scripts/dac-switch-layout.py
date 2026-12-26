@@ -230,14 +230,36 @@ def main() -> int:
     # fixture's shape rather than the block's.
     starved, starved_base = dac_switch_place.place(found, sizes, ladder_width=1.0)
     logic_width, _ = dac_switch_place.extent(starved, starved_base, sizes)
-    if width > logic_width + 1e-6:
+    # The guard used to refuse any block whose width the *ladder* sets, on the
+    # grounds that `LADDER_ROW_WIDTH` was then buying rows at the cost of
+    # width. That was the right check while the logic was the wider half. It
+    # is not any more: merging each NOR's two halves into one column -- they
+    # were split by `gate_of` dropping a character from each end, so `Xgn0n0`
+    # and `Xgn0p0` became two "gates" each with an empty row -- took the logic
+    # to 264.41 um, under the ladder's 274.85.
+    #
+    # So the question the guard should ask is not which half is wider, it is
+    # whether the block fits where it has to go. Width buys height here, and
+    # height is what binds: the band above the comparator is the strip's width
+    # less the comparator's, and a block inside it may legitimately be as wide
+    # as the ladder wants.
+    import floorplan as _fp
+
+    comparator = next(b for b in _fp.BLOCKS if b.name == "comparator")
+    band_width = template.analog_strip()[0] - comparator.drawn[0]
+    if width > band_width + 1e-6:
         raise SystemExit(
-            f"the ladder sets the block's width -- {width:.2f} um against the "
-            f"{logic_width:.2f} um the logic alone needs -- so LADDER_ROW_WIDTH "
-            f"({dac_switch_place.LADDER_ROW_WIDTH}) is too large and is buying rows "
-            "at the cost of width"
+            f"the block is {width:.2f} um wide against the {band_width:.2f} um "
+            "the band above the comparator clears -- so LADDER_ROW_WIDTH "
+            f"({dac_switch_place.LADDER_ROW_WIDTH}) or LOGIC_ROW_WIDTH "
+            f"({dac_switch_place.LOGIC_ROW_WIDTH}) is buying rows at the cost "
+            "of a width the floorplan does not have"
         )
-    print(f"  ladder stays inside the logic's {logic_width:.2f} um width")
+    setter = "ladder" if width > logic_width + 1e-6 else "logic"
+    print(
+        f"  the {setter} sets the width, {width:.2f} um, inside the band's "
+        f"{band_width:.2f}"
+    )
 
     # The ladder's gate escapes must not cost a ROW, and must leave the
     # ladder inside the width the logic already sets. Not "must not cost
@@ -268,15 +290,21 @@ def main() -> int:
             "riser freedom costs a row here and two does not -- re-derive it "
             "rather than paying a guard-ringed pair for one more column"
         )
-    if with_escape > logic_width + 1e-6:
+    # Graded against the band rather than against the logic, for the reason
+    # the width guard above records: since each NOR's halves share a column
+    # the logic is the narrower half, so "wider than the logic" no longer
+    # means "too wide". What the escape must not do is push the block past
+    # the room it has.
+    if with_escape > band_width + 1e-6:
         raise SystemExit(
-            f"the ladder's gate escapes take it past the logic: {with_escape:.2f} "
-            f"um against the logic's {logic_width:.2f} um, so the escape now sets "
-            "the block's width"
+            f"the ladder's gate escapes take it past the band: {with_escape:.2f} "
+            f"um against the {band_width:.2f} um above the comparator, so the "
+            f"{dac_switch_place.gate_escape():.3f} um escape is buying riser "
+            "freedom at the cost of a width the floorplan does not have"
         )
     print(
         f"  ladder gate escapes: {bare:.2f} -> {with_escape:.2f} um in "
-        f"{len(escaped_base)} rows, inside the logic's {logic_width:.2f}"
+        f"{len(escaped_base)} rows, inside the band's {band_width:.2f}"
     )
 
     script = WORK / f"{TOP}.tcl"
