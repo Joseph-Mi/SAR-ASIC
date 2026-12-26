@@ -373,6 +373,41 @@ Nothing exists. Six islands.
       shields nothing from above, so the expensive option was never on the
       table -- the bounding box had been read as a plane
 
+- [ ] **Compact the input switches' escape band: 11.39 um of the block's
+      62.940 is routing above the last device.** Spotted by eye on the
+      rendered tile -- the met3 risers run far past the top of the shielded
+      device rows and the met4 lanes sit entirely above them -- and then
+      measured:
+
+      ```
+        diffusion (the actual devices)   y  0.440 ..  50.300
+        met1 / li                        y -1.085 ..  51.870
+        met2                             y -0.045 ..  50.805
+        met3                             y  1.030 ..  61.690   <- 11.39 past
+        met4                             y 52.515 ..  61.665   <- wholly above
+      ```
+
+      So the devices end at 50.300 and the block is 62.940 tall. The band
+      between is escape routing and nothing else: **18.1% of the block's
+      height, and 11.39 um of the analog strip.**
+
+      That is a large lever against a strip with **2.285 um** of spare height
+      at the declared 70 um split -- it is roughly five times the entire
+      margin the floorplan closes with. Worth taking before any other height
+      is bought, and worth taking before the digital half is asked to shrink.
+
+      What to try, cheapest first: pitch the met4 lanes onto the met3 riser
+      channels that already exist rather than giving them a band of their
+      own (the error DD-19 records as giving each capacitor its own lane --
+      though there it *shorted* nets, so this wants the net-count gate, not
+      just DRC); then fold the risers so a port's climb starts at its own row
+      instead of at the block top. Both are `layout/` changes to the block's
+      own generator, not to the tile router.
+
+      Note the band is where the tile router currently lands every one of
+      this block's 28 met4 ports, so compacting it and re-running
+      `make route-two-layer` are one change
+
 ### 5. Signoff gaps nobody has run
 
 Found 2026-12-26 by checking rather than remembering:
