@@ -139,12 +139,55 @@ retires the 1,910 um2 sliver. 456 + 1,910 = 2,366, which is the 1,068 +
   down to the 0.800 um floor. 2.600 also makes the block 349.94 wide, past
   the strip, and is independently refused by riser demand (the DAC wants
   3.053 columns per gap against three available).
+- **Row cutting.** Rows *can* be cut -- diffusion is not continuous (227
+  shapes, minimum separation 0.52 um, no top-level diffusion or poly), and
+  the cheapest cuts are the 2.01 um gaps between ladder branches, which
+  sever no signal net. It still does not fit: a beam search over cut
+  placements tops out 2.91 um over, with 32 pieces, assuming zero clearance
+  to neighbours, no source spines and no gate channel -- all of which make
+  it worse. By area alone the cut-and-stacked block needs 99.7% fill of the
+  two free regions. And 26 signal nets would have to cross between pieces,
+  into logic channels already at 7/8 and 8/8 metal4 tracks.
+- **Rectilinear guard rings.** The process permits them -- every rule named
+  (`nwell.4`, `LU.2`, `LU.3`, implant) is a containment, reach, width or
+  spacing rule, and an L-shaped ring with a notch was drawn and came back
+  clean on Magic and all KLayout decks, with controls at 14.5 um clean and
+  15.5 um firing `LU.2`. But **ring shape saves no height**; ring *sharing*
+  does, and plain rectangles are enough for that. Latch-up is nowhere near
+  binding: 11.18 um of margin as drawn against a 14.915 um limit, and still
+  5.03 um with one ring per flavour over four rows.
 - **Shared guard rings, pairs.** Implemented and drawn. Worth 2.700 um per
   nfet pair and 3.950 per pfet pair; the block shares one pair, because the
   gap a ring returns is also a metal4 routing channel and sharing both takes
   the ladder's channels to 2, 6, 2 tracks where 13 nets want one.
 
 ## The checklist
+
+### 0. The logic rows are mostly empty, and nobody has asked why
+
+Found while killing the row-cut idea, and it is the largest unexamined
+lever in the block. Device width against gap width, per row:
+
+```
+  n0    252.26 device   17.16 gap      nl0    47.56 device   265.10 gap
+  n1    251.06            3.90         pl0    51.62          252.68
+  p0    253.69           21.16         nl1    74.44          227.05
+  p1    250.96            8.89         pl1   116.98          194.16
+```
+
+The four ladder rows are nearly solid. The four **logic** rows are 62% to
+85% gap -- about 939 um of gap against 290 um of device. At `GATE_GAP` 3.2
+um over 94 gaps only ~300 um is accounted for, so roughly **640 um is n/p
+column-alignment padding**.
+
+Those rows are also the widest in the block (304-313 um end x), so they set
+the 319.070 width that misses the band by 9.960, and they are four of eight
+rows, so they carry about half the height through ring allowance.
+
+- [ ] Decompose the gap per category and per row
+- [ ] Establish whether n/p alignment is a routing requirement, a DRC one,
+      or a convenience
+- [ ] Price re-wrapping the logic by width rather than by gate pairing
 
 ### 1. A sizing that both fits and routes
 
