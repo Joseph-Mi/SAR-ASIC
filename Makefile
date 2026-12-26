@@ -688,6 +688,24 @@ drc-phase-gen: phase-gen-layout
 dac-switch-layout:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/dac-switch-layout.py
 
+## antenna: Magic's antenna check on every drawn block, plus its control
+## 	Never run on this project before 2026-12-26, and not by sak-drc.sh: the
+## 	running KLayout decks carry no antenna rule at all and Magic's ten are
+## 	reached by a command the DRC flow never issues. The control is a layout
+## 	built to violate, so a clean result means the check ran rather than that
+## 	nothing was asked.
+antenna:
+	@docker_exec() { :; }; \
+	OUT=$(BUILD_DIR)/antenna/control GDS=$(BUILD_DIR)/antenna/control/antctl.gds \
+	    sh scripts/antenna-check.sh > /dev/null 2>&1 && \
+	    { echo "the antenna control passed, so the check is not checking"; exit 1; } || \
+	    echo "control: violates, as it must"
+	@for b in strongarm top_switch phase_gen input_switches dac_switches cap_array; do \
+	    [ -f $(BUILD_DIR)/layout/$$b.gds ] || continue; \
+	    OUT=$(BUILD_DIR)/antenna GDS=$(BUILD_DIR)/layout/$$b.gds \
+	        sh scripts/antenna-check.sh || true; \
+	done
+
 ## drc-dac-switch: all five decks on the DAC switch block
 drc-dac-switch: dac-switch-layout
 	@sak-drc.sh -b -w $(BUILD_DIR)/dacsw/drc $(BUILD_DIR)/layout/dac_switches.gds
