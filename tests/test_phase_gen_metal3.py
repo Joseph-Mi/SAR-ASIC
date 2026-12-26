@@ -88,17 +88,16 @@ def test_every_terminal_of_the_block_is_on_metal3() -> None:
     """
     boxes = pads()
     landings = [box for box in boxes if abs((box[3] - box[2]) - LANDING_HEIGHT) < 1e-6]
-    # The router draws two more shapes on metal3 per terminal: a riser
-    # up to the net's lane, and a hop across to the riser's column at
-    # the landing's own height. So a terminal is three shapes, and
-    # counting them by role still says every terminal arrived.
+    # The router adds a hop per terminal, at the landing's own height, and
+    # then as few risers as it can: a terminal may share its net's column.
     assert len(landings) == 2 * TERMINALS, (
         f"{len(landings)} shapes at the landing height, expected a pad and a "
         f"hop for each of {TERMINALS} terminals"
     )
-    assert len(boxes) == 3 * TERMINALS, (
-        f"{len(boxes)} metal3 shapes, expected a pad, a hop and a riser for "
-        f"each of {TERMINALS} terminals"
+    risers = len(boxes) - len(landings)
+    assert 0 < risers < TERMINALS, (
+        f"{risers} risers for {TERMINALS} terminals: at one each, the gate gap "
+        "this block is packed at has no room for them"
     )
 
 

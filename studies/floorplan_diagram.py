@@ -81,7 +81,11 @@ def digital_placed() -> tuple[float, float]:
 
 
 def dac_estimates() -> tuple[float, float]:
-    """The two borrowed-density estimates for the undrawn DAC block.
+    """The two borrowed-density estimates the DAC block was sized by.
+
+    Kept now that the block is drawn, because the comparison is the result:
+    measured, it is outside the range entirely, so the optimistic metric was
+    out by 1.90x and the pessimistic by 1.22x.
 
     From `floorplan.DAC_ESTIMATE_UM2`, which `tests/test_dac_switch_area.py`
     holds against what it measures from the netlist -- so this figure is not
@@ -175,7 +179,7 @@ def floorplan_figure(out_dir: pathlib.Path = OUT_DIR) -> pathlib.Path:
             fontsize=house.FONT_SMALL - 1.2,
         )
 
-    # What is left, and the undrawn block that wants it.
+    # What is left, which is now less than nothing.
     ax.add_patch(
         mpatches.Rectangle(
             (0, 0),
@@ -192,7 +196,7 @@ def floorplan_figure(out_dir: pathlib.Path = OUT_DIR) -> pathlib.Path:
         strip_w / 2,
         (strip_h - used_h) / 2,
         f"free {floorplan.strip_area() - floorplan.drawn_area():,.0f} um2\n"
-        f"dac_switches (undrawn), est {low:,.0f} - {high:,.0f}",
+        f"every block drawn; DAC est was {low:,.0f} - {high:,.0f}",
         ha="center",
         va="center",
         color=house.INK,
@@ -364,11 +368,11 @@ def floorplan_figure(out_dir: pathlib.Path = OUT_DIR) -> pathlib.Path:
     bar.text(
         0.0,
         -0.11,
-        f"Analog is {100 * floorplan.utilisation():.1f}% committed with every drawn "
-        "block in it. The DAC switches are\n"
-        f"undrawn; {low:,.0f} - {high:,.0f} um2 is two densities borrowed from another "
-        "block, which this\ntree measures as non-transferable, so the range is the "
-        "result and not its midpoint.\nDigital segments are synthesis shares scaled "
+        f"Analog is {100 * floorplan.utilisation():.1f}% committed with every block "
+        "drawn, so area alone rules out\nany packing. The DAC switches were estimated "
+        f"at {low:,.0f} - {high:,.0f} um2, two densities borrowed\nfrom another block; "
+        "drawn, they are outside that range entirely, which is this tree's\nmeasured "
+        "verdict on borrowing one.\nDigital segments are synthesis shares scaled "
         f"onto the measured {placed_um2:,.0f} um2 of\nplaced cells; the remainder to "
         "the die is routing, filler and whitespace.",
         transform=bar.transAxes,

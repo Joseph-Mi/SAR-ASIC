@@ -58,6 +58,7 @@ from __future__ import annotations
 import dataclasses
 
 import comparator_layout
+import device_strap
 import input_switch_guard as guard
 import sky130
 
@@ -76,7 +77,7 @@ MAX_FINGERS = 64
 #: strip's own 334.88 um: the array takes about 97 of that and the block
 #: has to leave room beside it, and a block three times as wide as it is
 #: tall is as awkward to route into as the sliver it replaced.
-ROW_WIDTH = 120.0
+ROW_WIDTH = 130.0
 
 
 def fold(devices, max_fingers: int = MAX_FINGERS) -> tuple:
@@ -144,6 +145,7 @@ def pack(
     row_width: float = ROW_WIDTH,
     escape: float = 0.0,
     gate_net=None,
+    share_rings=(),
 ) -> tuple[dict, dict]:
     """Assign every segment a row and an x, and give each row its baseline.
 
@@ -192,20 +194,49 @@ def pack(
         if row:
             rows.append((kind, row))
 
+    # Which rows will share a ring with the row above. `share_rings` is the
+    # set of flavour letters allowed to pair, not a flag, because the gap
+    # a shared ring reclaims is **also a routing channel**: measured on the
+    # DAC, sharing both ladder pairs takes its three ladder channels from
+    # 6, 6, 8 metal4 tracks to 2, 6, 2, and 13 nets want one. So which
+    # pairs to share is a trade against track demand and has to be
+    # selectable.
+    # Greedy over consecutive same-flavour rows, which is the same rule
+    # `input_switch_guard.pair_rows` applies to the finished baseline -- the
+    # two have to agree or the rings are drawn around a spacing nobody left
+    # room for, so the agreement is asserted downstream rather than assumed.
+    paired = [False] * len(rows)
+    share = set(share_rings or ())
+    index = 0
+    while index + 1 < len(rows):
+        kind = rows[index][0]
+        if kind in share and kind == rows[index + 1][0]:
+            paired[index] = True
+            index += 2
+        else:
+            index += 1
+
     baseline: dict[str, float] = {}
     y = 0.0
     counts = {"n": 0, "p": 0}
-    for kind, names in rows:
+    for position, (kind, names) in enumerate(rows):
         key = f"{kind}{counts[kind]}"
         counts[kind] += 1
         baseline[key] = y
         tallest = max(sizes[name][1] for name in names)
-        # Room for this row's guard ring on both sides and for the next
-        # row's ring to clear it. Without the allowance the rings land on
-        # their own devices, and for the pfet rows the clearance is
-        # `nwell.2a` again -- the same 1.27 um that spaces the segments
-        # along a row, binding vertically too.
-        y += tallest + 2 * guard.ring_allowance(key) + guard.row_gap(key)
+        if paired[position]:
+            # This row shares its ring with the next, so neither the
+            # allowance nor the row gap falls between them. What does is the
+            # rails: `device_strap` runs them OUTSIDE each device, so the two
+            # rows are held apart rail to rail and not implant to implant.
+            y += tallest + 2 * device_strap.outside_reach() + device_strap.RAIL_GAP
+        else:
+            # Room for this row's guard ring on both sides and for the next
+            # row's ring to clear it. Without the allowance the rings land on
+            # their own devices, and for the pfet rows the clearance is
+            # `nwell.2a` again -- the same 1.27 um that spaces the segments
+            # along a row, binding vertically too.
+            y += tallest + 2 * guard.ring_allowance(key) + guard.row_gap(key)
     # The row keys each segment was given, against the rows that got a
     # baseline -- not the segment names, which was the first version of
     # this check and compared two different kinds of string, so it fired on

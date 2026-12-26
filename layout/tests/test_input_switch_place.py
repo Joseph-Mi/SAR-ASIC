@@ -252,9 +252,10 @@ def test_the_fold_narrows_the_block_and_bounds_the_cell():
 
     wide, _, loose = packed(found)
     narrow, taller, tight = packed(folded)
-    assert narrow < wide / 2, (
-        f"the fold narrowed the block from {wide:.1f} to {narrow:.1f} um, less than "
-        "the halving that pays for the rows it costs"
+    assert narrow <= place.ROW_WIDTH < wide, (
+        f"the fold narrowed the block from {wide:.1f} to {narrow:.1f} um against a "
+        f"row cap of {place.ROW_WIDTH:.1f} -- the fold's job is to bring the block under "
+        "the cap, and how far under is the cap's doing, not the fold's"
     )
     assert tight < loose / 5, (
         f"the worst cell is still {tight:.1f}:1 against {loose:.1f}:1 unfolded"

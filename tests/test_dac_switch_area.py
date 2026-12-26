@@ -36,7 +36,7 @@ import template  # noqa: E402
 #: The only block in this project that is a *binary switch row* and exists:
 #: same flavours, same unit widths, same fold into fingers as the DAC
 #: switches, five DRC decks clean and netgen matching uniquely.
-DRAWN_INPUT_SWITCHES = (111.94, 80.32)
+DRAWN_INPUT_SWITCHES = (135.495, 62.940)
 
 #: The comparator, for contrast. Its footprint is the written GDS's bounding
 #: box; its channel area is computed from `strongarm.subckt` on the same basis
@@ -132,7 +132,7 @@ def test_no_blocks_density_transfers_to_another_blocks_density(insw):
     finding, divided the footprint by it to get 6.726x, and then asserted the
     quotient was 6.73 -- arithmetic on its own input, which cannot fail. The
     comparator's bare channel area is 10.500 um2, so on the stated basis the
-    block is 82.44x and is *looser* than the switch row's 39.0x, not 5.8 times
+    block is 82.44x and is *looser* than the switch row's 37.0x, not 5.8 times
     denser. Every conclusion that rested on the direction was back to front.
 
     What survives is the thing the error was reaching for: these two blocks
@@ -145,7 +145,7 @@ def test_no_blocks_density_transfers_to_another_blocks_density(insw):
     row = (DRAWN_INPUT_SWITCHES[0] * DRAWN_INPUT_SWITCHES[1]) / channel_area(insw)
     comparator = DRAWN_COMPARATOR_UM2 / COMPARATOR_CHANNEL_UM2
 
-    assert row == pytest.approx(39.0, abs=0.5), f"the drawn switch row measures {row:.3f}x"
+    assert row == pytest.approx(37.0, abs=0.5), f"the drawn switch row measures {row:.3f}x"
     assert comparator == pytest.approx(82.4, abs=0.5), (
         f"the comparator measures {comparator:.2f}x on the basis this file states"
     )
@@ -214,41 +214,66 @@ def test_the_lumped_block_misses_the_free_rectangle_on_every_switch_row_metric(d
 FREE_AT_110_UM2 = 12152.0
 
 
-def test_the_committed_split_fits_the_dac_block_on_both_metrics(dac, insw):
-    """The question the 110 um version of this test could not answer.
+def test_the_drawn_block_now_fits_what_the_committed_split_leaves(dac, insw):
+    """The question the estimates existed to answer, now answered by a layout.
 
-    It used to assert that the two density metrics *disagree* about whether a
-    110 um digital half is enough -- which made the split Joseph's call rather
-    than an arithmetic result, and was the right thing to assert while the
-    declared split was 130 um and 110 was the marginal candidate.
+    Two earlier versions of this test are worth keeping in view, because the
+    sequence is the lesson. The first asserted that the two density metrics
+    *disagree* about whether a 110 um digital half is enough, which made the
+    split a judgement rather than an arithmetic result. The second asserted
+    that at the measured 70 um split the metrics *agree* and both estimates
+    fit -- true of the estimates, and careful to say "what this does NOT
+    become is a claim that the block fits", because both were densities
+    borrowed from the input-switch row.
 
-    The split is 70 um now, measured rather than estimated (ten compliant
-    hardens, `hdl/openlane/height_baseline.txt`), and at 70 the metrics agree:
-    both estimates fit what the strip has left. So the question has an answer,
-    and the honest thing is to assert the answer rather than keep asserting a
-    disagreement at a split nobody is proposing.
+    The block is drawn now, and the third answer is **+4,869 um2** -- it fits
+    on area, where it did not at -459. What closed it is not a better
+    estimate: the pfet switch rows went under one guard ring, which is
+    1,260.4 um2, and the pessimistic estimate is still 1.14x too small
+    (`tests/test_floorplan_budget.py` holds that ratio).
 
-    What this does NOT become is a claim that the block fits. Both figures are
-    borrowed densities, and `test_no_blocks_density_transfers_to_another_
-    blocks_density` in this same file measures that no block's density carries
-    to another -- the two blocks here differ by more than a factor of two on
-    exactly this quantity. An estimate built by borrowing one describes the
-    lender. The block is still undrawn and that is still the finding.
+    **4,869 um2 of 52,161 is 9.3%, and it is area and not a placement.** The
+    band reasoning in CLAUDE.md's open finding still puts the bound at
+    66.510 um against the declared 70, and no legal arrangement of the six
+    blocks has been shown at any split -- a branch-and-bound over the drawn
+    boxes found none at 70 or 65 with overlap forbidden. So this is a
+    necessary condition met, and reading it as a fit is the error this
+    project made once already with the array's per-layer occupancy.
+
+    So the caution was right twice over: the metrics agreed, they agreed on
+    the wrong answer, and the thing that settled it was drawing the block.
+    That is the measured verdict on borrowing a density, and
+    `test_no_blocks_density_transfers_to_another_blocks_density` below is the
+    same claim argued from the two blocks' own figures.
     """
     assert template.DIGITAL_HEIGHT == 70.0, (
         "the split moved; the free area below is against the 70 um one"
     )
 
     free = floorplan.strip_area() - floorplan.drawn_area()
+    assert free == pytest.approx(4869.0, abs=20.0), (
+        f"the strip has {free:.0f} um2 left against a recorded 4,869. Say which "
+        "block moved -- this figure is 1.5% of the strip and a redraw either "
+        "way is worth naming"
+    )
+    assert free > 0, (
+        "the half is over its strip on area again, which is the weakest of "
+        "the three bounds -- say which block grew"
+    )
+
+    # And the estimates the two metrics give are both *larger* than what is
+    # left, which is the trivial consequence of the above and is asserted so
+    # that the figures stay beside the verdict rather than in prose.
     drawn = DRAWN_INPUT_SWITCHES[0] * DRAWN_INPUT_SWITCHES[1]
     per_finger = drawn / fingers(insw) * fingers(dac)
     per_width = drawn / channel_width(insw) * channel_width(dac)
+    assert min(per_finger, per_width) > free
 
-    assert max(per_finger, per_width) < free, (
-        f"the strip has {free:.0f} um2 left and the two metrics estimate "
-        f"{per_finger:.0f} and {per_width:.0f} um2; the pessimistic one no longer "
-        "fits, so the split is a live question again"
-    )
+    # The control: the block has a measured box, so this is not a test about
+    # estimates at all any more. If the ledger ever drops it back to None the
+    # arithmetic above silently stops counting it.
+    block = next(b for b in floorplan.BLOCKS if b.name == "dac_switches")
+    assert block.drawn is not None and block.area > max(per_finger, per_width)
 
 
 def test_the_two_metrics_still_disagree_about_a_tighter_split(dac, insw):

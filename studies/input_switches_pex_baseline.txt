@@ -1,35 +1,35 @@
 input switches -- extracted capacitance, by net and by pair
 
 capacitors                      99
-total                   865.989 fF
-worst_net               363.398 fF   vs
-worst_pair              103.840 fF   b9 <-> vs
+total                   842.149 fF
+worst_net               356.773 fF   vs
+worst_pair              104.010 fF   b9 <-> vs
 
 control -- the rails, excluded from both figures above. A table
 that leaves something out has to show what it left out, or an
 exclusion cannot be told from an instrument blind to large numbers.
-phi_bot_n <-> vdd       169.280 fF
+phi_bot_n <-> vdd       160.370 fF
 
 the ten largest signal nets (fF)
-  vs                       363.398
-  b9                       217.931
-  phi_bot_n                165.760
-  phi_bot                  164.868
-  b8                       137.892
-  b7                        75.476
-  b6                        27.626
-  b4                        21.135
-  b5                        19.076
-  b2                        15.170
+  vs                       356.773
+  b9                       227.400
+  phi_bot_n                154.397
+  b8                       145.698
+  phi_bot                  143.323
+  b7                        74.962
+  b6                        26.729
+  bd                        23.229
+  b4                        17.812
+  b5                        16.880
 
 the ten largest signal pairs (fF)
-  b9              vs                 103.840
-  b8              vs                  54.151
-  phi_bot         vs                  49.167
-  phi_bot_n       vs                  48.045
-  b9              phi_bot             27.970
-  b8              b9                  27.950
-  b7              vs                  27.811
-  b9              phi_bot_n           25.158
-  b7              b8                  14.484
-  b6              vs                  14.144
+  b9              vs                 104.010
+  b8              vs                  54.120
+  phi_bot_n       vs                  48.563
+  phi_bot         vs                  48.376
+  b8              b9                  32.256
+  b7              vs                  27.745
+  b9              phi_bot_n           25.619
+  b9              phi_bot             24.733
+  b7              b8                  15.189
+  b6              vs                  13.875

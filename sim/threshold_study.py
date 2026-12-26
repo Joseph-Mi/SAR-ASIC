@@ -302,10 +302,40 @@ def block_at(corner: Corner) -> Block:
     return DESIGNED if corner.process == CONTROL.process else at_corner(corner)
 
 
+#: Divide each branch's DAC switch unit count, as `MosSwitches` does.
+#:
+#: An experiment knob, 1:1 for every committed measurement. It is here
+#: rather than in `bench` so that resizing the switches is a thing the
+#: *study* does to one run, not a thing the block is: `DESIGNED` and
+#: `at_corner` stay the block every other bench measures, and a resized
+#: sweep cannot be mistaken for the baseline because `main` refuses to write
+#: the committed table when this is not 1:1.
+SWITCH_DIVISOR = (1, 1)
+
+
+def resized(block: Block) -> Block:
+    """`block` with `SWITCH_DIVISOR` applied to its DAC switches."""
+    if SWITCH_DIVISOR == (1, 1):
+        return block
+    from dataclasses import replace as _replace
+
+    return _replace(
+        block,
+        sampling=_replace(
+            block.sampling,
+            switches=_replace(
+                block.sampling.switches,
+                dac_divisor_n=SWITCH_DIVISOR[0],
+                dac_divisor_p=SWITCH_DIVISOR[1],
+            ),
+        ),
+    )
+
+
 def sweep(workdir: pathlib.Path, library, corners=ROWS) -> list[dict]:
     rows = []
     for corner in corners:
-        block = block_at(corner)
+        block = resized(block_at(corner))
         step = lsb(N_BITS, VREF)
         clock = law_clock(workdir, block, EDGE_OFFSET_LSB * step)
         # Centred on this corner's own offset, so the window brackets what is
@@ -571,7 +601,36 @@ def main() -> None:
         "any that are missing or were measured at other settings",
     )
     parser.add_argument("--list", action="store_true", help="print the rows and their indices")
+    parser.add_argument(
+        "--switch-divisor",
+        default="1:1",
+        metavar="N:P",
+        help="divide each branch's DAC switch unit count by these, flooring at "
+        "one unit. The default 1:1 is the committed sizing; anything else is an "
+        "experiment and refuses to write the committed table",
+    )
     args = parser.parse_args()
+
+    global SWITCH_DIVISOR
+    try:
+        n, _, pdiv = args.switch_divisor.partition(":")
+        SWITCH_DIVISOR = (int(n), int(pdiv))
+    except ValueError:
+        raise SystemExit(f"--switch-divisor wants N:P, got {args.switch_divisor!r}") from None
+    if min(SWITCH_DIVISOR) < 1:
+        raise SystemExit("a divisor below one would widen the switches, not narrow them")
+    if SWITCH_DIVISOR != (1, 1):
+        # The committed table is what every linearity claim in the repository
+        # is drawn from, and a resized block is a different circuit. Refusing
+        # here is the whole reason the knob is in the study rather than in
+        # `bench`: an experiment that can overwrite the control is not a
+        # control.
+        if args.out == BASELINE:
+            raise SystemExit(
+                f"--switch-divisor {args.switch_divisor} is not the committed sizing, "
+                f"so it must not write {BASELINE}: give --out somewhere under build/"
+            )
+        print(f"  DAC switch unit counts divided by {SWITCH_DIVISOR[0]}/{SWITCH_DIVISOR[1]}")
 
     if args.list:
         for index, corner in enumerate(ROWS):

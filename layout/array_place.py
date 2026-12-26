@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 import sky130
 import template
-from array_geometry import ROW_LANES, contact_reach, output_margin, pitch_x, pitch_y
+from array_geometry import FIRST_LANE, ROW_LANES, contact_reach, output_margin, pitch_x, pitch_y
 from interface import N_BITS
 from mismatch import block_interleaved
 from sar import branch_slices
@@ -158,9 +158,10 @@ def lane_ranks(drawn: Placement) -> dict[tuple[int, int], int]:
     """Which metal1 lane each row's branches take, indexed `(row, branch)`.
 
     A row reserves `drawn.lanes` tracks and uses one per branch it actually
-    holds, so the lane index is the branch's **rank within its own row** --
+    holds, so the lanes follow the branch's **rank within its own row** --
     not the branch number. Equating the two reserves a track in every row for
-    branches that have no unit in it.
+    branches that have no unit in it. The block of ranks starts at
+    `FIRST_LANE`, which keeps it under the bottom plates where it can.
 
     Raises when a row needs more lanes than its pitch reserves. That is the
     whole point of the function: the lane count and the row pitch are a fixed
@@ -180,6 +181,7 @@ def lane_ranks(drawn: Placement) -> dict[tuple[int, int], int]:
                 f"lanes{' with its dummy tie' if row in ties else ''}, but the "
                 f"row pitch reserves {drawn.lanes}; raise ROW_LANES"
             )
+        first = min(FIRST_LANE, drawn.lanes - len(branches))
         for rank, branch in enumerate(sorted(branches)):
-            ranks[(row, branch)] = rank
+            ranks[(row, branch)] = first + rank
     return ranks

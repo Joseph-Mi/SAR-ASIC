@@ -233,7 +233,7 @@ def main() -> int:
     nets = {name: input_switch_route.branch_of(name) for name in placed}
     spans = input_switch_route.drain_spans(placed, strapped, nets)
     spans.update(input_switch_route.gate_spans(placed, tied))
-    spans.update(input_switch_route.bulk_spans(placed, tied))
+    spans.update(input_switch_route.bulk_spans(placed, tied, stacked=True))
     columns = input_switch_route.assign_columns(spans)
     lanes = input_switch_route.bus_heights(
         set(nets.values())
@@ -254,7 +254,7 @@ def main() -> int:
     print(f"  phases: {', '.join(f'{k} x{len(v)}' for k, v in sorted(phases.items()))}")
 
     # The twelve rings, which are the bodies, up to their two rails.
-    bulk = input_switch_route.tie_bulk(written, placed, tied, columns, lanes)
+    bulk = input_switch_route.tie_bulk(written, placed, tied, columns, lanes, stacked=True)
     print(f"  bulk: {', '.join(f'{k} x{len(v)}' for k, v in sorted(bulk.items()))}")
 
     # The ports, in the order the netlist declares them. Every net but

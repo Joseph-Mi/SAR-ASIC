@@ -31,8 +31,8 @@ was taken.
 
 from __future__ import annotations
 
-import itertools
 import math
+import random
 
 import phase_gen_place
 import rings
@@ -501,99 +501,153 @@ def _clear(box, obstacles, spacing, net) -> bool:
     return True
 
 
-def join_on_lanes(top, boxes, rectangle=_rectangle, ceiling=None):
-    """Join every net: metal3 straight up from each pad to a metal4 lane.
+#: Candidate riser x positions are this far apart. Not a spacing rule:
+#: `_clear` enforces those against what is drawn, so a coarse grid only
+#: hides legal columns.
+RISER_STEP = 0.01
 
-    **Three schemes failed before this one, and each failure named the
-    next.** A metal3 trunk could not be placed at all -- the only
-    metal3 free of pads is the gaps, 0.80 um holding a 0.37 um landing.
-    A metal4 comb got 27 nets of 28. Metal3 risers with metal4 arms got
-    further and then said exactly what was wrong: *102 columns were
-    clear on metal3 and every one was blocked on metal4*. The arms were
-    the problem, and they were the problem because all 112 of them lie
-    inside the two row bands, where they cross each other.
+#: How many times the router rips everything up and retries with the net
+#: that failed moved earlier. Seeded, so the block is the same every run.
+RIPUP_LIMIT = 600
 
-    So metal4 leaves the rows entirely. Each net gets one horizontal
-    **lane** above the block, at its own y, and lanes at distinct y
-    cannot conflict however long they are -- the whole congestion
-    problem is traded for 28 lanes of height, which is 17.6 um on a
-    block that has 95.76 um of strip.
 
-    What is left on metal3 is a vertical riser per pad, and it starts
-    **at the pad, on the same layer**, so no via and no jog: a pad is
-    metal3 and so is its riser. The only via3 in the block is where a
-    riser meets its lane.
+def plan_risers(boxes, ceiling, ports=(), ripups: int = RIPUP_LIMIT) -> tuple[dict, dict, list]:
+    """Choose every metal3 riser and hop, drawing nothing.
 
-    A riser that cannot go straight up is given the nearest clear
-    column and a horizontal hop at the pad's own height. That hop is
-    the one piece of metal3 that runs *across* a row band, so it is
-    checked against every pad, and the gap is wide enough to hold it
-    because `RISER_COLUMNS` reserved the channel.
+    **A pad does not need a column of its own.** It may hop onto a riser
+    its net already has, extending that riser downward where the pad is
+    lower. One column a pad was what made the gate gap look like a floor:
+    112 pads took 112 columns.
+
+    A net that ends on a single riser and is not a port is already joined,
+    so its riser stops at its top pad and the column above is free again.
+
+    Returns `(risers, local, hops)`: net -> {x: bottom} for nets that
+    climb to a lane, net -> (x, bottom, top) for those that do not, and
+    the hops as `(x0, x1, y0, y1)`.
     """
     import sky130
 
-    riser_w = max(sky130.METAL3_WIDTH_MIN, sky130.VIA3_SIDE + 2 * sky130.VIA3_METAL3_ENCLOSURE)
-    lane_w = max(sky130.METAL4_WIDTH_MIN, sky130.VIA3_SIDE + 2 * sky130.VIA3_METAL4_ENCLOSURE)
-    r_half, l_half = riser_w / 2, lane_w / 2
-    m3_space, m4_space = sky130.METAL3_SPACING, sky130.METAL4_SPACING
-    v3 = sky130.VIA3_SIDE / 2
-    #: How far a riser must reach past the via3 at its top. Widening the
-    #: riser to 0.38 gives 0.09 to left and right and leaves the **top**
-    #: at 0.065, and `via3.5` wants 0.09 on two *adjacent* edges -- so
-    #: all 112 vias still failed on a riser that was wide enough and not
-    #: tall enough. Two edges means one of each direction.
-    cap = v3 + sky130.VIA3_METAL3_ENCLOSURE_CORNER
-    pitch = phase_gen_place.RISER_PITCH
-
-    by_net = {}
+    r_half = max(sky130.METAL3_WIDTH_MIN, sky130.VIA3_SIDE + 2 * sky130.VIA3_METAL3_ENCLOSURE) / 2
+    space = sky130.METAL3_SPACING
+    #: Two risers of one net may overlap in metal3, but their via3s on the
+    #: shared lane still owe each other `via3.2`.
+    via_apart = 2 * sky130.VIA3_SIDE + sky130.LAYOUT_GRID * 4
+    far = ceiling + 40.0
+    by_net: dict[str, list] = {}
     for net, x0, x1, y0, y1 in boxes:
         by_net.setdefault(net, []).append((x0, x1, y0, y1))
-
-    # Above **everything**, not above the pads.
-    #
-    # This was the pads' own highest edge, 16.57 um, and the guard ring
-    # reaches 17.49 -- so the first two lanes were drawn inside the
-    # ring's own band. Metal4 over metal1 is not a short and no deck
-    # said a word, but the extraction did: the two rings came back as
-    # **one net**, 98 bodies where there should be 57 and 41. A supply
-    # short, produced by routing, invisible to all five decks, and the
-    # only instrument that could see it was a net count.
-    ceiling = max(box[4] for box in boxes) if ceiling is None else ceiling
-    low_x = min(box[1] for box in boxes)
-    high_x = max(box[2] for box in boxes)
+    low_x = min(box[1] for box in boxes) - phase_gen_place.RISER_PITCH
+    high_x = max(box[2] for box in boxes) + phase_gen_place.RISER_PITCH
     columns = [
-        round(low_x - pitch + step * pitch, 4) for step in range(int((high_x - low_x) / pitch) + 3)
+        rings.snap(low_x + k * RISER_STEP) for k in range(int((high_x - low_x) / RISER_STEP) + 1)
     ]
+    ordered = sorted(by_net, key=lambda name: (-_span_of(by_net[name]), name))
+    rng = random.Random(1)
+    for attempt in range(ripups + 1):
+        placed = list(boxes)
+        risers: dict[str, dict] = {}
+        local: dict[str, tuple] = {}
+        hops: list = []
+        failed = None
+        for net in ordered:
+            mine: dict[float, float] = {}
+            for x0, x1, y0, y1 in sorted(by_net[net], key=lambda p: (-p[2], p[0])):
+                px, py = (x0 + x1) / 2, (y0 + y1) / 2
+                found = None
+                for x in sorted(mine, key=lambda v: abs(v - px)):
+                    hop = (min(x - r_half, x0), max(x + r_half, x1), y0, y1)
+                    extension = (x - r_half, x + r_half, min(py - r_half, mine[x]), mine[x] + 0.4)
+                    lower = py - r_half < mine[x]
+                    if _clear(hop, placed, space, net) and (
+                        not lower or _clear(extension, placed, space, net)
+                    ):
+                        found = (x, extension if lower else None, hop)
+                        break
+                if found is None:
+                    for x in sorted(columns, key=lambda v: abs(v - px)):
+                        if any(0 < abs(x - other) < via_apart for other in mine):
+                            continue
+                        riser = (x - r_half, x + r_half, py - r_half, far)
+                        if not _clear(riser, placed, space, net):
+                            continue
+                        hop = (min(x - r_half, x0), max(x + r_half, x1), y0, y1)
+                        if _clear(hop, placed, space, net):
+                            found = (x, riser, hop)
+                            break
+                if found is None:
+                    failed = (net, px, py)
+                    break
+                x, riser, hop = found
+                if riser is not None:
+                    mine[x] = riser[2]
+                    placed.append((net, *riser))
+                placed.append((net, *hop))
+                hops.append(hop)
+            if failed:
+                break
+            if len(mine) == 1 and net not in ports:
+                ((x, bottom),) = mine.items()
+                top_y = max(max(p[3] for p in by_net[net]), bottom + 1.0)
+                placed = [o for o in placed if not (o[0] == net and o[4] == far)]
+                placed.append((net, x - r_half, x + r_half, bottom, top_y))
+                local[net] = (x, bottom, top_y)
+            else:
+                risers[net] = mine
+        if failed is None:
+            return risers, local, hops
+        net = failed[0]
+        ordered.remove(net)
+        ordered.insert(0 if (attempt + 1) % 3 else rng.randrange(len(ordered) + 1), net)
+        if (attempt + 1) % 25 == 0:
+            rng.shuffle(ordered)
+    net, px, py = failed
+    raise SystemExit(
+        f"{net} found no metal3 column for its pad at ({px:.2f}, {py:.2f}) after {ripups} rip-ups"
+    )
 
-    on_metal3 = list(boxes)
-    taken = set()
-    drawn = {}
-    #: Nets are laid out in a stable order so the lane a net gets does
-    #: not depend on dictionary iteration, and the widest span takes the
-    #: lowest lane, where its risers are shortest.
-    # A track each, not a track of its own. Two nets whose spans clear
-    # METAL4_SPACING cannot conflict however long they are, so this is
-    # interval-graph colouring -- and on an interval graph the max
-    # clique IS the chromatic number, which left-edge packing attains.
-    # So this is a floor no router beats, not a heuristic that happens
-    # to do well. Measured on this block, the two computed
-    # independently and agreeing: 28 nets, widest overlap 5, and
-    # inflating every span by METAL4_SPACING does not change it,
-    # because the clear gaps are far wider than 0.30 um.
-    #
-    # The first version gave every net its own lane and said so in the
-    # docstring above: it traded the congestion problem for 17.01 um
-    # of towers. That trade was right to make and wrong to keep. The
-    # congestion it bought off is between shapes *on one track*, and
-    # two spans that do not overlap do not congest -- so 23 of the 28
-    # lanes were height bought for nothing.
-    reach = {net: (min(p[0] for p in pts), max(p[1] for p in pts)) for net, pts in by_net.items()}
+
+def join_on_lanes(top, boxes, rectangle=_rectangle, ceiling=None, ports=()):
+    """Join every net: metal3 risers from the pads to metal4 lanes above.
+
+    Metal4 leaves the rows entirely: each net that climbs gets one
+    horizontal **lane** above the block, and nets whose lanes do not
+    overlap share a track. `ceiling` must be above **everything**, guard
+    rings included: lanes drawn inside a ring's band once joined the two
+    rings, which no DRC deck reports.
+
+    `plan_risers` chooses the metal3. Tracks are packed from the spans of
+    the risers actually chosen, so two lanes on a track cannot collide.
+
+    Returns net -> `(lane_y, columns, first_x, last_x)` for the nets that
+    have a lane, which every port does.
+    """
+    import sky130
+
+    lane_w = max(sky130.METAL4_WIDTH_MIN, sky130.VIA3_SIDE + 2 * sky130.VIA3_METAL4_ENCLOSURE)
+    r_half = max(sky130.METAL3_WIDTH_MIN, sky130.VIA3_SIDE + 2 * sky130.VIA3_METAL3_ENCLOSURE) / 2
+    l_half = lane_w / 2
+    m4_space = sky130.METAL4_SPACING
+    v3 = sky130.VIA3_SIDE / 2
+    cap = v3 + sky130.VIA3_METAL3_ENCLOSURE_CORNER
+    ceiling = max(box[4] for box in boxes) if ceiling is None else ceiling
+    risers, local, hops = plan_risers(boxes, ceiling, ports)
+
+    # A lane on one column is a pad, grown for metal4's minimum area.
+    grow = min_area_half_height(l_half, sky130.METAL4_MIN_AREA)
+    extent = {}
+    for net, mine in risers.items():
+        first, last = min(mine), max(mine)
+        if first == last:
+            extent[net] = (first - grow, last + grow)
+        else:
+            extent[net] = (first - l_half, last + l_half)
     track_of: dict[str, int] = {}
     track_right: list[float] = []
-    for name in sorted(by_net, key=lambda key: (reach[key][0], key)):
-        left, right = reach[name]
+    for name in sorted(extent, key=lambda key: (extent[key][0], key)):
+        left, right = extent[name]
         for track, occupied in enumerate(track_right):
-            if left >= occupied + m4_space:
+            if left - occupied >= m4_space - 1e-9:
                 track_right[track] = right
                 track_of[name] = track
                 break
@@ -601,84 +655,19 @@ def join_on_lanes(top, boxes, rectangle=_rectangle, ceiling=None):
             track_of[name] = len(track_right)
             track_right.append(right)
 
-    ordered = sorted(by_net, key=lambda name: (-_span_of(by_net[name]), name))
-    for net in ordered:
-        points = by_net[net]
-        lane_y = ceiling + m4_space + l_half + track_of[net] * (lane_w + m4_space)
-        reached = []
-        for x0, x1, y0, y1 in sorted(points):
-            px, py = (x0 + x1) / 2, (y0 + y1) / 2
-            found = None
-            for x in sorted(columns, key=lambda value: abs(value - px)):
-                if x in taken:
-                    continue
-                riser = (x - r_half, x + r_half, py - r_half, lane_y + cap)
-                if not _clear(riser, on_metal3, m3_space, net):
-                    continue
-                # The hop is as tall as the **pad**, not as tall as a
-                # wire. A thin hop joins the pad to the riser and
-                # leaves the pad's upper part standing beside the
-                # riser with a sliver between them -- same net, so
-                # `_clear` permits it, and DRC does not care about
-                # nets: two shapes of one net must either merge or
-                # clear the full spacing, and 30 of these landed in
-                # between, from 0.010 to 0.280 um. Filling to the
-                # pad's height makes pad, hop and riser one polygon.
-                hop = (
-                    min(x - r_half, x0),
-                    max(x + r_half, x1),
-                    y0,
-                    y1,
-                )
-                if _clear(hop, on_metal3, m3_space, net):
-                    found = (x, riser, hop)
-                    break
-            if found is None:
-                raise SystemExit(
-                    f"{net} found no metal3 column for its pad at "
-                    f"({px:.2f}, {py:.2f}) reaching lane y {lane_y:.2f}"
-                )
-            x, riser, hop = found
-            taken.add(x)
-            for shape in (riser, hop):
-                rectangle(top, (shape[0], shape[2]), (shape[1], shape[3]), sky130.METAL3_GDS)
-                on_metal3.append((net, *shape))
+    drawn = {}
+    for net, mine in risers.items():
+        lane_y = rings.snap(ceiling + m4_space + l_half + track_of[net] * (lane_w + m4_space))
+        for x, bottom in sorted(mine.items()):
+            rectangle(top, (x - r_half, bottom), (x + r_half, lane_y + cap), sky130.METAL3_GDS)
             rectangle(top, (x - v3, lane_y - v3), (x + v3, lane_y + v3), sky130.VIA3_GDS)
-            reached.append(x)
-        if len(reached) > 1:
-            rectangle(
-                top,
-                (min(reached) - l_half, lane_y - l_half),
-                (max(reached) + l_half, lane_y + l_half),
-                sky130.METAL4_GDS,
-            )
-        # The first column too, because a port has to be labelled
-        # *inside* its own metal: a pin hanging off the end of the
-        # shape it names is a defect only the pin deck sees, and this
-        # project has shipped one.
-        drawn[net] = (lane_y, len(reached), min(reached), max(reached))
-
-    # Drawn, then verified, because the span that was packed is the
-    # pads' and the span that got drawn is the risers': a riser takes
-    # the nearest CLEAR column, which can sit outside its own pads. So
-    # two nets sharing a track can still finish closer than the process
-    # allows, and the packing above cannot know it. Refuse rather than
-    # draw it -- the rule `connect` already follows, learned when a
-    # metal4 jog shorted three nets onto one and all five DRC decks
-    # called it clean.
-    for first, second in itertools.combinations(sorted(drawn), 2):
-        if track_of[first] != track_of[second]:
-            continue
-        low, high = sorted((drawn[first], drawn[second]), key=lambda row: row[2])
-        gap = (high[2] - l_half) - (low[3] + l_half)
-        if gap < m4_space - 1e-9:
-            raise SystemExit(
-                f"{first} and {second} share track {track_of[first]} and their "
-                f"risers leave {gap:.4f} um of metal4 between them, under "
-                f"METAL4_SPACING {m4_space:.4f}: the packing used pad spans and "
-                f"the risers reached wider"
-            )
-
+        low, high = extent[net]
+        rectangle(top, (low, lane_y - l_half), (high, lane_y + l_half), sky130.METAL4_GDS)
+        drawn[net] = (lane_y, len(mine), min(mine), max(mine))
+    for x, bottom, top_y in local.values():
+        rectangle(top, (x - r_half, bottom), (x + r_half, top_y), sky130.METAL3_GDS)
+    for x0, x1, y0, y1 in hops:
+        rectangle(top, (x0, y0), (x1, y1), sky130.METAL3_GDS)
     return drawn
 
 

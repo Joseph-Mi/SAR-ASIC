@@ -688,6 +688,24 @@ drc-phase-gen: phase-gen-layout
 dac-switch-layout:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/dac-switch-layout.py
 
+## antenna: Magic's antenna check on every drawn block, plus its control
+## 	Never run on this project before 2026-12-26, and not by sak-drc.sh: the
+## 	running KLayout decks carry no antenna rule at all and Magic's ten are
+## 	reached by a command the DRC flow never issues. The control is a layout
+## 	built to violate, so a clean result means the check ran rather than that
+## 	nothing was asked.
+antenna:
+	@docker_exec() { :; }; \
+	OUT=$(BUILD_DIR)/antenna/control GDS=$(BUILD_DIR)/antenna/control/antctl.gds \
+	    sh scripts/antenna-check.sh > /dev/null 2>&1 && \
+	    { echo "the antenna control passed, so the check is not checking"; exit 1; } || \
+	    echo "control: violates, as it must"
+	@for b in strongarm top_switch phase_gen input_switches dac_switches cap_array; do \
+	    [ -f $(BUILD_DIR)/layout/$$b.gds ] || continue; \
+	    OUT=$(BUILD_DIR)/antenna GDS=$(BUILD_DIR)/layout/$$b.gds \
+	        sh scripts/antenna-check.sh || true; \
+	done
+
 ## drc-dac-switch: all five decks on the DAC switch block
 drc-dac-switch: dac-switch-layout
 	@sak-drc.sh -b -w $(BUILD_DIR)/dacsw/drc $(BUILD_DIR)/layout/dac_switches.gds
@@ -695,6 +713,18 @@ drc-dac-switch: dac-switch-layout
 ## lvs-dac-switch: device LVS -- Magic extracts, xschem netlists, netgen compares
 lvs-dac-switch: dac-switch-layout
 	@OUT=$(BUILD_DIR)/dacsw/lvs GDS=$(BUILD_DIR)/layout/dac_switches.gds PYTHON=$(PYTHON) sh scripts/dac-switch-lvs.sh
+
+## tile-draft: assemble every drawn block into one tile and measure the fit
+## 	Placement only, no inter-block routing: the question is whether the
+## 	pieces can coexist, which geometry settles. Built before the DAC's
+## 	reshape rather than after it because every floorplan figure so far is
+## 	arithmetic on bounding boxes and nothing had ever been placed -- and the
+## 	first thing it found is that the six blocks are 100.9% of the strip,
+## 	which no packing can beat. Writes build/tile/sar_tile_draft.gds.
+tile-draft:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):layout $(PYTHON) scripts/tile-draft.py
+
+.PHONY: tile-draft
 
 ## pex-dac-switch: extract the DAC switches' parasitics -- PEX_R=1 adds R
 ## 	The wire half of DD-18's boundary figure. The gate the bus reaches is

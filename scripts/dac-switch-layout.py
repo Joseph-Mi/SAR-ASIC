@@ -43,6 +43,7 @@ arithmetic.
 
 from __future__ import annotations
 
+import os
 import pathlib
 import re
 import subprocess
@@ -68,9 +69,23 @@ WORK = pathlib.Path("build/dacsw")
 GENCELL_OPTIONS = "conn_gates 1"
 
 
+#: Divide each branch's DAC switch unit count, as `MosSwitches` does.
+#:
+#: An experiment knob read from the environment, `1:1` for the committed
+#: block. It is read here rather than passed because the Makefile target
+#: takes no arguments, and it prints what it read: a layout drawn at a
+#: sizing nobody can see in the output would be the worst of the options.
+#:
+#: Paired with `threshold_study --switch-divisor`, which measures what the
+#: same change costs in linearity. Neither is the block until both agree.
+SWITCH_DIVISOR = os.environ.get("SAR_DAC_DIVISOR", "1:1")
+
+
 def netlist() -> str:
     """The block, from the same function the benches build it with."""
-    scheme = analog.NonOverlap(devices=devices.Sky130("tt"))
+    n, _, pdiv = SWITCH_DIVISOR.partition(":")
+    switches = analog.MosSwitches(dac_divisor_n=int(n), dac_divisor_p=int(pdiv))
+    scheme = analog.NonOverlap(devices=devices.Sky130("tt"), switches=switches)
     body = "\n".join(analog.dac_switch_devices(scheme=scheme))
     ports = " ".join(analog.dac_switch_terminals())
     return f".subckt {TOP} {ports}\n{body}\n.ends\n"
@@ -141,6 +156,18 @@ def clear_output() -> None:
         OUT.unlink()
 
 
+#: Which ladder row flavours share a guard ring with the row above them.
+#:
+#: The gap a shared ring reclaims is also a routing channel, so this is a
+#: trade and not a free saving. Measured on this block: sharing both pairs
+#: takes the ladder's three channels from 6, 6, 8 metal4 tracks to 2, 6, 2,
+#: and 13 nets want one, so the router refuses it. The pfet pair alone is
+#: the better single choice -- it saves 3.950 um against the nfet pair's
+#: 2.700, because `nwell.2a` makes its row gap 1.630 -- and it costs one
+#: channel rather than two.
+SHARED_RING_FLAVOURS = ("p",)
+
+
 def main() -> int:
 
     import gdspy
@@ -162,7 +189,7 @@ def main() -> int:
     sizes = comparator_layout.extents(needed, WORK, options=GENCELL_OPTIONS)
     print(f"  measured {len(sizes)} device cells")
 
-    placed, baseline = dac_switch_place.place(found, sizes)
+    placed, baseline = dac_switch_place.place(found, sizes, share_rings=SHARED_RING_FLAVOURS)
     width, height = dac_switch_place.extent(placed, baseline, sizes)
     strip_w, strip_h = template.analog_strip()
     print(f"  {len(baseline)} rows, block {width:.2f} x {height:.2f} um")
@@ -203,14 +230,36 @@ def main() -> int:
     # fixture's shape rather than the block's.
     starved, starved_base = dac_switch_place.place(found, sizes, ladder_width=1.0)
     logic_width, _ = dac_switch_place.extent(starved, starved_base, sizes)
-    if width > logic_width + 1e-6:
+    # The guard used to refuse any block whose width the *ladder* sets, on the
+    # grounds that `LADDER_ROW_WIDTH` was then buying rows at the cost of
+    # width. That was the right check while the logic was the wider half. It
+    # is not any more: merging each NOR's two halves into one column -- they
+    # were split by `gate_of` dropping a character from each end, so `Xgn0n0`
+    # and `Xgn0p0` became two "gates" each with an empty row -- took the logic
+    # to 264.41 um, under the ladder's 274.85.
+    #
+    # So the question the guard should ask is not which half is wider, it is
+    # whether the block fits where it has to go. Width buys height here, and
+    # height is what binds: the band above the comparator is the strip's width
+    # less the comparator's, and a block inside it may legitimately be as wide
+    # as the ladder wants.
+    import floorplan as _fp
+
+    comparator = next(b for b in _fp.BLOCKS if b.name == "comparator")
+    band_width = template.analog_strip()[0] - comparator.drawn[0]
+    if width > band_width + 1e-6:
         raise SystemExit(
-            f"the ladder sets the block's width -- {width:.2f} um against the "
-            f"{logic_width:.2f} um the logic alone needs -- so LADDER_ROW_WIDTH "
-            f"({dac_switch_place.LADDER_ROW_WIDTH}) is too large and is buying rows "
-            "at the cost of width"
+            f"the block is {width:.2f} um wide against the {band_width:.2f} um "
+            "the band above the comparator clears -- so LADDER_ROW_WIDTH "
+            f"({dac_switch_place.LADDER_ROW_WIDTH}) or LOGIC_ROW_WIDTH "
+            f"({dac_switch_place.LOGIC_ROW_WIDTH}) is buying rows at the cost "
+            "of a width the floorplan does not have"
         )
-    print(f"  ladder stays inside the logic's {logic_width:.2f} um width")
+    setter = "ladder" if width > logic_width + 1e-6 else "logic"
+    print(
+        f"  the {setter} sets the width, {width:.2f} um, inside the band's "
+        f"{band_width:.2f}"
+    )
 
     # The ladder's gate escapes must not cost a ROW, and must leave the
     # ladder inside the width the logic already sets. Not "must not cost
@@ -241,15 +290,21 @@ def main() -> int:
             "riser freedom costs a row here and two does not -- re-derive it "
             "rather than paying a guard-ringed pair for one more column"
         )
-    if with_escape > logic_width + 1e-6:
+    # Graded against the band rather than against the logic, for the reason
+    # the width guard above records: since each NOR's halves share a column
+    # the logic is the narrower half, so "wider than the logic" no longer
+    # means "too wide". What the escape must not do is push the block past
+    # the room it has.
+    if with_escape > band_width + 1e-6:
         raise SystemExit(
-            f"the ladder's gate escapes take it past the logic: {with_escape:.2f} "
-            f"um against the logic's {logic_width:.2f} um, so the escape now sets "
-            "the block's width"
+            f"the ladder's gate escapes take it past the band: {with_escape:.2f} "
+            f"um against the {band_width:.2f} um above the comparator, so the "
+            f"{dac_switch_place.gate_escape():.3f} um escape is buying riser "
+            "freedom at the cost of a width the floorplan does not have"
         )
     print(
         f"  ladder gate escapes: {bare:.2f} -> {with_escape:.2f} um in "
-        f"{len(escaped_base)} rows, inside the logic's {logic_width:.2f}"
+        f"{len(escaped_base)} rows, inside the band's {band_width:.2f}"
     )
 
     script = WORK / f"{TOP}.tcl"
@@ -292,11 +347,32 @@ def main() -> int:
     # nothing was routed and is not now: `ladder_gate_spans` gives branch `j`
     # the gap before its successor and the last branch the channel, which is a
     # bijection only if the channel exists.
+    # Stacked same-flavour rows share one ring, and `place` above left the
+    # room for exactly that: a shared pair is spaced rail to rail rather
+    # than ring-gap-ring. The two have to agree about which rows pair, so
+    # the grouping is derived from the baseline `place` produced rather
+    # than restated -- a ring drawn around a spacing nobody left room for
+    # lands on its own devices.
+    groups = input_switch_guard.pair_rows(
+        sorted({key for key, _ in placed.values()}),
+        baseline,
+        flavours=SHARED_RING_FLAVOURS,
+    )
     rung = input_switch_guard.add_rings(
-        written, placed, arrived, sizes, channel=input_switch_route.GATE_CHANNEL
+        written,
+        placed,
+        arrived,
+        sizes,
+        channel=input_switch_route.GATE_CHANNEL,
+        groups=groups,
     )
     taps = sum(v["taps"] for v in rung.values())
-    print(f"  rings: {len(rung)} rows, {taps} tap contacts")
+    shared = [g for g in groups if len(g) > 1]
+    print(
+        f"  rings: {len(groups)} over {len(rung)} rows, "
+        f"{len(shared)} shared ({', '.join('+'.join(g) for g in shared) or 'none'}), "
+        f"{taps} tap contacts"
+    )
 
     # --- the logic's pads --------------------------------------------------
     #
@@ -462,7 +538,20 @@ def main() -> int:
     for row in sorted(input_switch_route.rows_of(ladder_cells)):
         (_x0, y0), (_x1, y1) = rung[row]["centre"]
         feeds.setdefault(dac_switch_route.BULK_NETS[row[0]], []).append((y0 + y1) / 2)
-    lanes = dac_switch_route.ladder_lanes(rails, feeds, seam)
+    # Each net's lane has to reach from its leftmost riser window to its
+    # rightmost, so the span is the union over its own segments and its bulk
+    # tie. Passed in so `ladder_lanes` can share a track between nets whose
+    # lanes do not overlap: a binary ladder's branches are contiguous runs in
+    # x, so thirteen nets need three tracks rather than thirteen. It matters
+    # only when the ladder is short of channels, which is what happens when
+    # the switches are small enough to fold into two rows.
+    lane_spans: dict[str, tuple[float, float]] = {}
+    for key, window in {**spans, **input_switch_route.bulk_spans(ladder_cells, rung)}.items():
+        net = window[2]
+        low, high = lane_spans.get(net, (window[0], window[1]))
+        lane_spans[net] = (min(low, window[0]), max(high, window[1]))
+        del key
+    lanes = dac_switch_route.ladder_lanes(rails, feeds, seam, spans=lane_spans)
     floor = min(low for row, low, _high in bands if not dac_switch_route.is_ladder_row(row))
     if max(lanes.values()) >= floor:
         raise SystemExit(

@@ -1,0 +1,389 @@
+# Getting the analog half to fit, routed and verified
+
+A working checklist, not a design document. Every figure here is measured;
+where a number is a model's rather than a drawing's, it says so. Tick items
+off in place and keep the measurement beside each one -- a tick with no
+figure behind it is the failure mode this repository catalogues.
+
+## Where it stands
+
+Measured, 2026-12-26:
+
+| | |
+|---|---|
+| analog strip, `DIGITAL_HEIGHT` 70 | 334.880 x 155.760 um |
+| blocks drawn | 6 of 6 (`build/layout/*.gds`) |
+| area utilisation | **98.5%** -- clears the 70 um split by 2.392 um |
+| legal placement | **no** -- `tile-draft.py`: 1 block outside the strip, blocks overlap |
+| inter-block routing | **none drawn** |
+
+The DAC switch block alone, drawn and gated:
+
+| | |
+|---|---|
+| drawn bbox | 319.070 x 59.835 um |
+| DRC | 0 on all five decks |
+| LVS | matching uniquely, no property errors |
+| PEX | extracted (`studies/dac_switches_pex_baseline.txt`) |
+| **band it must fit** | **39.230 tall x 309.110 wide** |
+| over by | **20.605 um in height, 9.960 um in width** |
+
+The band's height is `155.760 - 93.640 (array) - 22.890 (phase gen)`. Its
+width is `334.880 - 25.770`, because the comparator sits at x 0..25.770 in
+the same band -- so the width shortfall is a *placement* and not a property
+of the block.
+
+## The binding constraint, stated correctly
+
+Three blocks are **mutually too wide**: no two of `cap_array` (199.170),
+`dac_switches` (319.070) and `phase_gen` (162.560) fit side by side in
+334.880, the closest pair by 26.850. So all three stack --
+`93.640 + 59.835 + 22.890 = 176.365` against 155.760 -- and that permits a
+digital half of **49.395 um** against a hardened floor of 61. No ordering or
+rotation changes a sum, which is why an exhaustive placement search returns
+INFEASIBLE at 70, 65 and 61.
+
+**"The DAC is 20.605 um over its band" is the same fact from the other end**,
+because the band is defined as the strip less the other two. Only this end
+says what could fix it: stop a block spanning the width.
+
+### And at the declared split it is short on *area*, not only shape
+
+With the array bottom-left and the input switches bottom-right -- the
+arrangement everything has assumed -- the free space is an L plus a sliver,
+and the sliver is unusable:
+
+```
+  above the array      199.17 x 62.12 = 12,372 um2
+  above the input sw   135.71 x 75.44 = 10,238
+  sliver beside them    23.78 x 80.32 =  1,910   <- only top_switch fits it
+  ------------------------------------------------
+  usable L                              22,610
+  DAC + phase gen + comparator          23,678
+                                        -------
+  DH 70: short by 1,068 um2   DH 65: 607 spare   DH 61: 1,946 spare
+```
+
+So at the declared split **no shape closes it**, because area does not close
+it -- the strip's 1.5% global slack is spent on a sliver 23.78 um wide. At
+65 and below the slack is real (2.5% and 7.6%) and shape becomes the
+question rather than the answer.
+
+### The lever that removes the sliver, and it is not the DAC
+
+The sliver exists because the input switches are 111.935 um wide in a
+135.710 um column. Widen them to fill it and they also get *shorter*, which
+is the same principle that makes them fit beside the array at all -- a block
+that does not span the width does not spend the tile's height. Measured on
+the real packer:
+
+| row width | drawn | sliver | usable L | at DH 70 |
+|---|---|---|---|---|
+| 120 (committed) | 111.94 x 80.32 | 1,910 | 22,610 | short by 1,068 |
+| 128 | 132.06 x 75.14 | 275 | 23,313 | short by 365 |
+| **130** | **135.59 x 62.94** | **8** | **24,969** | **fits by 1,291** |
+| 140 | 144.58 x 55.92 | -- | -- | wider than the column |
+
+At 130 the block fills the column to within 8 um2 and is 17.4 um shorter,
+and the area closes at the **declared** 70 um split with 1,291 um2 to spare.
+
+**It does not route today.** A build at that width failed with `('bulk','p1')
+has no free metal3 column in 132.78..132.98`. That is a router limit on one
+net in one row, not a geometric impossibility, and it is a far smaller
+problem than 20.605 um of block height. **This is the top item on the list.**
+
+### Every lever on one scale
+
+Graded with `tile_draft.usable_area`, which drops a rectangle no remaining
+block fits. **These are area verdicts: necessary, not sufficient** -- the
+exhaustive placement search says geometry fails at 65 even where area
+passes.
+
+| strategy | DH 70 | DH 65 | DH 61 |
+|---|---|---|---|
+| today | **short 1,068** | fits 607 | fits 3,856 |
+| input switches at row width 128 | short 365 | fits 1,309 | fits 2,649 |
+| **input switches at row width 130** | **fits 1,291** | fits 2,965 | fits 4,305 |
+| DAC switches halved (2:2) | fits 1,963 | fits 3,637 | fits 6,887 |
+| both | fits 4,322 | fits 5,996 | fits 7,336 |
+| phase generator folded narrow | short 1,070 | fits 604 | fits 1,943 |
+
+Two things to read off it.
+
+**Folding the phase generator buys nothing at the declared split**, and the
+reason is worth keeping: folding conserves area, and at 70 um what binds
+*is* area. Folding changes which block spans the width, so it attacks the
+stack -- a geometry constraint that only becomes the binding one once area
+closes. The right lever depends on which constraint is active, and at 70 um
+that is not the one every study has been attacking.
+
+**The input switches win because they do two things at once.** At row width
+130 the block is 8,534 um2 against 8,990 -- 456 smaller, because filling the
+column takes fewer rows and each row carries ring allowance -- *and* it
+retires the 1,910 um2 sliver. 456 + 1,910 = 2,366, which is the 1,068 +
+1,291 swing. The arithmetic closes on itself.
+
+## What is already closed, so nobody re-opens it
+
+- **Under-array silicon.** Dead. met1/met2/met3 repeat every 4.08 um, the
+  widest met1 channel is 2.75 um against a 5.39 um row, and met3's legal
+  centreline area in the field is **0.0%**. 2,314 um2 of device cells fit
+  geometrically; **0 um2** fits as a routed block.
+- **Narrower rows.** Measured on the real packer at widths 320/240/199/160/
+  135: height never comes below the 320 um figure, because total device
+  width is fixed so narrowing multiplies rows (1:1 goes 8 rows to 20). Ring
+  allowance is 44-48% of height at every width, and device height alone
+  still grows 28.6 -> 62.6 um. Area is not even monotonic.
+- **`GATE_GAP` / six logic rows.** The open finding's lever does not exist:
+  the logic row count saturates at four and never reaches two, at any gap
+  down to the 0.800 um floor. 2.600 also makes the block 349.94 wide, past
+  the strip, and is independently refused by riser demand (the DAC wants
+  3.053 columns per gap against three available).
+- **Row cutting.** Rows *can* be cut -- diffusion is not continuous (227
+  shapes, minimum separation 0.52 um, no top-level diffusion or poly), and
+  the cheapest cuts are the 2.01 um gaps between ladder branches, which
+  sever no signal net. It still does not fit: a beam search over cut
+  placements tops out 2.91 um over, with 32 pieces, assuming zero clearance
+  to neighbours, no source spines and no gate channel -- all of which make
+  it worse. By area alone the cut-and-stacked block needs 99.7% fill of the
+  two free regions. And 26 signal nets would have to cross between pieces,
+  into logic channels already at 7/8 and 8/8 metal4 tracks.
+- **Rectilinear guard rings.** The process permits them -- every rule named
+  (`nwell.4`, `LU.2`, `LU.3`, implant) is a containment, reach, width or
+  spacing rule, and an L-shaped ring with a notch was drawn and came back
+  clean on Magic and all KLayout decks, with controls at 14.5 um clean and
+  15.5 um firing `LU.2`. But **ring shape saves no height**; ring *sharing*
+  does, and plain rectangles are enough for that. Latch-up is nowhere near
+  binding: 11.18 um of margin as drawn against a 14.915 um limit, and still
+  5.03 um with one ring per flavour over four rows.
+- **Shared guard rings, pairs.** Implemented and drawn. Worth 2.700 um per
+  nfet pair and 3.950 per pfet pair; the block shares one pair, because the
+  gap a ring returns is also a metal4 routing channel and sharing both takes
+  the ladder's channels to 2, 6, 2 tracks where 13 nets want one.
+
+## The checklist
+
+### 0. The logic rows are mostly empty, and nobody has asked why
+
+Found while killing the row-cut idea, and it is the largest unexamined
+lever in the block. Device width against gap width, per row:
+
+```
+  n0    252.26 device   17.16 gap      nl0    47.56 device   265.10 gap
+  n1    251.06            3.90         pl0    51.62          252.68
+  p0    253.69           21.16         nl1    74.44          227.05
+  p1    250.96            8.89         pl1   116.98          194.16
+```
+
+The four ladder rows are nearly solid. The four **logic** rows are 62% to
+85% gap -- about 939 um of gap against 290 um of device. At `GATE_GAP` 3.2
+um over 94 gaps only ~300 um is accounted for, so roughly **640 um is n/p
+column-alignment padding**.
+
+Those rows are also the widest in the block (304-313 um end x), so they set
+the 319.070 width that misses the band by 9.960, and they are four of eight
+rows, so they carry about half the height through ring allowance.
+
+- [ ] Decompose the gap per category and per row
+- [ ] Establish whether n/p alignment is a routing requirement, a DRC one,
+      or a convenience
+- [ ] Price re-wrapping the logic by width rather than by gate pairing
+
+### 1. A sizing that both fits and routes
+
+- [x] Size knob exists (`MosSwitches.dac_divisor_n/_p`), refuses to write the
+      committed baseline
+- [x] 1:1 regenerates byte-identical (19 layers, 0 differing) so the packing
+      change retires no baseline
+- [x] Lane packing in `ladder_lanes` -- unblocks the two-row ladder, 5 tests
+- [ ] **A divisor whose block routes end to end.** Packed extents so far:
+      2:1 gives 316.95 x 52.00, 2:2 gives 319.76 x 46.58 but fails on the
+      *logic* channels (wants 9 of 8 tracks in two of them, over by 2 after
+      its own 1000 annealing moves). 4:2, 8:2, 8:8, 4:4 in flight.
+- [ ] DRC 0 on all five decks for that block
+- [ ] LVS matching uniquely for that block
+- [ ] PEX, and a baseline regenerated beside it
+
+### 2. The linearity that sizing costs
+
+The switches are **not** sized from any clock -- `w_dac_n`/`w_dac_p` are
+dataclass defaults and no derivation exists in the tree. But the NMOS is 4x
+to 70x stronger than the PMOS per unit at every corner, which is what makes
+shrinking plausible rather than reckless.
+
+- [ ] **Paired five-corner threshold sweep**, 1:1 and the chosen divisor, in
+      one session. Running now (`build/resize/`). Paired because the
+      committed baseline's code-896 row does not reproduce to better than a
+      few hundredths, so comparing a resized figure against the committed
+      table measures the run as much as the circuit (DD-18's own lesson).
+- [ ] Check code 1023 at ff/125 specifically. Its bend margin is 4.9x today
+      and is the thinnest in the block; a weaker reference switch is expected
+      to make it worse.
+- [ ] Check the DD-18 ordering race still holds -- the conversion switches'
+      gates sit behind a taper and the margin is 92.5 to 254.4 ps.
+- [ ] If the cost is real, this lever dies and section 3 has to carry the
+      whole 20.605 um.
+
+### 3. A legal placement
+
+- [x] **Widen the input switches to fill their column.** Done: `ROW_WIDTH`
+      120 -> 130 gives 135.495 x 62.940 in a 135.710 um column, 0.215 um
+      spare. DRC clean on Magic and all four KLayout decks, LVS unique at
+      22/22 devices and 16/16 nets, mutation-checked both ways. The blocker
+      was one metal3 column -- the n0 and p1 rings end 0.235 um apart and
+      different nets need 0.68 -- and the fix was to *remove* the claim
+      rather than fit it: the rings of one flavour are one net, so a metal1
+      strap joins them and only the topmost climbs. PEX re-extracted and the
+      total parasitic **fell** 2.8%, 865.988 to 842.149 fF.
+- [ ] **Reorganise for signal flow.** `PLACE` follows the floorplan
+      finding's arrangement and signal flow was never a criterion in it. The
+      DAC drives the array's bottom plates and currently sits *above* the
+      comparator and phase generator, so every one of its ten outputs
+      crosses both. The phase generator drives the input switches, the DAC
+      switches and the top switch, so it wants to be central. Neither has
+      been measured against a placement.
+- [x] **Exhaustive placement search.** Done, and it closes. Corner-point
+      placement over every permutation of the six drawn blocks, each with and
+      without a 90 degree turn -- 46,080 arrangements -- at 0.215 um
+      clearance. **Closes at 70, 65 and 61; fails at 75 and 80.** The
+      placement at 70:
+
+          cap_array        (  0.000,   0.000)   199.170 x  93.640
+          dac_switches     (  0.000,  93.855)   281.565 x  59.835
+          input_switches   (199.385,   0.000)   135.495 x  62.940
+          phase_gen        (199.385,  63.155)   103.160 x  22.890
+          comparator       (302.760,  63.155)    25.770 x  33.595
+          top_switch       (328.745,  63.155)     3.440 x  11.380
+
+      Corner-point is exact for rectangle packing -- any packing slides down
+      and left until it touches -- so this is a search space, not a heuristic.
+      **It is first fit and not a plan**: nothing in it weighs signal flow,
+      which is the item below and the one that matters now.
+
+      The clearance is measured rather than assumed, and it is what the whole
+      thing turned on. The array and the input switches abutted at 0.215 um
+      are clean on Magic and all four KLayout decks; a 1.5 um **overlap** of
+      the same pair fires 617 FEOL and 429 BEOL errors and fails Magic. At
+      0.38 -- the figure for two p-ringed cells -- nothing closes at any
+      height, by 0.165 um.
+- [x] **The comparator out of the DAC's band.** Moot: the DAC is 281.565 um
+      wide now, inside the 309.110 band by 27.545, so the 9.960 um it used to
+      cost is no longer the difference between fitting and not. Kept as a
+      lever if the band tightens again.
+- [x] **Rectilinear guard rings.** Measured, and the answer is that the
+      *shape* saves nothing -- an L-shaped ring is DRC clean (controls: 14.5
+      um tap reach clean, 15.5 fires `LU.2`), so the process permits it, but
+      a ring's height cost is `2 * ring_allowance` whatever its outline.
+      **Sharing** one ring between stacked same-flavour rows is what pays,
+      and that is what the input switches' `stacked=True` does. Not needed
+      for the fit, so not pursued further.
+- [x] **Row cuts. Dead.** Made rigorous and it still does not close: cuts
+      are legal at every inter-cell gap (227 diffusion shapes, minimum
+      separation 0.52 um), and the best beam search over 32 pieces under
+      *free* assumptions is over by 2.91 um. Not needed now in any case.
+- [ ] Place `tile-draft.py`'s `PLACE` from whatever wins, and have it report
+      LEGAL rather than the aggregate refusal it prints today.
+
+Signal flow is **not** a criterion in `PLACE` today and should become one:
+the DAC drives the array's bottom plates and currently sits above the
+comparator and phase generator, so its outputs cross both.
+
+### 4. Routing between blocks
+
+Nothing exists. Six islands.
+
+- [ ] The net list that crosses block boundaries, counted from the sheets
+      (`xschem/sar_analog.sch` is the authority, held to `sim/analog.py`)
+- [ ] Which layers are free for it, measured per region rather than assumed
+- [ ] Drawn, then DRC and LVS at tile scope -- **a short is not a DRC error**
+      (overlapping metal merges into one polygon), so the gate is the decks
+      *and* an extraction's net count, as M7 learned
+
+### 5. Signoff gaps nobody has run
+
+Found 2026-12-26 by checking rather than remembering:
+
+- [x] **Antenna. Run, and it found 70 violations.** `scripts/antenna-check.sh`
+      and `make antenna`. Clean: strongarm, top_switch, input_switches,
+      cap_array. **Not clean: phase_gen 27 (all metal3) and dac_switches 43
+      (35 metal3, 8 metal4).** Those 70 are open work -- the usual fix is a
+      higher-layer jumper or a protection diode on the offending net, and
+      neither has been drawn.
+      The control is what makes the four zeros mean anything: a layout with
+      one minimum transistor under a 60 x 60 um metal1 slab reports 6 and
+      exits 1. It caught a real bug in the script, which counted violations
+      in the log where they do not appear -- they go to the feedback file --
+      and so reported 0 on a layout over by orders of magnitude.
+- [ ] **Metal density / fill. Never run.** Magic has 7 density rules, the
+      running KLayout deck has 0. Distinct from the array's *matching*
+      dummies, which exist and are for gradient and etch uniformity.
+- [ ] **ERC.** Not run, and mostly not applicable in the usual sense: the
+      classic electrical-rule checks are floating gates, unconnected wells
+      and missing taps. `nwell.4` (every well holds a tap) is a DRC rule
+      here and **is** run, and floating nets are covered on the schematic
+      side by `xschem -b -n -q` plus the sheet-vs-netlist tests. What is
+      genuinely unchecked is the *merged tile*: a net floating because two
+      blocks were never wired is exactly what nothing today would catch,
+      because there is no tile-scope extraction. Fold it into item 4 rather
+      than running a separate tool.
+- [ ] CI gates DRC and LVS for 2 of 6 drawn blocks. `top_switch`,
+      `input_switches`, `phase_gen` and `dac_switches` have none.
+
+Not needed, and decided rather than skipped: **spare/filler logic cells** for
+metal-only ECO. That economics wants mask ownership and volume; on a shuttle
+there is one shot and no metal respin, so spares cost area and buy nothing.
+
+## The route that closes it
+
+Two gates, not one, and each lever answers only one of them.
+
+**STACK (geometry).** No two of array, DAC and phase generator fit side by
+side, so all three stack to 176.365. Over at *every* digital height down to
+61 -- by 20.605, 15.605, 11.605 -- so **shrinking the digital half never
+fixes it**. Only narrowing one of the three under 135.710 does, and only the
+phase generator is near: over by 26.850 against the DAC's 183.360.
+
+**AREA.** Folding conserves area, so the fold cannot answer this one, and at
+the declared split it is what binds.
+
+So **folding the phase generator is necessary at every height and sufficient
+for the stack**, and something else closes the area. Measured, both gates
+together:
+
+| input switches | phase gen | DH 70 | DH 65 | DH 61 |
+|---|---|---|---|---|
+| today | flat | no | no (stack) | no (stack) |
+| today | folded | no (area) | **passes** +604 | **passes** +1,943 |
+| row width 130 | flat | no (stack) | no (stack) | no (stack) |
+| row width 130 | folded | **passes** +1,288 | **passes** +2,963 | **passes** +4,302 |
+
+**What this kills is the premise the whole effort started from.** The DAC
+switches do not have to be resized, at any height -- which takes five
+corners of circuit re-verification off the critical path, along with the
+risk to code 1023's 4.9x bend margin at ff/125.
+
+So there are two routes, and they are independent:
+
+1. **Fold the phase generator + widen the input switches.** Holds the
+   declared 70 um split. Both are router problems in generators we own.
+2. **Fold the phase generator + digital half at 65.** Ten LibreLane runs
+   exist between 61 and 80 um, all clean on Magic DRC, KLayout DRC, route
+   DRC, XOR, antenna and LVS. 65 um is 18 rows at 78.6% utilisation; the
+   routing wall is at 60 um, where global route fails outright (met1 104%,
+   met3 119%). Only the 70 um run used the project SDC, so 65 wants one run
+   to confirm -- six to eleven minutes.
+
+Doing both gives +2,963 um2 and a digital half with room to grow.
+
+## The honest bottom line
+
+There is a route, and it needs no circuit change. Fold the phase generator
+so it leaves the three-block stack, and close the area either by widening
+the input switches or by taking the digital half to 65. Both halves are
+router work in generators this project owns.
+
+What took so long to see is that there were **two** constraints wearing one
+name. Every study measured "does the DAC fit", which is the area gate, and
+reported on the stack, which is geometry -- and the levers that move one do
+not move the other. Folding conserves area; shrinking the digital half
+cannot change which blocks span the width.
