@@ -36,7 +36,7 @@ import template  # noqa: E402
 #: The only block in this project that is a *binary switch row* and exists:
 #: same flavours, same unit widths, same fold into fingers as the DAC
 #: switches, five DRC decks clean and netgen matching uniquely.
-DRAWN_INPUT_SWITCHES = (111.94, 80.32)
+DRAWN_INPUT_SWITCHES = (135.495, 62.940)
 
 #: The comparator, for contrast. Its footprint is the written GDS's bounding
 #: box; its channel area is computed from `strongarm.subckt` on the same basis
@@ -132,7 +132,7 @@ def test_no_blocks_density_transfers_to_another_blocks_density(insw):
     finding, divided the footprint by it to get 6.726x, and then asserted the
     quotient was 6.73 -- arithmetic on its own input, which cannot fail. The
     comparator's bare channel area is 10.500 um2, so on the stated basis the
-    block is 82.44x and is *looser* than the switch row's 39.0x, not 5.8 times
+    block is 82.44x and is *looser* than the switch row's 37.0x, not 5.8 times
     denser. Every conclusion that rested on the direction was back to front.
 
     What survives is the thing the error was reaching for: these two blocks
@@ -145,7 +145,7 @@ def test_no_blocks_density_transfers_to_another_blocks_density(insw):
     row = (DRAWN_INPUT_SWITCHES[0] * DRAWN_INPUT_SWITCHES[1]) / channel_area(insw)
     comparator = DRAWN_COMPARATOR_UM2 / COMPARATOR_CHANNEL_UM2
 
-    assert row == pytest.approx(39.0, abs=0.5), f"the drawn switch row measures {row:.3f}x"
+    assert row == pytest.approx(37.0, abs=0.5), f"the drawn switch row measures {row:.3f}x"
     assert comparator == pytest.approx(82.4, abs=0.5), (
         f"the comparator measures {comparator:.2f}x on the basis this file states"
     )
@@ -226,13 +226,13 @@ def test_the_drawn_block_now_fits_what_the_committed_split_leaves(dac, insw):
     become is a claim that the block fits", because both were densities
     borrowed from the input-switch row.
 
-    The block is drawn now, and the third answer is **+801 um2** -- it fits
+    The block is drawn now, and the third answer is **+1,265 um2** -- it fits
     on area, where it did not at -459. What closed it is not a better
     estimate: the pfet switch rows went under one guard ring, which is
     1,260.4 um2, and the pessimistic estimate is still 1.14x too small
     (`tests/test_floorplan_budget.py` holds that ratio).
 
-    **801 um2 of 52,161 is 1.5%, and it is area and not a placement.** The
+    **1,265 um2 of 52,161 is 2.4%, and it is area and not a placement.** The
     band reasoning in CLAUDE.md's open finding still puts the bound at
     66.510 um against the declared 70, and no legal arrangement of the six
     blocks has been shown at any split -- a branch-and-bound over the drawn
@@ -251,8 +251,8 @@ def test_the_drawn_block_now_fits_what_the_committed_split_leaves(dac, insw):
     )
 
     free = floorplan.strip_area() - floorplan.drawn_area()
-    assert free == pytest.approx(801.0, abs=20.0), (
-        f"the strip has {free:.0f} um2 left against a recorded 801. Say which "
+    assert free == pytest.approx(1265.0, abs=20.0), (
+        f"the strip has {free:.0f} um2 left against a recorded 1,265. Say which "
         "block moved -- this figure is 1.5% of the strip and a redraw either "
         "way is worth naming"
     )

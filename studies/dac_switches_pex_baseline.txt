@@ -13,7 +13,7 @@ vdd <-> vss             758.850 fF
 the ten largest signal nets (fF)
   b9                       193.720
   vref                     179.238
-  tnd0p/G                  149.000
+  tnd0p/G                  148.999
   b8                        94.025
   dp5/G                     81.462
   dp9_7/G                   80.368

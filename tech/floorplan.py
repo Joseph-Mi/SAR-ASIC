@@ -75,7 +75,7 @@ class Block:
 #: therefore understates the half, and understates it unevenly.
 BLOCKS: tuple[Block, ...] = (
     Block("cap_array", (199.170, 93.640), "build/layout/cap_array.gds bounding box"),
-    Block("input_switches", (111.935, 80.320), "build/layout/input_switches.gds bounding box"),
+    Block("input_switches", (135.495, 62.940), "build/layout/input_switches.gds bounding box"),
     Block("phase_gen", (162.560, 22.890), "build/layout/phase_gen.gds bounding box"),
     Block("comparator", (25.770, 33.595), "build/layout/strongarm.gds bounding box"),
     Block("top_switch", (3.440, 11.380), "build/layout/top_switch.gds bounding box"),
@@ -127,7 +127,14 @@ BLOCKS: tuple[Block, ...] = (
 #: this quantity. An estimate built by borrowing one describes the lender. So
 #: the honest reading is "somewhere in here, and nothing says it fits until
 #: it is drawn" -- not the midpoint, and not the lower figure.
-DAC_ESTIMATE_UM2: tuple[float, float] = (10698.788, 16717.682)
+#:
+#: It moved from (10698.788, 16717.682) when the input switches were rebuilt
+#: at a wider row -- 111.935 x 80.320 becoming 135.495 x 62.940, which is 462
+#: um2 less drawn area for the same devices, so the density it lends fell with
+#: it. That the estimate for one block moves when a *different* block is
+#: redrawn is the clearest statement of why it is a borrowed figure and not a
+#: measurement.
+DAC_ESTIMATE_UM2: tuple[float, float] = (10147.886, 15856.856)
 
 
 def strip_area() -> float:

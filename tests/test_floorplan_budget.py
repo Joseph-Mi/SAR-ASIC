@@ -35,7 +35,7 @@ import template  # noqa: E402
 #: which is drawn, is 39.1 um2, and had no row. Both are now read as the
 #: written GDS's bounding box, which is the only figure a floorplan question
 #: can use.
-UTILISATION = 0.985
+UTILISATION = 0.976
 
 
 def test_the_analog_half_holds_the_blocks_now_drawn_again():
@@ -89,12 +89,14 @@ def test_the_split_the_area_alone_would_need():
 
     Area is a lower bound no packing can beat, so this is the first thing any
     floorplan scheme has to clear and the cheapest to check. The drawn blocks
-    need 153.368 um of strip height, which leaves **72.392 um** for the
-    digital half against a declared 70.00 -- clear by 2.392 um.
+    need 151.982 um of strip height, which leaves **73.778 um** for the
+    digital half against a declared 70.00 -- clear by 3.778 um.
 
     It was short by 1.372 um until the DAC's pfet switch rows went under one
-    guard ring. So the declared split clears the area bound, and the sign of
-    this test flips with it: what it guards now is the margin going away
+    guard ring, which took it to 153.368 and 72.392; filling the input
+    switches' column -- 111.935 x 80.320 becoming 135.495 x 62.940 -- is the
+    1.386 um since. So the declared split clears the area bound, and the sign
+    of this test flips with it: what it guards now is the margin going away
     again rather than arriving.
 
     It is deliberately a weaker bound than the band reasoning in CLAUDE.md's
@@ -107,8 +109,8 @@ def test_the_split_the_area_alone_would_need():
     """
     die_width, die_height = template.die_area()
     need = floorplan.drawn_area() / die_width
-    assert need == pytest.approx(153.368, abs=0.01)
-    assert die_height - need == pytest.approx(72.392, abs=0.01)
+    assert need == pytest.approx(151.982, abs=0.01)
+    assert die_height - need == pytest.approx(73.778, abs=0.01)
     assert die_height - need > template.DIGITAL_HEIGHT, (
         "the declared split no longer clears even the area bound, which is "
         "the weakest of the three -- say which block grew"
@@ -138,14 +140,18 @@ def test_both_borrowed_estimates_were_low_against_the_drawn_block():
     reading is "somewhere in here, and nothing says it fits until it is
     drawn", not the midpoint and not the lower figure.
 
-    Drawn, it is **outside the range entirely**: 19,093.1 um2 against 10,699
-    to 16,718, so the optimistic metric was out by 1.78x and even the
-    pessimistic one by 1.14x. The caution was right and this is its size.
+    Drawn, it is **outside the range entirely**: 19,093.1 um2 against 10,148
+    to 15,857, so the optimistic metric is out by 1.88x and even the
+    pessimistic one by 1.20x. The caution was right and this is its size.
 
     The ratios were 1.90x and 1.22x against a 20,353.5 um2 block, before the
-    pfet switch rows went under one guard ring. The block came down 1,260.4
-    um2 and the estimates did not move, which is the point of keeping them:
-    the gap narrowing is a real redraw and not a better guess.
+    pfet switch rows went under one guard ring, and 1.78x and 1.14x after.
+    Both halves of the comparison have moved since, in opposite directions and
+    for unrelated reasons: the block came down 1,260.4 um2 by its own redraw,
+    and then the *estimates* came down when the input switches were rebuilt at
+    a wider row, because the density they borrow is that block's. So the gap
+    has reopened without the DAC changing at all -- which is the sharpest
+    statement available of what a borrowed figure is worth.
 
     Kept rather than deleted because it is the measured verdict on borrowing a
     density from another block, which `test_no_blocks_density_transfers_to_
@@ -160,8 +166,8 @@ def test_both_borrowed_estimates_were_low_against_the_drawn_block():
         "estimate. If a redraw brought it under, say so here -- the finding is "
         "that a borrowed density underestimated, and it would have stopped being true"
     )
-    assert dac.area / high == pytest.approx(1.14, abs=0.01)
-    assert dac.area / low == pytest.approx(1.78, abs=0.01)
+    assert dac.area / high == pytest.approx(1.20, abs=0.01)
+    assert dac.area / low == pytest.approx(1.88, abs=0.01)
 
 
 def test_no_block_is_carrying_an_unallocated_budget_as_though_it_were_allocated():
