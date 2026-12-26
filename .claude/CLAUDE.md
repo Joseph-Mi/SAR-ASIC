@@ -1658,7 +1658,11 @@ make shell first, then:
 
 Delete each one when it is fixed.
 
-- **The committed array folds a code, and every gate it has is green.**
+- ~~**The committed array folds a code, and every gate it has is green.**~~
+  Fixed -- `FIRST_LANE` = 3, DD-17's third amendment: DNL -0.101 with none
+  folded, better than the array has ever measured, at an unchanged
+  footprint. Kept because the reason no gate caught it is worth more than
+  the defect was.
   Measured three ways, with the same grader throughout
   (`studies/block_study.py`, `make blocks`):
 
@@ -1721,10 +1725,12 @@ Delete each one when it is fixed.
   to a second artifact: a number expensive to measure has to say what it was
   measured from, or it becomes a memory of a layout that no longer exists.
 
-  What is open is the fix. The area #104 bought is real and the floorplan
-  now depends on it -- the input switches fit beside the array only if it
-  stays under 199.385 um wide -- so reverting the scheme costs the fit.
-  A weight-aware lane assignment should keep both and has not been measured.
+  **What it turned out to be is one lane index**, and the full account is
+  in DD-17's third amendment. The row's eight lanes reach past the bottom
+  plate's shielding, so the outer ones couple to the top plate and the
+  inner ones do not; packing from lane 0 put the light branches outside and
+  the MSB under cover. Starting the block of ranks at lane 3 fixes it
+  outright. No revert, no rewrite, and the area #104 bought is kept.
 
 
 - **The analog half does not close at a 70 um digital split, and the two
