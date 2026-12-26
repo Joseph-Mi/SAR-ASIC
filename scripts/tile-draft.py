@@ -98,6 +98,7 @@ def main() -> int:
     print()
 
     placed, total = {}, 0.0
+    outside: list[str] = []
     for name, (x, y) in PLACE.items():
         path = ROOT / SOURCES[name]
         if not path.exists():
@@ -116,6 +117,8 @@ def main() -> int:
         placed[name] = ((x, y), (x + w, y + h))
         total += w * h
         over = ""
+        if y + h > strip_h + 1e-6 or x + w > width + 1e-6:
+            outside.append(name)
         if y + h > strip_h + 1e-6:
             over = f"  OVER THE STRIP BY {y + h - strip_h:.2f} um"
         elif x + w > width + 1e-6:
@@ -153,6 +156,27 @@ def main() -> int:
                 print(f"    {a} / {b}: {got[0]:.2f} x {got[1]:.2f} um")
     if not any_overlap:
         print("    none")
+
+    # One verdict over what the two checks above already measured, because
+    # neither is a headline. A block hanging out of the strip is flagged on
+    # its own line in a list of six, and the occupancy printed above it is a
+    # sum of areas that cannot see position at all -- so a reader scanning
+    # for "98.5%" can come away with the opposite of what the run says. This
+    # adds no measurement; it repeats the two it has where they can be read.
+    if outside or any_overlap:
+        print(
+            "\n  THIS PLACEMENT IS NOT LEGAL: "
+            + ", ".join(
+                part
+                for part in (
+                    f"{len(outside)} block(s) outside the strip" if outside else "",
+                    "blocks overlap" if any_overlap else "",
+                )
+                if part
+            )
+            + ".\n  The occupancy above is a lower bound on area and says "
+            "nothing about whether an arrangement exists."
+        )
 
     OUT.mkdir(parents=True, exist_ok=True)
     path = OUT / "sar_tile_draft.gds"
