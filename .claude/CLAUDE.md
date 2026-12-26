@@ -1621,6 +1621,75 @@ make shell first, then:
 
 Delete each one when it is fixed.
 
+- **The committed array folds a code, and every gate it has is green.**
+  Measured three ways, with the same grader throughout
+  (`studies/block_study.py`, `make blocks`):
+
+  ```
+    pre-#104 routing, same grader     dnl -0.112   folded 0   inl 0.599
+    committed baseline (#97)          dnl -0.268   folded 0   inl 0.643
+    HEAD                              dnl -1.416   folded 1   inl 1.422
+  ```
+
+  A folded code is not a degradation. It is a converter that skips an
+  output -- DD-17's lost 510 and 511 returning through the routing term,
+  which is the half of that decision with no closed form and the half only
+  an extraction can see.
+
+  **What did it.** PR #104, titled for the floorplan ledger, also replaced
+  the array's row-bus routing: the old scheme gave each electrical owner its
+  own metal1 track, the new one reserves `ROW_LANES` tracks per row and sets
+  **a branch's lane index to its rank within its own row**. The purpose was
+  area -- 274.170 um of width down to 199.170 -- and it was mutation-checked
+  for routing *sufficiency*: six lanes fails four tests, seven fails one.
+  Nothing graded linearity, so nothing could disagree.
+
+  **The lane count is not the variable**, which is worth knowing before
+  anyone tries tuning it. At B=16, editing the constant in the file: 8 lanes
+  -1.416 folding 1, 9 lanes -1.568 folding 1, 10 lanes -2.112 folding 3, 11
+  lanes -1.571 folding 1. Eleven is the pre-#104 count and reproduces the
+  pre-#104 *load* to 0.6% -- 1712.5 fF against 1722.0 -- while its DNL is
+  nowhere near. Near-identical geometry, completely different linearity: it
+  is the assignment rule and not its size.
+
+  **The mechanism follows from DD-17 and was predicted before it was
+  measured.** A branch's weight is `C_k = 2^k u + p_k` and the array is
+  linear only if `p_k` scales with `2^k`. Ranking lanes within a row makes a
+  branch's trunk length depend on its rank in whatever row it happened to
+  land in, which has nothing to do with its weight, so `p_k / 2^k` varies
+  and that spread is the DNL. DD-17 chose `PLACEMENT_BLOCK` by exactly this
+  argument for the *plates*; the lane assignment is the same quantity one
+  layer up and was never chosen at all.
+
+  **Why no gate caught it is the reusable part, and it is the sharpest
+  instance of this file's own rule yet.** `make verify-array` runs
+  format-check, lint, the layout check, the model, DRC on five decks, LVS
+  and PEX -- and grades no linearity. Each of those asks a real question:
+  whether the shapes are legal, whether the netlist matches, what the
+  capacitances are. None of them asks whether the converter still emits
+  every code. **A suite of sound gates can leave the design's actual
+  specification ungated**, and the more rigorous each individual gate looks
+  the less likely anyone is to notice which question is missing.
+  `tests/test_array_linearity.py` is that gate now, with the digest guard
+  below as the thing that makes a cheap gate honest, and the full interleave
+  kept as a labelled control so a grader that stops seeing the failure fails
+  rather than passing.
+
+  **And the committed artifact could not have told anyone.** It read
+  `folded 0` throughout, because it was measured at #97 and the routing
+  changed at #104 with the table untouched -- so the gate above, reading the
+  table, *passed* while the array folded. `block_baseline.txt` now carries a
+  digest of every source that decides the drawn array and a test recomputes
+  it, which is the committed-artifact rule this file already states applied
+  to a second artifact: a number expensive to measure has to say what it was
+  measured from, or it becomes a memory of a layout that no longer exists.
+
+  What is open is the fix. The area #104 bought is real and the floorplan
+  now depends on it -- the input switches fit beside the array only if it
+  stays under 199.385 um wide -- so reverting the scheme costs the fit.
+  A weight-aware lane assignment should keep both and has not been measured.
+
+
 - **The analog half does not close at a 70 um digital split, and the two
   levers available move the bound to 66.5 um rather than past it.** The DAC
   block is *inside* the strip's area budget -- 19,112.9 um2 placed against
