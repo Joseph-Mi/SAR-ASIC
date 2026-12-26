@@ -764,7 +764,18 @@ route-check:
 route-draw:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/route-draw.py
 
-.PHONY: tile-draft tile-stripes tile-nets route-space route-check route-draw
+## route-two-layer: route on metal3 and metal4 with via3 between
+## 	Connects 15 of 16 settled nets, and is NOT DRC clean: 702 violations,
+## 	all of them the router's. See docs/tile-fit.md.
+route-two-layer:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/route-two-layer.py
+
+## route-connected: is each routed net ONE conductor holding all its ports?
+## 	With the unrouted draft as the control, which reads 0 whole of 16.
+route-connected:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/route-connected.py
+
+.PHONY: tile-draft tile-stripes tile-nets route-space route-check route-draw route-two-layer route-connected
 
 ## pex-dac-switch: extract the DAC switches' parasitics -- PEX_R=1 adds R
 ## 	The wire half of DD-18's boundary figure. The gate the bus reaches is
