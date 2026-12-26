@@ -400,12 +400,53 @@ def bus_heights(nets, top: float, clearance: float) -> dict:
     return {net: base + index * BUS_PITCH for index, net in enumerate(sorted(nets))}
 
 
+#: The shortest a metal4 lane may be drawn, in micrometres.
+#:
+#: A lane with one riser is a 0.33 um square, which is 0.109 um2 against
+#: `met4.4a`'s 0.240 -- a minimum *area*, so a short lane fails a rule that a
+#: long one never meets. Snapped **up** to the grid, because this is a ratio
+#: and lands between grid points: 0.240 / 0.330 is 0.72727..., and twelve
+#: short lanes drawn to it were twelve `m4_OFFGRID` shapes that only the FEOL
+#: deck saw. Up and not to-nearest, since rounding down would leave the lane
+#: under the area it is being grown to meet.
+LANE_LEAST = math.ceil(sky130.METAL4_MIN_AREA / BUS_WIDTH / sky130.LAYOUT_GRID) * sky130.LAYOUT_GRID
+
+
+def grown_span(lo, hi) -> tuple:
+    """`lo`..`hi` widened to `LANE_LEAST` if it is shorter, on the grid.
+
+    Grown about its own middle so it stays over the risers that need it,
+    and then snapped, which is the half of this that was missing. `LANE_LEAST`
+    is a whole number of grid steps, so the *width* was always on the grid
+    and the *edges* were not: a lane whose risers are an odd number of steps
+    apart has a half-step middle, and the one at 10.932..11.662 was four more
+    `m4_OFFGRID` edges -- the same rounding, one axis over, found by the same
+    deck and by no other. Snapping the left edge and adding the width puts
+    both on it.
+
+    One definition, because the first fix landed in one of the two callers
+    and this repository has recorded that failure shape more than once.
+    """
+    if hi - lo >= LANE_LEAST:
+        return lo, hi
+    lo = round((lo + hi - LANE_LEAST) / 2 / sky130.LAYOUT_GRID) * sky130.LAYOUT_GRID
+    return lo, lo + LANE_LEAST
+
+
 def route_drains(top, placed, strapped, nets, columns, lanes, rectangle=_rectangle) -> dict:
     """Climb every drain rail to its net's lane, and draw the lanes.
 
     metal2 rail -> via2 -> metal3 riser -> via3 -> metal4 lane, which is
     the shortest stack that can cross rows at all given metal1 and metal2
     are already spoken for by the gencell and the straps.
+
+    **The riser is written from the rail outward rather than always
+    upward**, because a lane need not be above the block: the DAC's ladder
+    puts its branch and bulk lanes in the gaps *between* its own rows
+    (`dac_switch_route.ladder_lanes`), so a rail two rows above its net's
+    lane climbs downward. Identical geometry while the lane is above --
+    `sorted` of one pair -- so the input switches draw exactly what they
+    drew before.
     """
     # Only the nets that have a drain here: `lanes` also carries the
     # phase lines, which arrive from the gates and not from a rail.
@@ -428,9 +469,8 @@ def route_drains(top, placed, strapped, nets, columns, lanes, rectangle=_rectang
             rectangle,
         )
         rectangle(top, (x - v2, rail_y - v2), (x + v2, rail_y + v2), sky130.VIA2_GDS)
-        rectangle(
-            top, (x - half_r, rail_y - half_r), (x + half_r, lane_y + half_r), sky130.METAL3_GDS
-        )
+        low, high = sorted((rail_y, lane_y))
+        rectangle(top, (x - half_r, low - half_r), (x + half_r, high + half_r), sky130.METAL3_GDS)
         drawn[net].append(x)
     # The climb to the lane is per *column* and not per segment, because
     # two crowded same-net risers are one metal3 shape and one shape
@@ -449,22 +489,9 @@ def route_drains(top, placed, strapped, nets, columns, lanes, rectangle=_rectang
                 rectangle,
             )
             rectangle(top, (x - v3, lane_y - v3), (x + v3, lane_y + v3), sky130.VIA3_GDS)
-    # A lane with one riser is a 0.33 um square, which is 0.109 um2 against
-    # `met4.4a`'s 0.240 -- a minimum *area*, so a short lane fails a rule
-    # that a long one never meets. Grown about its own middle so it stays
-    # over the riser that needs it.
-    # Snapped **up** to the grid, because this is a ratio and lands
-    # between grid points: 0.240 / 0.330 is 0.72727..., and twelve short
-    # lanes drawn to it were twelve `m4_OFFGRID` shapes that only the
-    # FEOL deck saw. Up and not to-nearest, since rounding down would
-    # leave the lane under the area it is being grown to meet.
-    least = math.ceil(sky130.METAL4_MIN_AREA / BUS_WIDTH / sky130.LAYOUT_GRID) * sky130.LAYOUT_GRID
     for net, xs in drawn.items():
         lane_y = lanes[net]
-        lo, hi = min(xs) - half_b, max(xs) + half_b
-        if hi - lo < least:
-            middle = (lo + hi) / 2
-            lo, hi = middle - least / 2, middle + least / 2
+        lo, hi = grown_span(min(xs) - half_b, max(xs) + half_b)
         rectangle(top, (lo, lane_y - half_b), (hi, lane_y + half_b), sky130.METAL4_GDS)
     return {net: sorted(xs) for net, xs in drawn.items()}
 
@@ -592,6 +619,10 @@ def tie_bulk(top, placed, ringed, columns, lanes, rectangle=_rectangle):
 
     One tap a ring, on the ring's own metal1, then the same climb every
     other net makes. Twelve rings become two nets.
+
+    The climb is written from the ring outward for the reason
+    `route_drains` gives: a lane in a channel can sit below the ring that
+    feeds it.
     """
     v1, v2, v3 = sky130.VIA1_SIDE / 2, sky130.VIA2_SIDE / 2, sky130.VIA3_SIDE / 2
     half_r, half_b = RISER_WIDTH / 2, BUS_WIDTH / 2
@@ -624,7 +655,8 @@ def tie_bulk(top, placed, ringed, columns, lanes, rectangle=_rectangle):
         )
         rectangle(top, (x - v2, y - v2), (x + v2, y + v2), sky130.VIA2_GDS)
         lane_y = lanes[net]
-        rectangle(top, (x - half_r, y - half_r), (x + half_r, lane_y + half_r), sky130.METAL3_GDS)
+        low, high = sorted((y, lane_y))
+        rectangle(top, (x - half_r, low - half_r), (x + half_r, high + half_r), sky130.METAL3_GDS)
         landing(
             top,
             x,
