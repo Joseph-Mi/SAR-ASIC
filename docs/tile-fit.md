@@ -242,21 +242,45 @@ shrinking plausible rather than reckless.
       crosses both. The phase generator drives the input switches, the DAC
       switches and the top switch, so it wants to be central. Neither has
       been measured against a placement.
-- [ ] **Exhaustive placement search**, every block free, rotation on and off,
-      with and without inter-block keep-out. In flight. An INFEASIBLE here
-      must state its search space or it means nothing.
-- [ ] **The comparator out of the DAC's band.** It costs 9.960 um of the
-      band's width and 865.7 um2 somewhere else. This is the cheapest single
-      move available and nothing has been tried.
-- [ ] **Rectilinear guard rings.** CLAUDE.md flags this as "a measurement
-      nobody has taken": `rings.draw` emits four rectangles per bounding box,
-      and every rule the finding names (`nwell.4`, `LU.2`, `LU.3`, implant)
-      is a spacing rule, which any rectilinear loop satisfies. Worth ~10 um
-      if `LU.2`'s tap reach allows it. In flight.
-- [ ] **Row cuts.** An earlier study said cut rows fit, treating row length
-      as divisible anywhere and checking no routing -- unusable as it stands.
-      Being made rigorous: where a cut severs only re-routable metal rather
-      than shared diffusion. In flight.
+- [x] **Exhaustive placement search.** Done, and it closes. Corner-point
+      placement over every permutation of the six drawn blocks, each with and
+      without a 90 degree turn -- 46,080 arrangements -- at 0.215 um
+      clearance. **Closes at 70, 65 and 61; fails at 75 and 80.** The
+      placement at 70:
+
+          cap_array        (  0.000,   0.000)   199.170 x  93.640
+          dac_switches     (  0.000,  93.855)   281.565 x  59.835
+          input_switches   (199.385,   0.000)   135.495 x  62.940
+          phase_gen        (199.385,  63.155)   103.160 x  22.890
+          comparator       (302.760,  63.155)    25.770 x  33.595
+          top_switch       (328.745,  63.155)     3.440 x  11.380
+
+      Corner-point is exact for rectangle packing -- any packing slides down
+      and left until it touches -- so this is a search space, not a heuristic.
+      **It is first fit and not a plan**: nothing in it weighs signal flow,
+      which is the item below and the one that matters now.
+
+      The clearance is measured rather than assumed, and it is what the whole
+      thing turned on. The array and the input switches abutted at 0.215 um
+      are clean on Magic and all four KLayout decks; a 1.5 um **overlap** of
+      the same pair fires 617 FEOL and 429 BEOL errors and fails Magic. At
+      0.38 -- the figure for two p-ringed cells -- nothing closes at any
+      height, by 0.165 um.
+- [x] **The comparator out of the DAC's band.** Moot: the DAC is 281.565 um
+      wide now, inside the 309.110 band by 27.545, so the 9.960 um it used to
+      cost is no longer the difference between fitting and not. Kept as a
+      lever if the band tightens again.
+- [x] **Rectilinear guard rings.** Measured, and the answer is that the
+      *shape* saves nothing -- an L-shaped ring is DRC clean (controls: 14.5
+      um tap reach clean, 15.5 fires `LU.2`), so the process permits it, but
+      a ring's height cost is `2 * ring_allowance` whatever its outline.
+      **Sharing** one ring between stacked same-flavour rows is what pays,
+      and that is what the input switches' `stacked=True` does. Not needed
+      for the fit, so not pursued further.
+- [x] **Row cuts. Dead.** Made rigorous and it still does not close: cuts
+      are legal at every inter-cell gap (227 diffusion shapes, minimum
+      separation 0.52 um), and the best beam search over 32 pieces under
+      *free* assumptions is over by 2.91 um. Not needed now in any case.
 - [ ] Place `tile-draft.py`'s `PLACE` from whatever wins, and have it report
       LEGAL rather than the aggregate refusal it prints today.
 
