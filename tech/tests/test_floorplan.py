@@ -28,21 +28,26 @@ def test_every_ledger_size_is_the_built_gds_and_not_a_remembered_one():
     this whole floorplan effort rests on was built on these pairs, so a
     stale one does not fail a gate -- it moves every conclusion quietly.
 
-    Skips per block when the GDS is absent, because not every drawn block is
-    rebuilt in every checkout, but **fails rather than skips when none of
-    them is present**: a sweep that silently checks nothing is the defect it
-    is guarding against.
+    A block whose GDS is absent is passed over, because not every drawn block
+    is rebuilt in every checkout. With none of them present there is nothing
+    to check and the test **skips rather than passes**: a sweep that silently
+    checks nothing is the defect it is guarding against. Where the layouts
+    are supposed to exist, `SAR_REQUIRE_TOOLS` makes that skip a failure (root
+    `conftest.py`) -- which is how CI runs it, through `make verify-ledger`
+    after the steps that build layouts, and why `make verify-rules`, which
+    runs before any are built, leaves this file out.
     """
     kdb = pytest.importorskip("klayout.db")
 
     root = pathlib.Path(__file__).resolve().parents[2]
-    checked = []
-    for block in floorplan.BLOCKS:
-        if block.drawn is None or "bounding box" not in block.source:
-            continue
-        gds = root / block.source.split()[0]
-        if not gds.exists():
-            continue
+    cited = [b for b in floorplan.BLOCKS if b.drawn and "bounding box" in b.source]
+    assert cited, "no ledger entry cites a GDS bounding box, so this would check nothing"
+    built = [(b, root / b.source.split()[0]) for b in cited]
+    built = [(b, gds) for b, gds in built if gds.exists()]
+    if not built:
+        pytest.skip("none of the ledger's GDS files is built, so there is nothing to read")
+
+    for block, gds in built:
         layout = kdb.Layout()
         layout.read(str(gds))
         box = layout.top_cell().dbbox()
@@ -51,9 +56,3 @@ def test_every_ledger_size_is_the_built_gds_and_not_a_remembered_one():
             f"{block.drawn[1]:.3f} and {gds.name} is {box.width():.3f} x "
             f"{box.height():.3f}"
         )
-        checked.append(block.name)
-
-    assert checked, (
-        "no block's GDS was present, so this checked nothing -- build the "
-        "blocks before trusting a pass here"
-    )

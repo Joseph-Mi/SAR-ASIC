@@ -369,7 +369,9 @@ def floorplan_figure(out_dir: pathlib.Path = OUT_DIR) -> pathlib.Path:
         0.0,
         -0.11,
         f"Analog is {100 * floorplan.utilisation():.1f}% committed with every block "
-        "drawn, so area alone rules out\nany packing. The DAC switches were estimated "
+        "drawn, and a packing exists: a\ncorner-point search over all 46,080 "
+        "arrangements closes at a 70 um digital half and\nfails at 75 and 80. The "
+        "DAC switches were estimated "
         f"at {low:,.0f} - {high:,.0f} um2, two densities borrowed\nfrom another block; "
         "drawn, they are outside that range entirely, which is this tree's\nmeasured "
         "verdict on borrowing one.\nDigital segments are synthesis shares scaled "

@@ -478,13 +478,23 @@ SHEET_TESTS = $(SIM_DIR)/tests/test_schematic.py $(SIM_DIR)/tests/test_cap_array
 verify-schematic:
 	@$(PYTHON) -m pytest $(SHEET_TESTS) $(PYTEST_LOUD) $(PYTEST_REPORT) $(PYTEST_ARGS)
 
+LEDGER_TEST = $(TECH_DIR)/tests/test_floorplan.py
+
 ## verify-rules: the declared process rules against the PDK's own decks
 ## 	seconds, like the sheets, and for the same reason: it reads text. It runs
 ## 	where the process tree is mounted, which is the only place it can -- the
 ## 	tests skip without one, so `make model` runs them on a bare machine and
 ## 	checks the arithmetic while this checks the numbers
 verify-rules:
-	@$(PYTHON) -m pytest $(TECH_DIR) $(PYTEST_LOUD) $(PYTEST_REPORT) $(PYTEST_ARGS)
+	@$(PYTHON) -m pytest $(TECH_DIR) --ignore=$(LEDGER_TEST) $(PYTEST_LOUD) $(PYTEST_REPORT) $(PYTEST_ARGS)
+
+## verify-ledger: the floorplan ledger's footprints against the built GDS
+## 	its own target because it reads build products where verify-rules reads
+## 	only the process: run it after the *-layout targets. It checks whichever
+## 	blocks are built, and skips with none -- a failure under
+## 	SAR_REQUIRE_TOOLS. `make model` still runs it on a developer's checkout
+verify-ledger:
+	@$(PYTHON) -m pytest $(LEDGER_TEST) $(PYTEST_LOUD) $(PYTEST_REPORT) $(PYTEST_ARGS)
 
 ## verify-analog: ngspice harness -- tests needing ngspice skip without it
 verify-analog:
@@ -555,7 +565,7 @@ clean:
 	rm -rf $(BUILD_DIR) .pytest_cache .ruff_cache
 	find . -name '__pycache__' -type d -prune -exec rm -rf {} +
 
-.PHONY: show-loop offset corners thresholds measured phases noise unit placement blocks trunk-physics schematic help doctor designinit osic-tools image image-name container shell tool-versions tool-manifest check-tools format format-check lint lint-rtl lint-py model regmap study plots verify-rules verify-schematic verify-analog verify-unit verify-formal verify-integration verify-system verify verify-array coverage coverage-rtl coverage-py figures diagrams clean
+.PHONY: show-loop offset corners thresholds measured phases noise unit placement blocks trunk-physics schematic help doctor designinit osic-tools image image-name container shell tool-versions tool-manifest check-tools format format-check lint lint-rtl lint-py model regmap study plots verify-rules verify-ledger verify-schematic verify-analog verify-unit verify-formal verify-integration verify-system verify verify-array coverage coverage-rtl coverage-py figures diagrams clean
 
 ## array-layout: stream the interleaved MiM placement and dummy ring
 array-layout:

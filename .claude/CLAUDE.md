@@ -396,10 +396,43 @@ survives:
 
 its numerator measured from an extraction of that exact placement, its
 denominator the exact arithmetic above. `studies/block_study.py` extracts
-all ten powers of two and **16 is the maximum on both budgets** -- 8.64%
-where a code is lost, 2.74% inside the half-LSB budget, against 0.31% and
-0.12% for grouped and *nothing at all* for the full interleave, which is
-already broken before any gradient is applied.
+all ten powers of two. When this was written 16 was the maximum on both
+budgets, against 0.31% and 0.12% for grouped and *nothing at all* for the
+full interleave, which is already broken before any gradient is applied.
+
+**It is no longer the maximum on either, and the fourth amendment below is
+why.** `FIRST_LANE` = 3 improved the routing term at every chunk size, and
+it did not improve it uniformly, so the optimum moved:
+
+```
+  block   dnl_lsb  folded   inl_pp   s*_1.0    s*_0.5
+      4    -0.449       0    0.581   0.22104   0.02057
+      8    -0.153       0    0.303   0.18869   0.07729   <- max at 0.5 LSB
+     16    -0.101       0    0.178   0.10600   0.04701   <- committed
+   1024    -0.235       0    0.285   0.00299   0.00104
+```
+
+The figure of merit now names **4** at the whole-LSB budget and **8** at the
+half-LSB one; 16 is second on one and fourth on the other. **16 is kept
+anyway, and that is a decision rather than an oversight**, because `s*` is
+not the only axis and the three disagree: 16 has the best DNL of any chunk
+size measured (-0.101 against 8's -0.153 and 4's -0.449), the best INL
+(0.178 against 0.303 and 0.581), and the lightest load (1413 fF against 1751
+and 2166), which is settling the DAC drivers do not have to pay for. What 8
+buys is 1.64x the gradient margin at the half-LSB budget.
+
+So the trade is a real one -- measured linearity today against unmeasurable
+process gradient tomorrow -- and it is Joseph's, not a number's. What makes
+it safe to defer is that **no chunk size from 4 to 1024 folds a code**, which
+is the failure this decision exists to prevent; the choice between them is
+margin, not correctness.
+
+A caution for whoever takes it: the first time this sweep disagreed with the
+committed value it was because the instance was broken, and acting on it
+would have been wrong (the amendment below). This time the instance is the
+best the array has measured, so the disagreement is informative -- but the
+rule stands that `s*` recomputed after any routing change is a new
+measurement and not a confirmation of the old one.
 
 What it costs is gradient suppression, 256x down to 30x, and what it costs
 in area is **nothing**: the footprint is 199.17 x 93.64 um at every `B`,
