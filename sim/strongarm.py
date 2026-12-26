@@ -39,19 +39,17 @@ TERMINALS = ("vdd", "vss", "vref", "clk", "inp", "inn", "outp", "outn")
 #: modelled here and drawn nowhere. LVS legitimately never sees these.
 EXTERNAL_CAPACITORS = ("Coutp", "Coutn")
 
-#: Capacitance this block owns and a layout of it must contain. `c_node` is
-#: "added deliberately... a design knob and not a parasitic" in `Sizes`, and
-#: `docs/comparator.md` makes it load-bearing: the noise goes as the root of
-#: `efficiency * C_node * dV`, the worst corner already sits at 1.48 times
-#: the charge its target asks for, and a quarter of this capacitance would
-#: take it to 0.37 and fail. `c_bias` is the mirror node's, which has to
+#: Capacitance this block owns and a layout of it must contain. `c_node` is a
+#: design knob rather than a parasitic: the latch's input-referred noise goes
+#: as the root of `efficiency * C_node * dV`, so taking capacitance off this
+#: node costs resolution directly. `c_bias` is the mirror node's, which has to
 #: absorb a supply's worth of gate charge every strobe.
 #:
-#: Separated from `EXTERNAL_CAPACITORS` because treating the two alike is
-#: how a layout missing 510 fF of its own circuit passed LVS: the filter
-#: removed all five, the gate went green, and the omission became a
-#: sentence in a document rather than a failure. A component is not a load
-#: model because it is spelled with a leading C.
+#: Separated from `EXTERNAL_CAPACITORS` because treating the two alike lets a
+#: layout pass LVS while missing capacitance its own circuit specifies: a
+#: filter that drops every name beginning with C drops components along with
+#: the load models. A component is not a load model because it is spelled with
+#: a leading C.
 ONCHIP_CAPACITORS = ("Cbias", "Cxp", "Cxn")
 
 #: Both, for anything that needs to recognise a capacitor this block emits

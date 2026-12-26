@@ -117,10 +117,9 @@ def route_dummy_tie(top, drawn: Placement) -> None:
     extracted before it was believed.
 
     So the tie borrows a free *reserved* lane: the branches take ranks
-    0..k-1, leaving lane k. That used to be guaranteed by slack -- eleven
-    lanes reserved against a busiest row of eight -- and the slack is now one
-    lane rather than three, so it is checked instead of assumed. `lane_ranks`
-    refuses the placement and this function refuses the row.
+    0..k-1, leaving lane k. Nothing about the pitch guarantees that lane
+    exists, so it is checked rather than assumed: `lane_ranks` refuses the
+    placement and this function refuses the row.
     """
     import gdspy
 

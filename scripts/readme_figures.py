@@ -133,8 +133,8 @@ FIGURES = [
     # Every quantity this one draws is read at draw time from whatever
     # measured it, so its inputs are those measurements rather than the
     # drawing alone: the ledger and the vendored DEF carry the geometry, and
-    # the hardened baseline carries the digital half. `model` arrives through
-    # MODEL, which is where `reference/interface.py` counts the boundary.
+    # the hardened baseline carries the digital half, and the model layer
+    # arrives through MODEL.
     Figure(
         "floorplan.png",
         "studies.floorplan_diagram",

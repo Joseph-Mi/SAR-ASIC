@@ -159,8 +159,8 @@ def lane_ranks(drawn: Placement) -> dict[tuple[int, int], int]:
 
     A row reserves `drawn.lanes` tracks and uses one per branch it actually
     holds, so the lane index is the branch's **rank within its own row** --
-    not the branch number. Those two used to be the same quantity, which is
-    why every row reserved a track for branches with no unit in it.
+    not the branch number. Equating the two reserves a track in every row for
+    branches that have no unit in it.
 
     Raises when a row needs more lanes than its pitch reserves. That is the
     whole point of the function: the lane count and the row pitch are a fixed

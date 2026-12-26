@@ -14,8 +14,8 @@ leakage cross-check, and DD-16's reopen trigger.
 **This sheet draws it as the netlist states it -- two parallel
 single-finger devices and not one two-finger device -- and the layout does
 not.** The distinction is the whole of it: "drawn" here means this page,
-and the block's GDS is one 8 um finger (`scripts/top-switch-layout.py`,
-`docs/switch-layout.md`). The two are allowed to differ and netgen's
+and the block's GDS is one 8 um finger, drawn by the layout script that names
+that count. The two are allowed to differ and netgen's
 parallel reduction is what holds them together; it is the *netlist* both
 answer to, not each other. Saying "it is drawn" without naming the artifact
 read as an instruction about the layout, and cost a reader a day. `devices.Sky130`

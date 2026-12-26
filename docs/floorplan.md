@@ -226,21 +226,22 @@ yosys -p "read_verilog hdl/rtl/sar_fsm.v; synth -top sar_fsm; \
 Over half of it is sequential, which is the part that will not shrink: the
 conversion result, the settled word and the index counter all have to be held.
 
-**Assumed, and the three to re-check:**
+**Assumed, and still to re-check:**
 
 - *The whole digital half costs several times the FSM.* Still to come are the
   register file, the clock divider, the DFT multiplexing and the TinyTapeout
   wrapper. The multiplier used here is deliberately pessimistic.
-- *Place-and-route reaches slightly under half utilisation.* Small macros
-  usually do worse than large ones; this is the number to replace first with a
-  real LibreLane run.
-- ~~*The drawn array is over half again its raw capacitor area.*~~ Measured
-  instead, and it was optimistic by a wide margin: what the array asks the
-  floorplan for is 2.43 times the plate area with each branch grouped and
-  3.49 times with the branches interleaved. Dummy ring, inter-cell spacing
-  and the keep-away a power stripe needs -- all three, which is why these are
-  quoted off the keep-out and not off the block. `docs/model.md` has the raw
-  figure.
+
+**Measured, and not assumed.** Place-and-route's utilisation is read per die
+height out of the committed harden baseline, which sits beside the config that
+produced it, so it is a measurement of this macro rather than a guess about
+small macros in general.
+
+What the array asks the floorplan for is 2.43 times its plate area with each
+branch grouped and 3.49 times with the branches interleaved. Dummy ring,
+inter-cell spacing and the keep-away a power stripe needs account for all of
+it, which is why both figures are quoted off the keep-out rather than off the
+block. `docs/model.md` has the raw figure.
 
 ## The array's shape, which is what binds
 
@@ -284,7 +285,7 @@ restated in either.
 
 ## When to re-derive this
 
-- LibreLane reports a utilisation far from the assumption above
+- LibreLane reports a utilisation far from the committed baseline's
 - A digital block lands that is not small next to the FSM
 - The resolution changes, which moves both the array's area and its side
 - A capacitor rule changes under a PDK bump, which the rule tests report as a

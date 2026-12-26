@@ -77,7 +77,7 @@ def classify(devices, order, ports=(), reach: int = LOCAL_REACH) -> dict:
     two columns and the reach is one, so every port is already global
     on distance alone. It is kept because it is free and because the
     failure it prevents is silent, and its test exercises it at a wider
-    reach rather than asserting an effect it does not currently have.
+    reach rather than asserting an effect it does not have at this one.
     """
     ports = set(ports) - phase_gen_place.RAILS
     reaches = spread(devices, order)

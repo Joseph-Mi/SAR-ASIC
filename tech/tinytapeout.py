@@ -11,13 +11,11 @@ from __future__ import annotations
 #: The supplies the platform's Verilog template declares as ports, and the
 #: ground both halves share. There is one ground and no analog counterpart to
 #: it: an analog return is the tile's own ground, star-routed inside, and the
-#: sources outside share one node on the board (`docs/topology.md`).
+#: sources outside share one node on the board.
 #:
 #: These are the specification's names. The vendored DEF calls the 1.8 V rail
-#: `VPWR` instead, which was recorded here for months as two upstream
-#: repositories contradicting each other, to be settled against the shuttle at
-#: submission. It is not a contradiction, and the resolution is that the DEF
-#: does not place power at all:
+#: `VPWR` instead, which reads as two upstream repositories contradicting each
+#: other and is not one, because the DEF does not place power at all:
 #:
 #:   * all four analog templates declare `SPECIALNETS 2 ;` -- `VGND + USE
 #:     GROUND` and `VPWR + USE POWER` -- with **no geometry** under either
@@ -53,8 +51,7 @@ SUPPLY_ANALOG = "VAPWR"
 
 #: What a project must draw for each supply, because the template does not.
 #: Vertical stripes on this layer, spanning the tile, labelled with the names
-#: above; met5 is the platform's own grid and is not a project's to use
-#: (`docs/floorplan.md`).
+#: above; met5 is the platform's own grid and is not a project's to use.
 POWER_STRIPE_LAYER = "met4"
 
 #: Narrowest a supply stripe may be drawn, micrometres. The specification's
