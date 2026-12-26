@@ -578,12 +578,18 @@ def tie_gates(top, placed, centres, sizes, library, columns, lanes, rectangle=_r
         drawn.setdefault(net, []).append(gate_x)
     for net, xs in drawn.items():
         lane_y = lanes[net]
-        rectangle(
-            top,
-            (min(xs) - half_b, lane_y - half_b),
-            (max(xs) + half_b, lane_y + half_b),
-            sky130.METAL4_GDS,
-        )
+        # Through `grown_span`, because a net with ONE riser in this channel
+        # draws a bus-wide square -- 0.330 on a side, 0.1089 um2 against
+        # `met4.4a`'s 0.240 -- and `grown_span` is the one place that knows
+        # it. That function's own docstring says "one definition, because
+        # the first fix landed in one of the two callers"; there are four
+        # callers now and this was the second to miss it. It stayed hidden
+        # because every net here had two or more risers until the DAC's
+        # pfet rows were packed closer and a channel came down to two
+        # tracks, which is the shape of a latent rule violation: not wrong
+        # until the geometry that triggers it exists.
+        lo, hi = grown_span(min(xs) - half_b, max(xs) + half_b)
+        rectangle(top, (lo, lane_y - half_b), (hi, lane_y + half_b), sky130.METAL4_GDS)
     return drawn
 
 
@@ -671,12 +677,18 @@ def tie_bulk(top, placed, ringed, columns, lanes, rectangle=_rectangle):
         drawn.setdefault(net, []).append(x)
     for net, xs in drawn.items():
         lane_y = lanes[net]
-        rectangle(
-            top,
-            (min(xs) - half_b, lane_y - half_b),
-            (max(xs) + half_b, lane_y + half_b),
-            sky130.METAL4_GDS,
-        )
+        # Through `grown_span`, because a net with ONE riser in this channel
+        # draws a bus-wide square -- 0.330 on a side, 0.1089 um2 against
+        # `met4.4a`'s 0.240 -- and `grown_span` is the one place that knows
+        # it. That function's own docstring says "one definition, because
+        # the first fix landed in one of the two callers"; there are four
+        # callers now and this was the second to miss it. It stayed hidden
+        # because every net here had two or more risers until the DAC's
+        # pfet rows were packed closer and a channel came down to two
+        # tracks, which is the shape of a latent rule violation: not wrong
+        # until the geometry that triggers it exists.
+        lo, hi = grown_span(min(xs) - half_b, max(xs) + half_b)
+        rectangle(top, (lo, lane_y - half_b), (hi, lane_y + half_b), sky130.METAL4_GDS)
     return drawn
 
 
