@@ -17,6 +17,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / part) for part in ("tech", "reference", "model", "layout")]
 
 import dac_switch_route as route  # noqa: E402
+import input_switch_route as wire  # noqa: E402
 import sky130  # noqa: E402
 
 #: Four bands an arbitrary distance apart, which is all the planner reads of
@@ -88,3 +89,92 @@ def test_a_channel_too_small_for_its_lanes_is_refused_and_says_so():
     assert route.channel_capacity(route.channels(bands)[0]) == 1
     with pytest.raises(SystemExit, match="packs its 2 lanes into 2 tracks and holds 1"):
         route.pack_channels({("a", 0): (0.0, 1.0), ("b", 0): (0.5, 2.0)}, bands)
+
+
+def test_every_track_a_channel_offers_lands_on_the_manufacturing_grid():
+    # Three of this block's eight channels are an odd number of grid steps
+    # tall, so a stack centred in the gap puts every lane and every via3 on
+    # it half a step off -- 612 of the 634 errors the first complete route
+    # drew, under `met4.3`, `via3.4` and `via3.5`, because Magic rounds each
+    # edge of an off-grid shape independently and the two edges go opposite
+    # ways. Only the BEOL and FEOL decks saw them; Magic's own did not.
+    step = sky130.LAYOUT_GRID
+    for channel in [(1.400, 5.160), (12.365, 17.375), (50.170, 55.195), (0.0, 5.005)]:
+        for count in range(1, route.channel_capacity(channel) + 1):
+            for height in route.track_heights(channel, count):
+                assert abs(height / step - round(height / step)) < 1e-6, (channel, count, height)
+
+
+def test_a_grown_lane_keeps_both_edges_on_the_grid():
+    step = sky130.LAYOUT_GRID
+    # A lane under the minimum area is grown; one over it is left alone.
+    assert wire.grown_span(0.0, 2.0) == (0.0, 2.0)
+    for lo, hi in [(0.165, 0.495), (10.932, 11.262), (3.005, 3.335), (0.0, 0.33)]:
+        a, b = wire.grown_span(lo, hi)
+        assert b - a >= wire.LANE_LEAST - 1e-9
+        assert (b - a) * wire.BUS_WIDTH >= sky130.METAL4_MIN_AREA - 1e-9
+        for edge in (a, b):
+            assert abs(edge / step - round(edge / step)) < 1e-6, (lo, hi, edge)
+        # And it still covers what it was grown around.
+        assert a <= lo + 1e-9 and hi - 1e-9 <= b
+
+
+def test_thinning_the_via3_can_only_drop_one_from_a_shape_that_merged():
+    # `join_in_channels` draws one via3 per lane per *column*, thinned by
+    # `one_via_each`, because two shapes of one net on one lane can be one
+    # shape: a stitch and a riser 0.365 um apart merged and their via3 were
+    # 0.165 apart against `via3.2`'s 0.200. What makes the thinning safe
+    # rather than merely convenient is that the gap it thins at falls
+    # strictly between the two separations `phase_gen_route._clear` permits
+    # two same-net shapes -- overlapping, or a full spacing clear -- so
+    # every via it drops is on a shape that merged and no via it drops was
+    # anything's only connection.
+    merged = 2 * wire.RISER_REACH
+    apart = merged + sky130.METAL3_SPACING
+    assert merged < wire.VIA3_APART < apart
+    # And the thinning really does keep the ends: two columns a merged
+    # distance apart give one via, two a clear distance apart give two.
+    assert len(wire.one_via_each([0.0, merged - sky130.LAYOUT_GRID])) == 1
+    assert len(wire.one_via_each([0.0, apart])) == 2
+
+
+def test_the_ladder_takes_only_the_channels_below_the_seam():
+    # The whole point of the scheme: a branch or bulk lane that sat above the
+    # block made its riser cross all four logic bands, and fourteen of the
+    # sixty-eight had no column there at all. Every ladder lane must land
+    # under the seam channel, whatever the feed heights ask for.
+    rails = route.channels(BANDS, 34.0)
+    seam = 2
+    feeds = {f"b{k}": [1.0 + k] for k in range(9)}
+    lanes = route.ladder_lanes(rails, feeds, seam)
+    assert set(lanes) == set(feeds)
+    for net, y in lanes.items():
+        assert y < rails[seam][0], (net, y)
+    # Refused by name rather than spilling over when the channels are full.
+    with pytest.raises(SystemExit, match="metal4 tracks"):
+        route.ladder_lanes(rails, {f"n{k}": [1.0] for k in range(60)}, seam)
+
+
+def test_two_overlapping_windows_are_fitted_by_search_and_not_by_a_single_pass():
+    # Nine of the twenty-one seam windows overlap a neighbour's, because the
+    # two rows of each flavour hold the branches in the same order. Seated
+    # one at a time from the middle of each window outward -- fewest
+    # candidates first, which puts the narrow window first -- the narrow one
+    # takes its own middle and leaves the wide one nothing. The search has
+    # to give that middle up, and this fails if it ever stops being one.
+    rails = [(10.0, 20.0)]
+    apart = 2 * wire.RISER_REACH + sky130.METAL3_SPACING
+    spans = {
+        ("gate", "r", "wide"): (0.0, 1.0, "wide"),
+        ("gate", "r", "narrow"): (0.40, 0.95, "narrow"),
+    }
+    seated = route.gate_columns(spans, {"r": 0.0}, [], [], rails, {"wide": 0, "narrow": 0})
+    assert set(seated) == set(spans)
+    for key, (lo, hi, _net) in spans.items():
+        assert lo - 1e-9 <= seated[key] <= hi + 1e-9
+    assert abs(seated[("gate", "r", "wide")] - seated[("gate", "r", "narrow")]) >= apart - 1e-9
+    # The control: a single pass takes the narrow window's own middle, and
+    # taking it leaves the wide window with nothing anywhere.
+    middle = (0.40 + 0.95) / 2
+    assert not (middle - apart >= 0.0 or middle + apart <= 1.0)
+    assert abs(seated[("gate", "r", "narrow")] - middle) > 1e-9
