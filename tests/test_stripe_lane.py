@@ -36,7 +36,22 @@ import sky130
 import stripe_lanes
 import tinytapeout as tt
 
-klayout_db = pytest.importorskip("klayout.db")
+
+#: Imported where it is used, not here. Two of these tests are arithmetic on
+#: declared widths and need no geometry at all -- and with the import at
+#: module scope they skipped wherever klayout is absent, which is **every CI
+#: job**: the `digital` job is the only one that runs `tests/` and it has no
+#: klayout, while the `analog` job has klayout and never reaches `tests/`. So
+#: this file's gates ran nowhere, which is this project's own rule that a skip
+#: no other job covers is not a skip but a test that does not exist.
+#:
+#: Adding klayout to `requirements.txt` would not have fixed it, which is why
+#: that is not what happened: the geometry tests also need `build/layout/`,
+#: and CI builds no block GDS, so they would skip anyway and the dependency
+#: would buy an install and no coverage.
+def _db():
+    return pytest.importorskip("klayout.db")
+
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build" / "layout"
@@ -72,6 +87,7 @@ def met4_of(name):
     path = BUILD / f"{name}.gds"
     if not path.exists():
         pytest.skip(f"{path.name} is not built; run make {name.replace('_', '-')}-layout")
+    klayout_db = _db()
     layout = klayout_db.Layout()
     layout.read(str(path))
     dbu = layout.dbu
@@ -84,6 +100,7 @@ def met4_of(name):
 
 def window(x0, x1, dbu):
     """A region spanning the stripe's full vertical run between two x."""
+    klayout_db = _db()
     return klayout_db.Region(
         klayout_db.Box(
             int(x0 / dbu),

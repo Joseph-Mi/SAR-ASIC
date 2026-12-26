@@ -530,6 +530,7 @@ def test_the_band_is_wide_enough_now_and_was_not():
     assert clear - block.drawn[0] == pytest.approx(27.545, abs=0.01)
 
 
+@needs_pdk
 def test_what_is_optimistic_is_the_minimisation_and_not_the_cost_model():
     """The band figure the finding quotes is 4.475 um under the drawn block,
     and the cost model is not where that comes from.
@@ -602,6 +603,7 @@ def test_what_is_optimistic_is_the_minimisation_and_not_the_cost_model():
     )
 
 
+@needs_pdk
 def test_six_rows_is_not_a_configuration_the_placer_can_produce() -> None:
     """The premise under every six-row figure in this file, measured.
 
