@@ -734,7 +734,19 @@ lvs-dac-switch: dac-switch-layout
 tile-draft:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):layout $(PYTHON) scripts/tile-draft.py
 
-.PHONY: tile-draft
+## tile-stripes: can a supply stripe cross the analog strip?
+## 	The platform paints vertical met4 stripes spanning the tile and the
+## 	analog blocks route on met4 too. No DRC deck states this rule.
+tile-stripes:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):layout $(PYTHON) scripts/tile-stripes.py
+
+## tile-nets: did placing the blocks together merge any of their nets?
+## 	DRC cannot see a short -- two nets' metal overlapping is one legal
+## 	polygon. Compares the tile against the blocks extracted one at a time.
+tile-nets:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):layout $(PYTHON) scripts/tile-nets.py
+
+.PHONY: tile-draft tile-stripes tile-nets
 
 ## pex-dac-switch: extract the DAC switches' parasitics -- PEX_R=1 adds R
 ## 	The wire half of DD-18's boundary figure. The gate the bus reaches is
