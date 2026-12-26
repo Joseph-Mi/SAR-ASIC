@@ -226,9 +226,15 @@ shrinking plausible rather than reckless.
 
 ### 3. A legal placement
 
-- [ ] **Widen the input switches to fill their column** (`ROW_WIDTH` 120 ->
-      130 in `input_switch_place`). Closes the area at the declared split.
-      Blocked on one net's metal3 column in row `p1`. **Do this first.**
+- [x] **Widen the input switches to fill their column.** Done: `ROW_WIDTH`
+      120 -> 130 gives 135.495 x 62.940 in a 135.710 um column, 0.215 um
+      spare. DRC clean on Magic and all four KLayout decks, LVS unique at
+      22/22 devices and 16/16 nets, mutation-checked both ways. The blocker
+      was one metal3 column -- the n0 and p1 rings end 0.235 um apart and
+      different nets need 0.68 -- and the fix was to *remove* the claim
+      rather than fit it: the rings of one flavour are one net, so a metal1
+      strap joins them and only the topmost climbs. PEX re-extracted and the
+      total parasitic **fell** 2.8%, 865.988 to 842.149 fF.
 - [ ] **Reorganise for signal flow.** `PLACE` follows the floorplan
       finding's arrangement and signal flow was never a criterion in it. The
       DAC drives the array's bottom plates and currently sits *above* the
@@ -273,12 +279,17 @@ Nothing exists. Six islands.
 
 Found 2026-12-26 by checking rather than remembering:
 
-- [ ] **Antenna. Never run on any analog block.** Magic's tech file carries
-      10 antenna rules; they need a separate `antennacheck` and `sak-drc.sh`
-      does not call it. Neither running KLayout deck has any. The only
-      antenna reasoning in the tree is prose in `reference/plates.py` and
-      `layout/array_bottom.py`. LibreLane does run it and reported 0 on the
-      digital macro.
+- [x] **Antenna. Run, and it found 70 violations.** `scripts/antenna-check.sh`
+      and `make antenna`. Clean: strongarm, top_switch, input_switches,
+      cap_array. **Not clean: phase_gen 27 (all metal3) and dac_switches 43
+      (35 metal3, 8 metal4).** Those 70 are open work -- the usual fix is a
+      higher-layer jumper or a protection diode on the offending net, and
+      neither has been drawn.
+      The control is what makes the four zeros mean anything: a layout with
+      one minimum transistor under a 60 x 60 um metal1 slab reports 6 and
+      exits 1. It caught a real bug in the script, which counted violations
+      in the log where they do not appear -- they go to the feedback file --
+      and so reported 0 on a layout over by orders of magnitude.
 - [ ] **Metal density / fill. Never run.** Magic has 7 density rules, the
       running KLayout deck has 0. Distinct from the array's *matching*
       dummies, which exist and are for gradient and etch uniformity.
