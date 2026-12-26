@@ -160,7 +160,23 @@ BUS_WIDTH = max(sky130.METAL4_WIDTH_MIN, sky130.VIA3_SIDE + 2 * sky130.VIA3_META
 BUS_PITCH = BUS_WIDTH + sky130.METAL4_SPACING
 
 
-def assign_columns(spans, pitch: float = RISER_PITCH) -> dict:
+def _clears(candidate: float, x: float, owner: str, net: str, pitch: float) -> bool:
+    """May a riser for `net` sit at `candidate` with one for `owner` at `x`?
+
+    Three cases and not two. A full pitch apart is clear for any pair. Closer
+    than one riser is wide is clear only for one net, because the two shapes
+    merge into one polygon of that net -- and merging is the whole reason a
+    branch of eight segments on point rails is drawable. Anything between is
+    refused: two polygons of one net too close together still breaks
+    `met3.2`, which does not read net names.
+    """
+    apart = abs(candidate - x)
+    if apart >= pitch - 1e-9:
+        return True
+    return owner == net and apart <= RISER_WIDTH - 1e-9
+
+
+def assign_columns(spans, pitch: float = RISER_PITCH, reserved=()) -> dict:
     """Give everything that climbs to a lane a metal3 column of its own.
 
     `spans` is `{key: (lo, hi, net)}`: where that riser may sit and what
@@ -177,6 +193,19 @@ def assign_columns(spans, pitch: float = RISER_PITCH) -> dict:
     column rather than eight; two *different* columns of one net are two
     shapes and `met3.2` does not care that they carry the same signal.
 
+    **And a net's own risers have a forbidden band between those two
+    cases, which this allowed for three blocks and the DAC's ladder was
+    the first to land in.** Crowding is legal because crowded risers
+    *merge* -- branch 0's two point rails sit 0.185 um apart, closer than
+    one riser is wide, so they are one polygon. That argument holds only
+    while they overlap. At a separation of `RISER_WIDTH` or more they are
+    two polygons, and until `RISER_WIDTH + METAL3_SPACING` they are two
+    polygons too close together: 0.370 to 0.670 um is neither merged nor
+    spaced. The DAC ladder drew a pair at 0.580 and `met3.2` reported the
+    0.205 um between them. So a same-net candidate must either overlap or
+    stand a full pitch off, and the band between is refused like any
+    other conflict.
+
     Least freedom first, and that ordering is load-bearing: a
     single-finger device's rail is a point, so it has one column and no
     second choice, and a wide rail that takes it first fails the
@@ -184,8 +213,21 @@ def assign_columns(spans, pitch: float = RISER_PITCH) -> dict:
 
     Raises rather than overlapping, because a riser dropped on another's
     column is a short that every DRC deck calls clean.
+
+    **`reserved` is metal3 that is already somewhere else's, as
+    `[(x, net)]`, and the DAC's ladder is what needed it.** That block's
+    risers climb past four rows of logic whose own metal3 pads are at a
+    fixed x -- the pad is the device's, so it has no freedom and the riser
+    has all of it. Resolved without them, 60 of the ladder's risers landed
+    *on* a logic pad and 50 more came closer than `met3.2` allows, and the
+    60 are shorts that no deck reports. A pad centre is the right thing to
+    seed `taken` with rather than its box, because the pitch is exactly
+    what clears one: half a pad plus half a riser plus the spacing is
+    0.670 um against a 0.680 um pitch. A reserved column carries its own
+    net, so a riser of that net may still merge with it -- which is the
+    seam the DAC's gate nets are joined by.
     """
-    taken: list[tuple[float, str]] = []
+    taken: list[tuple[float, str]] = [(float(x), net) for x, net in reserved]
     columns = {}
     for key in sorted(spans, key=lambda k: (spans[k][1] - spans[k][0], spans[k][0], str(k))):
         lo, hi, net = spans[key]
@@ -194,14 +236,15 @@ def assign_columns(spans, pitch: float = RISER_PITCH) -> dict:
             columns[key] = shared[0]
             continue
         for candidate in _candidates(lo, hi, pitch):
-            if all(abs(candidate - x) >= pitch - 1e-9 or owner == net for x, owner in taken):
+            if all(_clears(candidate, x, owner, net, pitch) for x, owner in taken):
                 columns[key] = candidate
                 taken.append((candidate, net))
                 break
         else:
             raise ValueError(
                 f"{key} has no free metal3 column in {lo:.2f}..{hi:.2f}: "
-                f"{len(taken)} are taken and they need {pitch:.2f} um apart"
+                f"{len(taken)} are taken ({len(reserved)} of them reserved by "
+                f"metal3 that is already drawn) and they need {pitch:.2f} um apart"
             )
     return columns
 
@@ -301,16 +344,32 @@ def _candidates(lo: float, hi: float, pitch: float):
     edges are where a neighbouring branch's narrow rail has no choice,
     and a narrow rail that finds nothing free is a failure rather than a
     longer wire.
+
+    The last offer is the window's own edge, and it has to be made
+    explicitly: the walk advances half a pitch at a time, so a window
+    narrower than a pitch would otherwise be tried at its middle alone and
+    refused while part of it was free.
     """
     middle = (lo + hi) / 2
     step = pitch / 2
     reach = max(0.0, (hi - lo) / 2)
-    offset = 0.0
+    offsets, offset = [], 0.0
     while offset <= reach + 1e-9:
+        offsets.append(offset)
+        offset += step
+    # The walk steps by half a pitch, so a window **narrower than one pitch**
+    # is represented by its middle and nothing else -- its own edges are never
+    # reached. That failed the DAC ladder's `gate_n9`, whose 0.600 um window
+    # sits 0.635 um from a point riser: the middle is 0.045 short of the pitch
+    # and the free quarter of the window to its left was never offered. The
+    # edge is added when the walk falls short of it, which changes nothing for
+    # a window a pitch or more wide.
+    if reach > 1e-9 and offsets[-1] < reach - 1e-9:
+        offsets.append(reach)
+    for offset in offsets:
         yield middle + offset
         if offset:
             yield middle - offset
-        offset += step
 
 
 #: The smallest metal2 a via2 may sit in, and the smallest metal3.
@@ -341,12 +400,53 @@ def bus_heights(nets, top: float, clearance: float) -> dict:
     return {net: base + index * BUS_PITCH for index, net in enumerate(sorted(nets))}
 
 
+#: The shortest a metal4 lane may be drawn, in micrometres.
+#:
+#: A lane with one riser is a 0.33 um square, which is 0.109 um2 against
+#: `met4.4a`'s 0.240 -- a minimum *area*, so a short lane fails a rule that a
+#: long one never meets. Snapped **up** to the grid, because this is a ratio
+#: and lands between grid points: 0.240 / 0.330 is 0.72727..., and twelve
+#: short lanes drawn to it were twelve `m4_OFFGRID` shapes that only the FEOL
+#: deck saw. Up and not to-nearest, since rounding down would leave the lane
+#: under the area it is being grown to meet.
+LANE_LEAST = math.ceil(sky130.METAL4_MIN_AREA / BUS_WIDTH / sky130.LAYOUT_GRID) * sky130.LAYOUT_GRID
+
+
+def grown_span(lo, hi) -> tuple:
+    """`lo`..`hi` widened to `LANE_LEAST` if it is shorter, on the grid.
+
+    Grown about its own middle so it stays over the risers that need it,
+    and then snapped, which is the half of this that was missing. `LANE_LEAST`
+    is a whole number of grid steps, so the *width* was always on the grid
+    and the *edges* were not: a lane whose risers are an odd number of steps
+    apart has a half-step middle, and the one at 10.932..11.662 was four more
+    `m4_OFFGRID` edges -- the same rounding, one axis over, found by the same
+    deck and by no other. Snapping the left edge and adding the width puts
+    both on it.
+
+    One definition, because the first fix landed in one of the two callers
+    and this repository has recorded that failure shape more than once.
+    """
+    if hi - lo >= LANE_LEAST:
+        return lo, hi
+    lo = round((lo + hi - LANE_LEAST) / 2 / sky130.LAYOUT_GRID) * sky130.LAYOUT_GRID
+    return lo, lo + LANE_LEAST
+
+
 def route_drains(top, placed, strapped, nets, columns, lanes, rectangle=_rectangle) -> dict:
     """Climb every drain rail to its net's lane, and draw the lanes.
 
     metal2 rail -> via2 -> metal3 riser -> via3 -> metal4 lane, which is
     the shortest stack that can cross rows at all given metal1 and metal2
     are already spoken for by the gencell and the straps.
+
+    **The riser is written from the rail outward rather than always
+    upward**, because a lane need not be above the block: the DAC's ladder
+    puts its branch and bulk lanes in the gaps *between* its own rows
+    (`dac_switch_route.ladder_lanes`), so a rail two rows above its net's
+    lane climbs downward. Identical geometry while the lane is above --
+    `sorted` of one pair -- so the input switches draw exactly what they
+    drew before.
     """
     # Only the nets that have a drain here: `lanes` also carries the
     # phase lines, which arrive from the gates and not from a rail.
@@ -369,9 +469,8 @@ def route_drains(top, placed, strapped, nets, columns, lanes, rectangle=_rectang
             rectangle,
         )
         rectangle(top, (x - v2, rail_y - v2), (x + v2, rail_y + v2), sky130.VIA2_GDS)
-        rectangle(
-            top, (x - half_r, rail_y - half_r), (x + half_r, lane_y + half_r), sky130.METAL3_GDS
-        )
+        low, high = sorted((rail_y, lane_y))
+        rectangle(top, (x - half_r, low - half_r), (x + half_r, high + half_r), sky130.METAL3_GDS)
         drawn[net].append(x)
     # The climb to the lane is per *column* and not per segment, because
     # two crowded same-net risers are one metal3 shape and one shape
@@ -390,22 +489,9 @@ def route_drains(top, placed, strapped, nets, columns, lanes, rectangle=_rectang
                 rectangle,
             )
             rectangle(top, (x - v3, lane_y - v3), (x + v3, lane_y + v3), sky130.VIA3_GDS)
-    # A lane with one riser is a 0.33 um square, which is 0.109 um2 against
-    # `met4.4a`'s 0.240 -- a minimum *area*, so a short lane fails a rule
-    # that a long one never meets. Grown about its own middle so it stays
-    # over the riser that needs it.
-    # Snapped **up** to the grid, because this is a ratio and lands
-    # between grid points: 0.240 / 0.330 is 0.72727..., and twelve short
-    # lanes drawn to it were twelve `m4_OFFGRID` shapes that only the
-    # FEOL deck saw. Up and not to-nearest, since rounding down would
-    # leave the lane under the area it is being grown to meet.
-    least = math.ceil(sky130.METAL4_MIN_AREA / BUS_WIDTH / sky130.LAYOUT_GRID) * sky130.LAYOUT_GRID
     for net, xs in drawn.items():
         lane_y = lanes[net]
-        lo, hi = min(xs) - half_b, max(xs) + half_b
-        if hi - lo < least:
-            middle = (lo + hi) / 2
-            lo, hi = middle - least / 2, middle + least / 2
+        lo, hi = grown_span(min(xs) - half_b, max(xs) + half_b)
         rectangle(top, (lo, lane_y - half_b), (hi, lane_y + half_b), sky130.METAL4_GDS)
     return {net: sorted(xs) for net, xs in drawn.items()}
 
@@ -533,6 +619,10 @@ def tie_bulk(top, placed, ringed, columns, lanes, rectangle=_rectangle):
 
     One tap a ring, on the ring's own metal1, then the same climb every
     other net makes. Twelve rings become two nets.
+
+    The climb is written from the ring outward for the reason
+    `route_drains` gives: a lane in a channel can sit below the ring that
+    feeds it.
     """
     v1, v2, v3 = sky130.VIA1_SIDE / 2, sky130.VIA2_SIDE / 2, sky130.VIA3_SIDE / 2
     half_r, half_b = RISER_WIDTH / 2, BUS_WIDTH / 2
@@ -565,7 +655,8 @@ def tie_bulk(top, placed, ringed, columns, lanes, rectangle=_rectangle):
         )
         rectangle(top, (x - v2, y - v2), (x + v2, y + v2), sky130.VIA2_GDS)
         lane_y = lanes[net]
-        rectangle(top, (x - half_r, y - half_r), (x + half_r, lane_y + half_r), sky130.METAL3_GDS)
+        low, high = sorted((y, lane_y))
+        rectangle(top, (x - half_r, low - half_r), (x + half_r, high + half_r), sky130.METAL3_GDS)
         landing(
             top,
             x,

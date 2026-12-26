@@ -79,7 +79,25 @@ BLOCKS: tuple[Block, ...] = (
     Block("phase_gen", (162.560, 22.890), "build/layout/phase_gen.gds bounding box"),
     Block("comparator", (25.770, 33.595), "build/layout/strongarm.gds bounding box"),
     Block("top_switch", (3.440, 11.380), "build/layout/top_switch.gds bounding box"),
-    Block("dac_switches", None, "not drawn; floor in tests/test_dac_switch_area.py"),
+    # Placed, strapped, ringed and clean on all five decks at 315.175 x 63.785
+    # um -- but `drawn` stays None, because the block has no routing yet and a
+    # bounding box that will grow is not a footprint. What the placement
+    # already settles is that the block is over budget: 20,103.4 um2 of written
+    # GDS against the 19,894.1 um2 the strip has left, which is 1.01x, and
+    # DAC_ESTIMATE_UM2 below is a density extrapolation whose upper bound
+    # (16,717.7 um2) the real placement exceeds. See docs/dac-switch-layout.md.
+    #
+    # Both figures here are the bounding box of the written GDS, per the
+    # paragraph above, and the previous pair -- 315.18 x 75.99 um, 22,927.4 um2
+    # at 1.15x -- was a generator-reported extent from three runs ago. It is
+    # the exact substitution that paragraph warns against: a ledger line that
+    # reads generator output rather than the GDS, left to go stale.
+    Block(
+        "dac_switches",
+        None,
+        "placed not routed; build/layout/dac_switches.gds measures "
+        "315.175 x 63.785 um, floor in tests/test_dac_switch_area.py",
+    ),
 )
 
 

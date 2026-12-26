@@ -116,7 +116,35 @@ def branch_order(name: str) -> tuple:
     return (0 if digits else 1, int(digits) if digits else 0, int(segment or 0))
 
 
-def pack(devices, sizes, row_width: float = ROW_WIDTH) -> tuple[dict, dict]:
+def escape_gap(previous, name, gap: float, escape: float, gate_net) -> float:
+    """The gap to leave before `name`, given what sits to its left.
+
+    Two segments of one branch carry **one gate net**, so the boundary
+    between them needs no riser and the plain device pitch is right. A
+    boundary between two different gate nets is the only place a riser can
+    escape, so it gets `escape` instead.
+
+    `gate_net` of `None` returns the plain pitch for every boundary, which
+    is what the input switches want and is why this is a no-op for them:
+    that block has two gate nets over twenty-two devices and every row
+    carries one of them, so no boundary inside a row is ever a net
+    boundary. Passing the map is what makes a block pay for escapes, and
+    not passing it leaves the drawn block byte-identical.
+    """
+    if previous is None or gate_net is None or not escape:
+        return gap
+    if gate_net.get(previous) == gate_net.get(name):
+        return gap
+    return max(gap, escape)
+
+
+def pack(
+    devices,
+    sizes,
+    row_width: float = ROW_WIDTH,
+    escape: float = 0.0,
+    gate_net=None,
+) -> tuple[dict, dict]:
     """Assign every segment a row and an x, and give each row its baseline.
 
     Returns `(placed, baseline)` in exactly the shape
@@ -144,20 +172,23 @@ def pack(devices, sizes, row_width: float = ROW_WIDTH) -> tuple[dict, dict]:
     for kind in ("n", "p"):
         row: list[str] = []
         x = 0.0
+        previous = None
         for device in sorted(
             (d for d in devices if d.kind == kind), key=lambda d: branch_order(d.name)
         ):
             width = sizes[device.name][0]
-            step = width if not row else gaps[kind] + width
+            before = escape_gap(previous, device.name, gaps[kind], escape, gate_net)
+            step = width if not row else before + width
             if row and x + step > row_width:
                 rows.append((kind, row))
-                row, x = [], 0.0
+                row, x, previous, before = [], 0.0, None, 0.0
                 step = width
             if row:
-                x += gaps[kind]
+                x += before
             placed[device.name] = (f"{kind}{sum(1 for k, _ in rows if k == kind)}", x)
             x += width
             row.append(device.name)
+            previous = device.name
         if row:
             rows.append((kind, row))
 

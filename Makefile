@@ -680,6 +680,39 @@ lvs-phase-gen: phase-gen-layout
 drc-phase-gen: phase-gen-layout
 	@sak-drc.sh -b -w $(BUILD_DIR)/phasegen/drc $(BUILD_DIR)/layout/phase_gen.gds
 
+## dac-switch-layout: draw the DAC switches -- a binary ladder and the
+## 	per-branch logic that drives it, in one cell. Two placers, because the
+## 	ladder abuts and the logic cannot: see layout/dac_switch_place.py
+dac-switch-layout:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/dac-switch-layout.py
+
+## drc-dac-switch: all five decks on the DAC switch block
+drc-dac-switch: dac-switch-layout
+	@sak-drc.sh -b -w $(BUILD_DIR)/dacsw/drc $(BUILD_DIR)/layout/dac_switches.gds
+
+## lvs-dac-switch: device LVS -- Magic extracts, xschem netlists, netgen compares
+lvs-dac-switch: dac-switch-layout
+	@OUT=$(BUILD_DIR)/dacsw/lvs GDS=$(BUILD_DIR)/layout/dac_switches.gds PYTHON=$(PYTHON) sh scripts/dac-switch-lvs.sh
+
+## pex-dac-switch: extract the DAC switches' parasitics -- PEX_R=1 adds R
+## 	The wire half of DD-18's boundary figure. The gate the bus reaches is
+## 	measured -- 4.00 um, 3.07 to 4.15 fF across corners -- but the route
+## 	from the macro to the array edge is not drawn, and on a few hundred
+## 	micrometres the wire plausibly dominates. This is the first number for
+## 	the block's own internal wire, which is what the per-branch taper
+## 	charges and what the ordering margin in the open finding rides on.
+pex-dac-switch: dac-switch-layout
+	@BLOCK=dac_switches GDS=$(BUILD_DIR)/layout/dac_switches.gds \
+	 OUT=$(BUILD_DIR)/dacsw/pex sh scripts/comparator-pex.sh
+
+## dac-switch-pex-table: the committed per-net and per-pair capacitance
+## 	Writes studies/dac_switches_pex_baseline.txt. The block is 103 logic
+## 	nets on 121 metal4 lanes in channels between the rows, so worst_pair is
+## 	the quantity a repack moves: tracks sit closer here than they would
+## 	above the block, which is what buying the height back cost.
+dac-switch-pex-table: pex-dac-switch
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):studies $(PYTHON) studies/pex_table.py dac_switches
+
 ## top-switch-layout: draw the sampling top switch as one 8 um finger
 top-switch-layout:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/top-switch-layout.py
@@ -695,6 +728,7 @@ lvs-top-switch: top-switch-layout
 .PHONY: array-layout verify-layout drc-array lvs-array comparator-layout phase-gen-layout drc-phase-gen lvs-phase-gen lvs-input-switch
 .PHONY: drc-comparator lvs-comparator pex-comparator pex-array pex-top-switch pex-phase-gen phase-gen-pex-table pex-tables pex-input-switch
 .PHONY: top-switch-layout drc-top-switch lvs-top-switch
+.PHONY: dac-switch-layout drc-dac-switch lvs-dac-switch
 
 
 ## harden: place and route the digital macro at the committed die height

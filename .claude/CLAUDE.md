@@ -402,7 +402,7 @@ where a code is lost, 2.74% inside the half-LSB budget, against 0.31% and
 already broken before any gradient is applied.
 
 What it costs is gradient suppression, 256x down to 30x, and what it costs
-in area is **nothing**: the footprint is 274.17 x 93.64 um at every `B`,
+in area is **nothing**: the footprint is 199.17 x 93.64 um at every `B`,
 because the metal that changes runs in channels that already exist. The
 load the DAC drivers charge halves, 3298 fF to 1722 fF, so settling
 improves rather than paying. Drawn and extracted, the array reads DNL
@@ -971,7 +971,7 @@ Make the divider a clock-enable tick, not a divided clock — one clock domain.
   not a proof of cancellation for every gradient direction in the plane.
 - **M7** — Comparator laid out, DRC/LVS clean. The geometry is generated,
   from the same netlist the benches measure, and both gates pass: all five
-  DRC decks clean, and netgen matching uniquely at 17 devices and 14 nets
+  DRC decks clean, and netgen matching uniquely at 20 devices and 14 nets
   with no property errors, in 25.77 x 16.12 um. `make comparator-layout`,
   `make drc-comparator`, `make lvs-comparator`; the physical contract and
   the three findings below are in `docs/comparator-layout.md`.
@@ -1620,6 +1620,95 @@ make shell first, then:
 ## Open findings
 
 Delete each one when it is fixed.
+
+- **The analog half does not close at a 70 um digital split, and the two
+  levers available move the bound to 66.5 um rather than past it.** The DAC
+  block is *inside* the strip's area budget -- 19,112.9 um2 placed against
+  19,894.1 free -- and that is the wrong budget. What binds is **height in
+  the array's y-complement**, and four measured premises put every piece of
+  the DAC and the phase generator there:
+
+  ```
+    array 93.640 + input switches 80.320 = 173.960 > 155.76
+        -> x-disjoint, leaving 23.775 um contiguous
+    narrowest DAC row 255.680 > 23.775 + 111.935 = 135.710
+        -> every DAC row overlaps the array in x, so it is y-disjoint
+    255.680 + phase_gen 162.560 = 418.240 > 334.88
+        -> no DAC row sits beside the generator either; they stack
+    => the DAC has 155.76 - 93.640 - 22.890 = 39.230 um
+  ```
+
+  **Against that, the block as drawn needs 63.260 um** -- 55.600 of
+  guard-ringed rows plus 7.660 of ring-to-ring spacing, best ordering. Over
+  by 24.030.
+
+  **Two levers, measured, and neither is enough alone.** Splitting the block
+  into separately ringed rows recovers area and not height; an independent
+  constructive packer bisected at three keep-outs finds no reshape that
+  closes it at any chunking. Collapsing the logic into one row-pair removes
+  `nl1` and `pl1`: `GATE_GAP` is 3.200 um and the logic overflows
+  `LOGIC_ROW_WIDTH` by a hair at that value, where **2.600** wraps it once
+  (widest row 311.80) and still holds three riser columns against a measured
+  demand of 2.65. Together they take the requirement to **42.720** -- still
+  over by 3.490, so `DIGITAL_HEIGHT` must be **<= 66.510 um** against the
+  59.551 the block as drawn allows. That 6.959 um is what the pair buys.
+
+  **The expensive term is `nwell.2a`, and it is the same rule in both axes.**
+  `input_switch_guard.row_gap` is the clearance between one row's ring and
+  the next's: 0.380 for an nfet row, **1.630** for a pfet one, which owes
+  `nwell.2a` plus the well reaching past its ring at each side. Three of the
+  six rows are pfet rows, so three expensive boundaries are unavoidable and
+  **ordering is worth only 2.500 um** -- 5.650 best against 8.150 worst. The
+  same rule is what a hand-packed 12%-narrower version of the block hits in
+  *width*: four `nwell.2a` slivers, with everything else in the metal clean.
+
+  **An earlier reading of this said the band closes with 2.160 um to spare,
+  and the way it was wrong is the reusable part.** It charged
+  `IMPLANT_SPACING`'s 0.38 um at every boundary. That constant is one *term*
+  of `row_gap` and the maximum is what applies -- so a figure read out of the
+  module that happened to be a component of the governing rule was mistaken
+  for the rule. Held now by `tests/test_dac_floorplan.py` and
+  `tests/test_dac_logic_gap.py`, both of which fail if the band ever closes,
+  and the heights use `ring_allowance`'s **reserved** 3.380 um per row
+  against a drawn ring of about 2.640, so the real bound is looser than this.
+
+  **And the free region is an L, whose notch closes it without touching the
+  digital half.** Measured: with the array bottom-left and the input switches
+  bottom-right, the free area is a full-width band 334.88 x 62.120 above the
+  array *plus* a notch 135.710 x 13.320 above the input switches -- 1,807.7
+  um2 of real silicon that nothing in this design is shaped to use, because
+  the narrowest DAC row is 255.680 um and misses the notch's width by 119.970.
+
+  It is usable by *pieces*. Row `p1` is 259.85 um long and 5.390 drawn, so cut
+  in two it stacks inside the notch -- 2 x 5.390 + 1.630 = 12.410 against
+  13.320 -- and the whole row leaves the band, taking its height and one of
+  the three expensive pfet boundaries with it. **Five bands, 36.950 um against
+  39.230: closes with 2.280 to spare.** Swept over every row, `p1` is the best
+  and `n0`/`n1` also close, by 0.440; the two tall logic rows do not fit the
+  notch twice and change nothing.
+
+  **A bigger lever sits beside it and is untested: the rings need not be
+  rectangles.** `rings.draw` takes one bounding box and draws four rectangles,
+  so every row pays `2 * ring_allowance` = 3.380 um of its own. Nothing in the
+  process requires that shape -- `nwell.4`, `LU.2`/`LU.3` and the implant
+  rules are satisfied by any rectilinear closed loop -- and two stacked
+  same-flavour rows under one ring would pay it once: `n0 + n1` at 6.60 um
+  against 9.98. At three pairs that is about 10 um, several times the notch.
+  `input_switch_guard` gives a reason for one ring per row -- "a group ring
+  ... leaves a mid-row device 50 um from the nearest tap against LU.2" -- and
+  that reason does not obviously transfer to rows stacked rather than spread,
+  where the shared ring's long edges run within about 1.6 um of every device.
+  It is a measurement nobody has taken, not a rule.
+
+  **What is open is which way to spend it, and it is Joseph's call.** The L
+  closes it with no change to the digital half, so the options below are no
+  longer forced. Either
+  the digital half comes down to 66.5 um -- it hardened at 80 with ~50 um of
+  tile height in reserve, so this is not obviously dear -- or DAC rows go
+  under the array, where 98.7% of the silicon is FEOL-free (239 um2 of union,
+  the guard ring) against the DAC's 9,575.7 um2 of need, and the contention
+  is met3 at 33% occupancy. Whether that is what DD-13 forbids is a reading
+  of DD-13 and not a measurement.
 
 - **Sampling error with the designed block is offset + gain.** Settled
   first-trial error, TG input switches: -0.90 LSB at 0.05 V to -0.45 at

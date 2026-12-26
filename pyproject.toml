@@ -44,6 +44,8 @@ known-first-party = [
     "comparator_route",
     "corner_study",
     "cosim",
+    "dac_switch_place",
+    "dac_switch_route",
     "dac_switches",
     "device_strap",
     "devices",

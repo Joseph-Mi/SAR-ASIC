@@ -49,7 +49,7 @@ floorplan.png  figures/house.py  7f24afb8341e2160
 floorplan.png  model  bc02dd4a25c057e8
 floorplan.png  tech/sky130.py  c3f3b97805b9d86d
 floorplan.png  reference/interface.py  96647c273d0760d8
-floorplan.png  tech/floorplan.py  7c50b0648ec25e79
+floorplan.png  tech/floorplan.py  2333b09ee86a9564
 floorplan.png  tech/template.py  990373d3cd6782fa
 floorplan.png  layout/tt_analog_2x2.def  7ee9052f4f8485ad
 floorplan.png  hdl/openlane/area_baseline.txt  7d42336ea33b006c

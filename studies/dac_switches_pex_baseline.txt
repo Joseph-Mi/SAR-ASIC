@@ -1,0 +1,35 @@
+DAC switches -- extracted capacitance, by net and by pair
+
+capacitors                    1124
+total                  2255.189 fF
+worst_net               195.039 fF   b9
+worst_pair               58.305 fF   b9 <-> vref
+
+control -- the rails, excluded from both figures above. A table
+that leaves something out has to show what it left out, or an
+exclusion cannot be told from an instrument blind to large numbers.
+vdd <-> vss             736.570 fF
+
+the ten largest signal nets (fF)
+  b9                       195.039
+  vref                     177.276
+  tnd0p/G                  148.920
+  b8                        93.371
+  dp9_7/G                   83.078
+  dn4/G                     82.531
+  dp5/G                     75.744
+  dn5/G                     71.556
+  tp60p/G                   63.608
+  dn9_7/G                   63.425
+
+the ten largest signal pairs (fF)
+  b9              vref                58.305
+  b8              vref                28.232
+  dn4/G           dn5/G               25.449
+  b9              dp9_7/G             20.259
+  dn2/G           tnd0p/G             20.250
+  dnd/G           dp4/G               19.452
+  dp9_7/G         vref                19.403
+  b9              dn9_7/G             19.321
+  dn4/G           dp5/G               18.654
+  bn6p/D          tnd0p/G             18.590
