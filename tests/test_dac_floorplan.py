@@ -17,11 +17,36 @@ The chain, each step arithmetic on a drawn block:
 so the DAC has `strip height - array - phase_gen` = 39.230 um, and eight
 guard-ringed rows standing alone need 55.600.
 
-**Two levers help a great deal and still do not close it.** Splitting the
-block into separately ringed rows recovers area and not height. Packing the
-logic into one row-pair instead of two (`test_dac_logic_gap`) removes `nl1`
-and `pl1`, 18.530 um of row. Together they take the requirement from 63.260
-to 42.720 um -- against 39.230 available, **over by 3.490**.
+**Two levers help a great deal and do not close it; a third one does.**
+Splitting the block into separately ringed rows recovers area and not
+height. Packing the logic into one row-pair instead of two
+(`test_dac_logic_gap`) removes `nl1` and `pl1`, 18.530 um of row. Together
+they take the requirement from 63.260 to 42.720 um -- against 39.230
+available, **over by 3.490**.
+
+The third is a guard ring enclosing two stacked rows instead of one. The
+block shares its pfet switch pair, which pays `2 * ring_allowance` once and
+holds the two rows apart by their rails -- `2 * outside_reach + RAIL_GAP`
+= 1.060 um -- rather than by `row_gap`'s 1.630. That is 3.950 um against a
+3.490 shortfall, so six rows come to **38.770 um and the band closes, by
+0.460**. Drawn and gated: the block measures 319.07 x 59.835, DRC clean on
+all decks and LVS matching uniquely.
+
+**0.460 um is the whole margin and this is now the step the floorplan rests
+on.** The accounting is pessimistic in one known direction -- `ring_
+allowance` reserves 3.380 um a row where the drawn ring measures about
+2.640 -- so the real margin is wider than this. It is not pessimistic about
+the thing most likely to move, which is that no legal *placement* of the six
+blocks has been demonstrated at any split; a band that closes says the rows
+fit the height available, not that an arrangement exists.
+
+The nfet pair could share too, and does not. The gap a ring gives back is
+also a metal4 routing channel: sharing both pairs takes the ladder's three
+channels from 6, 6, 8 tracks to 2, 6, 2, and 13 nets want one. That would
+be another 2.700 um if `ladder_lanes` ever packed its lanes instead of
+giving each net a track -- its own docstring says the spans need only three
+tracks and that "thirteen nets into twenty needs no cleverness", a premise
+sharing has now falsified.
 
 **The stacking cost is why, and it was the thing left unmeasured.** Six pieces
 have five boundaries and `input_switch_guard.row_gap` is exactly "clearance
@@ -34,9 +59,11 @@ margin. An earlier reading of this charged `IMPLANT_SPACING`'s 0.38 at every
 boundary and concluded the block fits with 2.160 to spare; that constant is
 one *term* of `row_gap` and the maximum is what applies.
 
-**So the result is a bound on the digital half, not a pass.** Six rows need
-42.720 um, so `DIGITAL_HEIGHT` must be **<= 66.510** -- against 59.551 for
-the block as drawn today, which is what the two levers buy. The figures use
+**So the result is a bound on the digital half, and the declared split now
+clears it.** Six rows with the pfet pair shared need 38.770 um, so
+`DIGITAL_HEIGHT` must be **<= 70.460** against a declared 70.00. It was
+66.510 on the first two levers alone, and 59.551 for the block as drawn
+before any of them. The figures use
 `ring_allowance`'s **reserved** 3.380 um per row where the drawn ring measures
 about 2.640, so this is the pessimistic accounting and the real bound is
 looser.
@@ -146,6 +173,53 @@ def _available() -> float:
     return template.analog_strip()[1] - ARRAY[1] - PHASE_GEN[1]
 
 
+def _cost(heights, order, share=()):
+    """Height of `order` stacked, with the named flavours' pairs sharing a ring.
+
+    `heights[row]` is the row standing alone -- its devices plus its own
+    `2 * ring_allowance` -- and the clearance between two neighbours is the
+    LARGER of their two `row_gap`s. That maximum is the correction this file
+    records making once already: an earlier reading charged
+    `IMPLANT_SPACING`'s 0.38 at every boundary, which is one *term* of the
+    rule rather than the rule.
+
+    `share` is the set of flavour letters whose adjacent pairs sit under one
+    ring, which is what `input_switch_place.pack` and
+    `input_switch_guard.pair_rows` do when given the same set. Such a pair
+    pays the allowance once and is held apart by its rails rather than by
+    the implant:
+
+        separate  (dev_a + 2A) + max(gap_a, gap_b) + (dev_b + 2A)
+        shared     dev_a + 2 * outside_reach + RAIL_GAP + dev_b + 2A
+
+    With `share` empty this is exactly the model the file was written with,
+    which is the control: it must still return 63.260 and 42.720.
+    """
+    import device_strap
+    import input_switch_guard
+
+    allowance = input_switch_guard.ring_allowance
+    gap = input_switch_guard.row_gap
+    inner = 2 * device_strap.outside_reach() + device_strap.RAIL_GAP
+    allowed = set(share)
+    total, index = 0.0, 0
+    while index < len(order):
+        row = order[index]
+        paired = index + 1 < len(order) and order[index + 1][0] == row[0] and row[0] in allowed
+        if paired:
+            other = order[index + 1]
+            bare = heights[row] - 2 * allowance(row)
+            bare_other = heights[other] - 2 * allowance(other)
+            total += bare + inner + bare_other + 2 * allowance(row)
+            index += 2
+        else:
+            total += heights[row]
+            index += 1
+        if index < len(order):
+            total += max(gap(order[index - 1]), gap(order[index]))
+    return total
+
+
 def test_the_array_and_the_input_switches_cannot_share_a_line():
     """Step one of the chain. Without it nothing below is forced."""
     import template
@@ -174,33 +248,47 @@ def test_neither_lever_alone_nor_both_together_close_the_band():
     """What each lever is worth, and that the pair still misses."""
     import itertools
 
-    import input_switch_guard
-
     heights = _standalone_heights()
     assert set(DROPPED) <= set(heights)
     available = _available()
     assert available == pytest.approx(39.230, abs=0.01)
 
-    def cost(order):
-        rows = sum(heights[row] for row in order)
-        gaps = sum(
-            max(input_switch_guard.row_gap(a), input_switch_guard.row_gap(b))
-            for a, b in zip(order, order[1:], strict=False)
-        )
-        return rows + gaps
+    def best(rows, share=()):
+        return min(_cost(heights, o, share) for o in itertools.permutations(rows))
 
-    eight = min(cost(o) for o in itertools.permutations(sorted(heights)))
     six_rows = [row for row in sorted(heights) if row not in DROPPED]
-    six = min(cost(o) for o in itertools.permutations(six_rows))
+    eight = best(sorted(heights))
+    six = best(six_rows)
 
+    # The control: with no ring shared this is the model the finding was
+    # written with, and it must still return the committed figures. A third
+    # lever that moves them would mean the lever is not what changed.
     assert eight == pytest.approx(63.260, abs=0.05)
     assert six == pytest.approx(42.720, abs=0.05)
     assert eight > available and six > available, (
-        f"six rows now come to {six:.3f} um against {available:.3f} available, "
-        "so the band closes and this finding should be withdrawn"
+        "the first two levers close the band on their own now, which they did "
+        "not: over by 3.490. Something moved that is not the shared ring"
     )
-    # The lever is large and is not enough, which is the whole result.
+    # The lever is large and is not enough, which was the whole result.
     assert eight - six > 18.0
+
+    # And the third lever is what closes it. The pfet pair is the one the
+    # block actually shares -- the nfet pair could and does not, because the
+    # gap a ring gives back is also a metal4 routing channel and sharing both
+    # takes the ladder's three channels from 6, 6, 8 tracks to 2, 6, 2 where
+    # 13 nets want one.
+    shared = best(six_rows, ("p",))
+    assert shared == pytest.approx(38.770, abs=0.05)
+    assert shared < available, (
+        f"six rows with the pfet pair shared come to {shared:.3f} um against "
+        f"{available:.3f} available, so the band no longer closes -- say what "
+        "grew, because this is the step the floorplan now rests on"
+    )
+    assert available - shared == pytest.approx(0.460, abs=0.05), (
+        "the margin is 0.460 um and is the whole of it; a change that eats it reopens the finding"
+    )
+    # Sharing the nfet pair too would close it by more, and is not available.
+    assert best(six_rows, ("n", "p")) < shared
 
 
 @needs_pdk
@@ -243,25 +331,22 @@ def test_the_result_is_a_bound_on_the_digital_half():
     """What the two levers actually buy, stated as the number that decides."""
     import itertools
 
-    import input_switch_guard
     import template
 
     heights = _standalone_heights()
     six = [row for row in sorted(heights) if row not in DROPPED]
-    need = min(
-        sum(heights[r] for r in o)
-        + sum(
-            max(input_switch_guard.row_gap(a), input_switch_guard.row_gap(b))
-            for a, b in zip(o, o[1:], strict=False)
-        )
-        for o in itertools.permutations(six)
-    )
+    need = min(_cost(heights, o, ("p",)) for o in itertools.permutations(six))
     bound = template.DIGITAL_HEIGHT - (need - _available())
-    assert bound == pytest.approx(66.510, abs=0.05)
-    assert bound < template.DIGITAL_HEIGHT, (
-        "the bound now reaches the declared digital height, so the floorplan "
-        "closes as declared and this file should say so"
+    assert bound == pytest.approx(70.460, abs=0.05)
+    assert bound > template.DIGITAL_HEIGHT, (
+        f"the bound is {bound:.3f} um against a declared "
+        f"{template.DIGITAL_HEIGHT}, so the band stops closing -- this is the "
+        "step the floorplan rests on and it has 0.460 um of margin"
     )
+    # Without the shared ring it was 66.510, which is the lever's size stated
+    # as the number that decides rather than as a height.
+    unshared = min(_cost(heights, o) for o in itertools.permutations(six))
+    assert template.DIGITAL_HEIGHT - (unshared - _available()) == pytest.approx(66.510, abs=0.05)
 
 
 #: The free region is an L, and these are its two parts. Derived rather than

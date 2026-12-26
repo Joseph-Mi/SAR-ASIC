@@ -15,7 +15,7 @@ the ten largest signal nets (fF)
   b9                       217.931
   phi_bot_n                165.760
   phi_bot                  164.868
-  b8                       137.892
+  b8                       137.891
   b7                        75.476
   b6                        27.626
   b4                        21.135
