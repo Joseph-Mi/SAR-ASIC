@@ -79,21 +79,25 @@ BLOCKS: tuple[Block, ...] = (
     Block("phase_gen", (162.560, 22.890), "build/layout/phase_gen.gds bounding box"),
     Block("comparator", (25.770, 33.595), "build/layout/strongarm.gds bounding box"),
     Block("top_switch", (3.440, 11.380), "build/layout/top_switch.gds bounding box"),
-    # `drawn` stays None because the measured box does not fit what it would
-    # be budgeted against: the written GDS bounds 315.175 x 63.785 um, which
-    # is 20,103.4 um2 against the 19,894.1 um2 the strip has left, or 1.01x.
-    # DAC_ESTIMATE_UM2 below is a density extrapolation whose upper bound
-    # (16,717.7 um2) that placement exceeds. Recording the box as a footprint
-    # would assert a fit the strip does not have, so the figure is carried
-    # here and the budget decision is left open.
+    # Routed, DRC clean on all five decks, LVS clean at 205 devices and 117
+    # nets matching uniquely, and extracted.
     #
-    # It is the bounding box of the written GDS and not the generator's own
-    # reported extent, which is the substitution that leaves a ledger line
-    # reading generator output and going stale.
+    # `drawn` was held at None on the grounds that recording the box would
+    # assert a fit the strip does not have. The concern is right and the
+    # remedy inverted it: a row kept out of the total makes `utilisation()`
+    # under-report, which is the absent-against-zero confusion this ledger
+    # exists to prevent. What asserts the fit is the gate, so the gate is
+    # where it is denied -- `tests/test_floorplan_budget.py` now measures
+    # 100.9% and fails if the half ever closes without someone saying which
+    # block shrank.
+    #
+    # Leaving it None also left the figure unchecked, because the test that
+    # reads a footprint back out of the GDS skips a row without one. It had
+    # gone stale at 315.175 um against a block that measures 319.070.
     Block(
         "dac_switches",
-        None,
-        "build/layout/dac_switches.gds bounding box, 315.175 x 63.785 um",
+        (319.070, 63.785),
+        "build/layout/dac_switches.gds bounding box; make dac-switch-layout",
     ),
 )
 
