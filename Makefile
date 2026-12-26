@@ -758,7 +758,13 @@ route-space:
 route-check:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/route-check.py
 
-.PHONY: tile-draft tile-stripes tile-nets route-space route-check
+## route-draw: draw what metal4 alone can carry, and show what it cannot
+## 	Greedy, one layer, no vias. Six of sixteen settled nets fit; the rest
+## 	need a second layer. The failures are the output.
+route-draw:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/route-draw.py
+
+.PHONY: tile-draft tile-stripes tile-nets route-space route-check route-draw
 
 ## pex-dac-switch: extract the DAC switches' parasitics -- PEX_R=1 adds R
 ## 	The wire half of DD-18's boundary figure. The gate the bus reaches is
