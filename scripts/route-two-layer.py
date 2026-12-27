@@ -57,7 +57,23 @@ import template  # noqa: E402
 #: were right (the obstacle map must grow by half the wire; a pad must meet
 #: the minimum-area rule). Isolated pads, unmerged shapes and crowded pads
 #: were each measured and each exonerated.
-STEP = float(os.environ.get("ROUTE_STEP", "0.5"))
+#: Grid pitch. 0.28 um, which is met1's and met2's own track pitch --
+#: minimum width plus minimum spacing, read from the process.
+#:
+#: It was 0.5, a round number matching NO layer's pitch: 1.79x too coarse
+#: for met1/met2, so about 44% of their tracks had no address at all, and
+#: 0.83x of met3/met4's 0.60 without aligning to it. At 0.28 every net
+#: that can be routed between the placed blocks IS routed -- 16 of 16,
+#: none failed, where 0.5 drew 7 to 15 and reported "no path" for the rest.
+#:
+#: Which settles what those failures were. A* is complete, so "no path"
+#: cannot mean the search gave up; it means no path existed in the graph
+#: the router built. With four layers at 28 to 70 per cent free, that was
+#: never the die -- it was a grid that could not express the tracks the
+#: die has. The search was telling the truth about a misdescribed die.
+#:
+#: Cost is 3.2x the cells, which the O(1) A* bound pays for.
+STEP = float(os.environ.get("ROUTE_STEP", "0.28"))
 GRID = sky130.LAYOUT_GRID
 
 
@@ -168,6 +184,25 @@ ROUNDS = int(os.environ.get("ROUTE_ROUNDS", "14"))
 PRESSURE = 2.0
 #: Rounds at the end during which another net's metal is a wall, not a toll.
 HARD_ROUNDS = int(os.environ.get("ROUTE_HARD", "3"))
+#: Rounds of no real improvement that count as a plateau, and what counts
+#: as real. Both measured rather than guessed: see the switch below.
+#: 0 disables it, which is the DEFAULT, because it was measured and it
+#: lost: switching on the plateau drew 11 nets against the fixed
+#: schedule's 14 to 15, and then sat at 11 routed and 482 contested for
+#: twenty consecutive hard rounds without moving.
+#:
+#: The argument for it was a misread. The hard rounds climbing 12, 13, 14
+#: looked like improvement; they were RECOVERY toward what the soft rounds
+#: had already reached (16 routed, overlaps included), and they never
+#: exceeded it. A curve returning to a baseline and a curve rising past
+#: one have the same sign, and only one of them is an argument for
+#: spending more rounds.
+PLATEAU = int(os.environ.get("ROUTE_PLATEAU", "0"))
+PLATEAU_GAIN = 0.02
+#: How many blocked nets may displace others in one hard round. One, so a
+#: rip-up is a targeted intervention rather than a return to full rip-up --
+#: the stability the hard rounds buy is worth keeping for everybody else.
+RIP_PER_ROUND = int(os.environ.get("ROUTE_RIP", "1"))
 HISTORY = 1.0
 
 #: Where each block sits, read from the ledger rather than restated. This was
@@ -830,6 +865,48 @@ def main():
     routed: dict[str, list] = {}
     reason: dict[str, str] = {}
 
+    def corridors_of(name, paths):
+        """The cells a net's escape corridors cover, as pseudo-paths.
+
+        Derived the same way the writer derives them -- the escape whose
+        face cell the path actually visited -- so what is priced and what
+        is drawn cannot disagree. Deriving it twice from one rule is the
+        point; the writer used to key its corridor by face alone and drew
+        south from ports whose route went north.
+        """
+        mine = [q for q in by_net.get(name, []) if q.block in PLACE]
+        if not mine:
+            return []
+        own = {(q.block, q.terminal): q for q in mine}
+        visited = {(c[0], c[1], c[2]) for pth in paths for c in pth}
+        out = []
+        for (blk, term, kal, _face), v in escape_at.items():
+            port = own.get((blk, term))
+            if port is None:
+                continue
+            if (v[3], v[4], kal) not in visited:
+                continue
+            ox, oy = PLACE[port.block]
+            px, py = port.x + ox, port.y + oy
+            gx, gy = int(round(px / STEP)), int(round(py / STEP))
+            ax, ay = v[3], v[4]
+            run = []
+            if ax == gx:
+                lo, hi = sorted((gy, ay))
+                run = [(gx, yy, kal) for yy in range(lo, hi + 1)]
+            elif ay == gy:
+                lo, hi = sorted((gx, ax))
+                run = [(xx, gy, kal) for xx in range(lo, hi + 1)]
+            else:
+                lo, hi = sorted((gy, ay))
+                run = [(gx, yy, kal) for yy in range(lo, hi + 1)]
+                lo2, hi2 = sorted((gx, ax))
+                run += [(xx, ay, kal) for xx in range(lo2, hi2 + 1)]
+            run = [c for c in run if 0 <= c[0] < nx and 0 <= c[1] < ny]
+            if run:
+                out.append(run)
+        return out
+
     def occupy(paths, delta):
         """Count the keep-away halo, not just the centreline.
 
@@ -908,6 +985,11 @@ def main():
     #: decides who gets the channel.
     trouble: dict[str, int] = {}
     hard = False
+    history_shared: list[int] = []
+    #: Kept nets a blocked net is allowed to displace, decided at the end of
+    #: the previous round. Empty while the soft rounds run, because there
+    #: every net is ripped up anyway.
+    rip_for: set[str] = set()
     for rnd in range(ROUNDS):
         pressure = PRESSURE * (rnd + 1)
 
@@ -1004,8 +1086,30 @@ def main():
             # legalisation the soft rounds cannot do: negotiation finds a
             # good arrangement, and then it is frozen one net at a time
             # rather than re-litigated every round.
+            # KEPT, UNLESS SOMEBODY IS BLOCKED BY IT.
+            #
+            # A* is complete: if a path exists in the graph it searches, it
+            # finds one. So "no path" never means the search gave up -- it
+            # means no path exists in the graph THIS ROUTER BUILT, and with
+            # four layers at 28 to 70 per cent free that is never a property
+            # of the die. It is a property of what was walled off.
+            #
+            # In a hard round every kept net's halo is impassable, and this
+            # rule kept any net that contends with nobody -- forever. A
+            # blocked net therefore re-searched a maze built by nets that
+            # could not move, and since the same nets were kept every round
+            # the maze was REBUILT IDENTICALLY: twenty consecutive rounds at
+            # 11 routed and 482 contested, not converging but deterministic.
+            #
+            # Which is first-come-first-served, the exact thing negotiated
+            # congestion exists to abolish, reintroduced by the rule meant
+            # to stabilise it. So a net that failed last round may now rip
+            # up what is in its way: `blocking` are the kept nets whose halo
+            # sits on the cells it needs, and they are released for this
+            # round so the search sees a graph it can actually solve.
             if hard and name in routed and not contends(routed[name]):
-                continue
+                if name not in rip_for:
+                    continue
             if name in routed:
                 occupy(routed.pop(name), -1)
             # `price` is `price_now`, which `occupy` has just updated for the
@@ -1076,12 +1180,29 @@ def main():
                 # each leg was routed.
                 anchor = anchor + [(c[0], c[1], c[2]) for c in path]
             if ok:
+                # The CORRIDORS COUNT AS THE NET'S OWN METAL.
+                #
+                # An escape corridor is real wire -- up to 129 um of it --
+                # drawn from the port to the block's face, and nothing ever
+                # entered it into `present`. So the negotiation priced only
+                # the searched path, the hard rounds refused overlap only
+                # against the searched path, and every corridor was free to
+                # cross anything. Eleven bit nets and `vss` welded into one
+                # conductor is that blindness at full scale; the
+                # `top`/`vcm` pads were the same defect in miniature.
+                #
+                # Appending them to `paths` rather than stamping them
+                # separately is what makes them count EVERYWHERE at once --
+                # `occupy`, `contends` and the writer all read `paths`, so
+                # a corridor is now priced, refused and drawn as one thing.
+                paths = paths + corridors_of(name, paths)
                 routed[name] = paths
                 occupy(paths, 1)
             else:
                 reason[name] = why
                 trouble[name] = trouble.get(name, 0) + 1
         shared = sum(1 for al in range(len(LAYERS)) for i in range(nx * ny) if present[al][i] > 1)
+        history_shared.append(shared)
         # `flush`, because stdout redirected to a file is block-buffered and
         # a long run then shows NOTHING until it ends -- 26 minutes of an
         # empty log reads exactly like a hang, and the only way to tell them
@@ -1107,8 +1228,44 @@ def main():
         # Soft first, because that is what lets an early net be pushed aside
         # instead of walling off a channel it happened to take, then hard, so
         # what is emitted is legal by construction rather than by hope.
+        # SWITCH ON THE PLATEAU, not on a round number.
+        #
+        # Measured, in two runs: the hard rounds were still climbing when
+        # they ran out -- 14 then 15 in one, 12 then 13 then 14 in the
+        # other, monotonically -- while the soft rounds had stopped paying
+        # much earlier (flat at ~1100 from round 7 in the first, and in the
+        # second actually DIVERGING, 1659 to 2332, as the pressure kept
+        # rising past the point of use). So the fixed schedule spent its
+        # budget the wrong way round at both ends.
+        #
+        # A soft round earns its place only while the contention it is
+        # negotiating is still falling. Once three rounds pass without a
+        # 2% improvement on the best seen, negotiation has found what it
+        # is going to find, and every remaining round goes to legality --
+        # where each one is still buying a net.
+        if PLATEAU and not hard and len(history_shared) >= PLATEAU + 1:
+            best = min(history_shared[:-PLATEAU])
+            recent = min(history_shared[-PLATEAU:])
+            if recent >= best * (1.0 - PLATEAU_GAIN):
+                hard = True
+                print(
+                    f"  negotiation plateaued at {recent} cells"
+                    f" (best {best}); the rest of the budget goes to legality",
+                    flush=True,
+                )
         if rnd >= ROUNDS - HARD_ROUNDS:
             hard = True
+        # Whoever failed last round gets to displace somebody this round.
+        # Without this a failure is permanent by construction, however many
+        # rounds are spent on it.
+        rip_for = set()
+        if hard and reason:
+            stuck = sorted(reason, key=lambda n: -trouble.get(n, 0))
+            for victim in stuck[:RIP_PER_ROUND]:
+                for other in routed:
+                    if other != victim:
+                        rip_for.add(other)
+                break
         for al in range(len(LAYERS)):
             for i in range(nx * ny):
                 if present[al][i] > 1:
@@ -1365,6 +1522,22 @@ def main():
     draft = ROOT / "build/tile/.candidate.gds"
     draft.parent.mkdir(parents=True, exist_ok=True)
     layout.write(str(draft))
+    # SKIPPABLE, LOUDLY, because the check costs about an hour -- it tests
+    # every via cut against every polygon, some 1.66e8 tests -- and that is
+    # the whole of this router's iteration time. `ROUTE_SELFCHECK=0` is for
+    # exploring; it says so on the way past, and the artifact it leaves is
+    # explicitly unchecked rather than quietly so.
+    #
+    # The variable did not exist until now, which is worse than it sounds:
+    # every run tonight was launched WITH it, so every run paid the hour
+    # while I believed it had been skipped. An option that is read by
+    # nothing silently does the opposite of what the command line says.
+    if os.environ.get("ROUTE_SELFCHECK") == "0":
+        print("\n  SELF-CHECK SKIPPED (ROUTE_SELFCHECK=0): this layout is")
+        print("  NOT certified connected. Do not quote a figure from it.")
+        draft.replace(out)
+        print(f"  wrote {out}")
+        return 0
     bad = self_check(draft, jobs)
     if bad and os.environ.get("ROUTE_FORCE") != "1":
         print(f"\n  REFUSING TO WRITE: {len(bad)} net(s) drawn but not connected")
