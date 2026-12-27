@@ -438,6 +438,17 @@ def search(
     round produced was emitted.
     """
     allow = allow or frozenset()
+    goalset = {(g[0], g[1], g[2]) if len(g) > 2 else (g[0], g[1], None) for g in goals}
+    goal_any = {(g[0], g[1]) for g in goalset if g[2] is None}
+    goal_on = {(g[0], g[1], g[2]) for g in goalset if g[2] is not None}
+    _targets = [(g[0], g[1]) for g in goalset]
+
+    def hcost(cell):
+        if not _targets:
+            return 0
+        x, y = cell[0], cell[1]
+        return min(abs(x - tx) + abs(y - ty) for tx, ty in _targets)
+
     dist = {}
     heap = []
     for cell in starts:
@@ -446,7 +457,7 @@ def search(
             key = (cell[0], cell[1], layer)
             if not blocked[layer][cell[1] * nx + cell[0]]:
                 dist[key] = 0
-                heapq.heappush(heap, (0, key, None))
+                heapq.heappush(heap, (hcost(key), 0, key, None))
     prev = {}
     # A goal carries its LAYER, and a path that arrives on another layer has
     # not arrived.
@@ -465,11 +476,27 @@ def search(
     # same requirement stated where it can be satisfied -- the search then
     # pays VIA_COST to get down to met3 and lands on the pad, which is what
     # a connection is.
-    goalset = {(g[0], g[1], g[2]) if len(g) > 2 else (g[0], g[1], None) for g in goals}
-    goal_any = {(g[0], g[1]) for g in goalset if g[2] is None}
-    goal_on = {(g[0], g[1], g[2]) for g in goalset if g[2] is not None}
+    # (`goalset`, `goal_any`, `goal_on` are built at the top of this
+    # function, because the A* heuristic below needs them before the heap is
+    # seeded.)
+
+    # A*, and the heuristic is ADMISSIBLE so the paths do not change.
+    #
+    # This was Dijkstra -- the heap was keyed on `d` alone -- which expands
+    # every cell cheaper than the answer in every direction. The cheapest
+    # possible step here costs 1, so Manhattan distance to the nearest goal
+    # can never overestimate what remains, and an A* on it returns the same
+    # optimal path while expanding a small fraction of the grid. That is what
+    # pays for a finer grid: an access measurement puts 7 of 19 nets
+    # connectable at 0.5 um against 18 of 19 at 0.25, which is four times the
+    # cells and would be unaffordable under Dijkstra.
+    #
+    # Ties are broken on `d` so the heap never compares two cell tuples, and
+    # a cell with no goal (an empty goal set is caught above) falls back to
+    # zero, which is admissible by definition.
+
     while heap:
-        d, key, parent = heapq.heappop(heap)
+        _f, d, key, parent = heapq.heappop(heap)
         if key in prev:
             continue
         prev[key] = parent
@@ -528,7 +555,7 @@ def search(
             step = cost + (price[al][ay * nx + ax] if price else 0.0)
             if dist.get(nxt, 1e30) > d + step:
                 dist[nxt] = d + step
-                heapq.heappush(heap, (d + step, nxt, key))
+                heapq.heappush(heap, (d + step + hcost(nxt), d + step, nxt, key))
     return None
 
 
@@ -720,8 +747,17 @@ def main():
                 continue
             tx, ty = edges[face]
             ax, ay = int(tx / STEP), int(ty / STEP)
-            ax = min(max(ax, 0), nx - 1)
-            ay = min(max(ay, 0), ny - 1)
+            # REFUSED, not clamped.
+            #
+            # These two lines used to slide an off-grid face cell to the
+            # nearest legal one, which moves a port's escape somewhere the
+            # port is not and reports nothing -- 27 face cells were being
+            # relocated that way, and silent relocation is exactly how a net
+            # comes to be "drawn" and not connected. The grid stops at
+            # `W - EDGE` = 333.0 while the input switches' right face is at
+            # 334.88, so the clamp was load-bearing and wrong.
+            if not (0 <= ax < nx and 0 <= ay < ny):
+                continue
             for al in als:
                 cells.append((ax, ay, al))
                 # Keyed by face as well, because this was overwritten once
