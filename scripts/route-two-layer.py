@@ -1198,15 +1198,26 @@ def main():
                 else:
                     run = (px - half, min(py, ty), px + half, max(py, ty))
                 routes.shapes(lay[al]).insert(dbox(dbu, *run))
-                routes.shapes(lay[al]).insert(
-                    dbox(
-                        dbu,
-                        px - PAD_HALF,
-                        py - PAD_HALF,
-                        px + PAD_HALF,
-                        py + PAD_HALF,
+                # A PAD ONLY WHERE A VIA IS ACTUALLY BUILT.
+                #
+                # `PAD_HALF` is a via's metal enclosure, so on a port
+                # leaving on its OWN layer the pad encloses nothing and is
+                # pure liability: it is 0.49 um wide, and `top_switch`'s
+                # `top` and `vcm` ports sit 0.44 um apart, so two such pads
+                # overlap and weld the nets whatever the router does. That
+                # is the `phi_top = top = vcm` short, and no amount of
+                # negotiation could have avoided it -- the shapes were
+                # drawn before any path was chosen.
+                if al != LAYER_INDEX[port.layer]:
+                    routes.shapes(lay[al]).insert(
+                        dbox(
+                            dbu,
+                            px - PAD_HALF,
+                            py - PAD_HALF,
+                            px + PAD_HALF,
+                            py + PAD_HALF,
+                        )
                     )
-                )
                 # BRIDGE the corridor to where the route actually starts.
                 #
                 # A corridor is drawn at the port's EXACT (px, py); the
@@ -1368,4 +1379,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    # `sys.exit`, because `main()` signals a REFUSED WRITE by returning 1 --
+    # and a bare call discards it, so the one thing this script does to stop
+    # a bad layout reaching the next stage exited 0 and reported success.
+    # A gate whose failure path reports a pass is the defect this project
+    # keeps a list of; it does not stop being one because the gate is mine.
+    sys.exit(main())
