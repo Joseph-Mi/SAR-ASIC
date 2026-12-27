@@ -16,11 +16,12 @@ import os
 import pathlib
 import sys
 
-import gdspy
 import pytest
 
 sys.path.insert(0, "layout")
 sys.path.insert(0, "tech")
+
+gdspy = pytest.importorskip("gdspy")
 
 import phase_gen_route  # noqa: E402
 import sky130  # noqa: E402

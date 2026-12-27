@@ -16,12 +16,13 @@ import os
 import pathlib
 import sys
 
-import gdspy
 import pytest
 
 sys.path.insert(0, "layout")
 sys.path.insert(0, "tech")
 sys.path.insert(0, "sim")
+
+gdspy = pytest.importorskip("gdspy")
 
 import sky130  # noqa: E402
 

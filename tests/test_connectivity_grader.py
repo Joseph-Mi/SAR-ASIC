@@ -19,12 +19,13 @@ A grader that passes only the first is a grader that sees nothing.
 import pathlib
 import sys
 
-import klayout.db as db
 import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / p) for p in ("tech", "reference", "model", "sim", "layout")]
 sys.path.insert(0, str(ROOT / "scripts"))
+
+db = pytest.importorskip("klayout.db")
 
 sky130 = pytest.importorskip("sky130")
 
