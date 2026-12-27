@@ -722,6 +722,27 @@ def shorts(cell, boxes, anchors=()) -> list:
     something names it, so the supplies are handed in as
     `(net, layer, box)` the way the pads are.
     """
+    where = {}
+    for net, component in _components_of(cell, boxes, anchors):
+        where.setdefault(component, set()).add(net)
+    return [nets for nets in where.values() if len(nets) > 1]
+
+
+def opens(cell, boxes, anchors=()) -> dict:
+    """Which named nets the drawn geometry has left in more than one piece.
+
+    The other half of `shorts`, and needed once a block has more than one ring
+    per rail: two rings on one supply that nothing joins are as invisible to a
+    deck as two nets merged. Only the pads handed in are watched.
+    """
+    pieces = {}
+    for net, component in _components_of(cell, boxes, anchors):
+        pieces.setdefault(net, set()).add(component)
+    return {net: len(found) for net, found in pieces.items() if len(found) > 1}
+
+
+def _components_of(cell, boxes, anchors) -> list:
+    """`(net, connected component)` for every named pad, over drawn metal."""
     import sky130
 
     layers = sorted({name for pair in _STACK for name in pair[:2]})
@@ -770,10 +791,12 @@ def shorts(cell, boxes, anchors=()) -> list:
 
     named = [(net, "METAL3_GDS", (x0, x1, y0, y1)) for net, x0, x1, y0, y1 in boxes]
     named.extend(anchors)
-    where = {}
+    found = []
     for net, layer, pad in named:
         for index, box in enumerate(shapes[layer]):
             if _overlaps(pad, box):
-                where.setdefault(root((layer, index)), set()).add(net)
+                found.append((net, root((layer, index))))
                 break
-    return [nets for nets in where.values() if len(nets) > 1]
+        else:
+            raise ValueError(f"the pad named {net} is on no {layer} shape")
+    return found

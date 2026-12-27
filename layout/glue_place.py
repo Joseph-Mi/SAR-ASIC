@@ -212,6 +212,72 @@ def widths_of(devices, sizes, gap: float = GLUE_GAP) -> dict[str, float]:
     return logic.measured_widths(devices, sizes, gap, key=column_of)
 
 
-def pack(devices, order, sizes, gap: float = GLUE_GAP):
-    """Place each column: its nfets in one row, its pfets above."""
-    return logic.pack_columns(devices, order, sizes, gap, key=column_of)
+#: How many nfet/pfet row pairs the columns are folded into. One pair is the
+#: 276 um bar, which fits nowhere in the analog strip.
+ROW_PAIRS = 3
+
+
+def split_order(order, widths, pairs: int, gap: float) -> list[list[str]]:
+    """Cut the column order into `pairs` contiguous runs, the widest as narrow
+    as a contiguous cut allows.
+
+    Contiguous, so the order's neighbours stay neighbours and only the nets at
+    a cut travel between pairs.
+    """
+    if not 1 <= pairs <= len(order):
+        raise ValueError(f"{len(order)} columns cannot make {pairs} row pairs")
+
+    def run(start: int, stop: int) -> float:
+        return sum(widths[gate] for gate in order[start:stop]) + gap * (stop - start - 1)
+
+    best = {(0, 0): (0.0, [])}
+    for used in range(1, pairs + 1):
+        for stop in range(used, len(order) + 1):
+            options = []
+            for start in range(used - 1, stop):
+                if (used - 1, start) not in best:
+                    continue
+                widest, cuts = best[(used - 1, start)]
+                options.append((max(widest, run(start, stop)), [*cuts, stop]))
+            best[(used, stop)] = min(options)
+    cuts = [0, *best[(pairs, len(order))][1]]
+    return [order[a:b] for a, b in zip(cuts, cuts[1:], strict=False)]
+
+
+def pack(devices, order, sizes, gap: float = GLUE_GAP, pairs: int = ROW_PAIRS):
+    """Place each column: nfets below and pfets above, in `pairs` stacked pairs.
+
+    Rows are keyed `n0`, `p0`, `n1`, ... from the bottom: the flavour letter
+    first, which is what `input_switch_guard` reads. Each row keeps a guard
+    ring of its own, so consecutive pairs are held apart by two ring
+    allowances and the wider row gap, the same arithmetic `pack_columns` uses
+    between the two rows of one pair.
+    """
+    import input_switch_guard as guard
+
+    widths = widths_of(devices, sizes, gap)
+    runs = split_order(order, widths, pairs, gap)
+    columns_of = columns(devices)
+
+    packed = []
+    for run in runs:
+        lines = [line for gate in run for line in columns_of[gate]]
+        packed.append(logic.pack_columns(lines, run, sizes, gap, key=column_of))
+
+    lift = max(base["p"] for _, base in packed)
+    tallest_p = max(h for placed, _ in packed for r, _, _, h, _ in placed.values() if r == "p")
+    pitch = (
+        lift
+        + tallest_p
+        + guard.ring_allowance("p")
+        + guard.ring_allowance("n")
+        + max(guard.row_gap("p"), guard.row_gap("n"))
+    )
+
+    placed, baselines = {}, {}
+    for index, (here, _) in enumerate(packed):
+        baselines[f"n{index}"] = index * pitch
+        baselines[f"p{index}"] = index * pitch + lift
+        for name, (row, x, width, height, cell) in here.items():
+            placed[name] = (f"{row}{index}", x, width, height, cell)
+    return placed, baselines

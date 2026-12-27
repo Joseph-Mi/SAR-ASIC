@@ -496,3 +496,54 @@ name. Every study measured "does the DAC fit", which is the area gate, and
 reported on the stack, which is geometry -- and the levers that move one do
 not move the other. Folding conserves area; shrinking the digital half
 cannot change which blocks span the width.
+
+## The array's port stack bounds intra-analog routing
+
+The committed router reaches **13 of 16 nets electrically whole at 136 DRC
+violations** (`make route-tile`, graded by `make route-connected`, which
+extracts the written GDS; the unrouted draft reads 0 whole, so a whole net is
+the router's doing). It does not improve, and the reason is geometric rather
+than algorithmic.
+
+Seven of the cap array's thirteen ports sit in a stack stepping 0.510 um:
+
+```
+  b0 (192.575, 4.745)   b1 ( ... 5.255)   b2 ( ... 5.765)   b3 ( ... 6.275)
+  b4 ( ... 6.785)       b8 ( ... 7.295)   b9 ( ... 7.805)
+```
+
+Two minimum-width wires need `WIRE + METAL3_SPACING` = **0.600 um** between
+centrelines. The stack is short by 0.09 um per wire. The ports step 0.510 in
+*both* x and y, so they are 0.721 um apart diagonally and legal where they
+sit; they conflict only once their escapes turn parallel.
+
+**All 132 spacing violations are inside blocks and none between them** -- 92
+inside the array, 18 in the input switches, 14 in the DAC switches. So the
+remedy is not in the router.
+
+### Four attempts, each measured, all rejected
+
+| change | whole | DRC |
+|---|---|---|
+| keep-away halo charged in the negotiation | 13 | **136** <- committed |
+| sharing forbidden on the final rounds | 12 | 144 |
+| escape corridor drawn rather than freed | 13 | 343 |
+| escape corridor traversed rather than drawn | 8 | 134 |
+| escape layers alternated through the stack | 13 | 187 |
+
+The first four all addressed contention *between routes*, and there is no
+contention between routes; locating the violations took one query and
+overturned all of them. The fifth addressed the real cause and still lost:
+alternating met3 and met4 does make the same-layer pitch 1.020 um, and it
+moves the congestion instead of removing it -- `m4.2` goes 67 to 124, because
+half the escapes are forced onto the layer that was already the busier one.
+
+### What would fix it
+
+The block has to fan its own port stack out, which is what the glue block
+does: all twenty of its signal pins sit on met4 along one edge, each with a
+clear face, and it needs no escape corridor at all. A stack on a 0.510 um
+pitch cannot be presented to a router and legalised by it.
+
+That is a change to `layout/array_place.py`, and it is the next thing on the
+critical path for intra-analog routing.
