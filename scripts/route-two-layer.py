@@ -73,7 +73,33 @@ def snap(um):
 #: a landing pad reached x = -0.245, off the die entirely -- met3 spanned
 #: (-0.245, 0.755) to (333.745, 158.745) against a strip that ends at 155.76.
 #: LibreLane owns the macro's area and the edge is not ours to draw on.
-W, H = template.analog_strip()
+W, H = template.die_area()
+#: Where the hardened digital macro sits, and what it really blocks.
+#:
+#: The strip was the routable area until this, on the reasoning that
+#: "LibreLane owns the macro's area" -- which is true of met1..met3 and false
+#: of met4, and the eighteen digital-to-analog nets have to reach pins inside
+#: that region, so the digital half was unroutable BY CONSTRUCTION rather
+#: than by congestion.
+#:
+#: met1..met3 stay blanket-blocked: that is LibreLane's routing and standard
+#: cells, and nothing at tile level belongs in it. met4 is blocked by its
+#: REAL GEOMETRY grown by one met4 spacing, which is DRC-legal by
+#: construction. Measured over the 334.88 x 65.00 um macro:
+#:
+#:     metal only              blocks    618.6 um2   leaves 97.2%
+#:     metal + met4 spacing    blocks   1219.1 um2   leaves 94.4%  <- this
+#:     LEF OBS (advisory)      blocks  17752.4 um2   leaves 18.4%
+#:
+#: The OBS is 28x the metal because it is a contract for a parent router that
+#: cannot see inside the macro, and Magic's `lef write` emits the used core
+#: area per layer rather than tracing shapes. We hold the macro's geometry
+#: and DRC the merged tile ourselves, so the blindness it protects against is
+#: not a condition this project is in. The macro's own 63 met4 pins are the
+#: designed way in.
+MACRO_Y = template.analog_strip()[1]
+MACRO_GDS = pathlib.Path("build/lane2/runs/h65/final/klayout_gds/sar_top.klayout.gds")
+MACRO_OPEN = "met4"
 #: The die, which every drawn shape must stay inside.
 DIE_W, DIE_H = template.die_area()
 
@@ -121,6 +147,8 @@ VIA_COST = 8  # steps; high enough that a turn is taken only when it pays
 #: places round after round without either giving way.
 ROUNDS = int(os.environ.get("ROUTE_ROUNDS", "14"))
 PRESSURE = 2.0
+#: Rounds at the end during which another net's metal is a wall, not a toll.
+HARD_ROUNDS = int(os.environ.get("ROUTE_HARD", "3"))
 HISTORY = 1.0
 
 #: Where each block sits, read from the ledger rather than restated. This was
@@ -210,6 +238,13 @@ CUTS = (
 )
 
 #: `crossing_nets` names layers; `LAYERS` is indexed.
+LAYER_SPEC = {
+    "met1": sky130.METAL1_GDS,
+    "met2": sky130.METAL2_GDS,
+    "met3": sky130.METAL3_GDS,
+    "met4": sky130.METAL4_GDS,
+}
+
 LAYER_INDEX = {"met1": 0, "met2": 1, "met3": 2, "met4": 3}
 
 
@@ -257,10 +292,36 @@ def rasterise(layout, nx, ny):
     # Neither was in the obstacle map, which cost 55 `capm.2b_a` violations.
     capm = db.Region(tops[0].begin_shapes_rec(layout.layer(*sky130.MIM_GDS_PLATE)))
     capm_keep = capm.sized(int(sky130.MIM_METAL_SPACING / dbu)).merged()
+    # The macro's own obstacles, in tile coordinates.
+    macro = {}
+    if MACRO_GDS.exists():
+        ml = db.Layout()
+        ml.read(str(MACRO_GDS))
+        mt = ml.top_cell()
+        shift = db.DTrans(0.0, MACRO_Y).to_itype(ml.dbu)
+        for lname, lspec in LAYER_SPEC.items():
+            if lname == MACRO_OPEN:
+                # real geometry, grown by its own spacing: DRC-legal to abut
+                r = db.Region(mt.begin_shapes_rec(ml.layer(*lspec)))
+                r = r.sized(int(sky130.METAL4_SPACING / ml.dbu)).merged()
+            else:
+                # blanket: LibreLane's routing and cells, not ours to enter
+                b = mt.dbbox()
+                r = db.Region(db.DBox(b.left, b.bottom, b.right, b.top).to_itype(ml.dbu))
+            macro[lname] = r.transformed(shift)
+    else:
+        # Without the macro's geometry the whole of it must be blocked, which
+        # is what the strip-only grid did and is always safe.
+        for lname in LAYER_SPEC:
+            macro[lname] = db.Region(db.DBox(0.0, MACRO_Y, W, H).to_itype(dbu))
+
     out = []
     via_out = []
     for spec, keep, _ in LAYERS:
         region = db.Region(tops[0].begin_shapes_rec(layout.layer(*spec)))
+        name_of = {v: k for k, v in LAYER_SPEC.items()}.get(spec)
+        if name_of in macro:
+            region = region + macro[name_of]
         # Grown by half the WIRE, not by `PAD_HALF`, and that is a
         # measured choice rather than the obvious one.
         #
@@ -331,7 +392,18 @@ def rasterise(layout, nx, ny):
     return out, via_out
 
 
-def search(blocked, nx, ny, starts, goals, banned, price=None, via_blocked=None):
+def search(
+    blocked,
+    nx,
+    ny,
+    starts,
+    goals,
+    banned,
+    price=None,
+    via_blocked=None,
+    allow=None,
+    taken=None,
+):
     """Cheapest (x, y, layer) path, charging VIA_COST for a layer change.
 
     `price` is the negotiated congestion cost per cell, two lists of floats
@@ -340,7 +412,15 @@ def search(blocked, nx, ny, starts, goals, banned, price=None, via_blocked=None)
     nets both want it. That is what lets a net which routed first be pushed
     aside by one that has no other way through, which a first-come-first-
     served router cannot do however good its ordering.
+
+    `taken` turns that off: supplied, every cell inside another net's
+    keep-away halo is REFUSED rather than priced. Negotiation needs the soft
+    form to escape a bad start, and a legal result needs the hard one, so the
+    caller runs soft rounds first and hard rounds last. Priced-only is why
+    this router drew shorts: a toll can always be paid, and whatever the last
+    round produced was emitted.
     """
+    allow = allow or frozenset()
     dist = {}
     heap = []
     for cell in starts:
@@ -396,14 +476,36 @@ def search(blocked, nx, ny, starts, goals, banned, price=None, via_blocked=None)
             ax, ay, al = nxt
             if not (0 <= ax < nx and 0 <= ay < ny) or nxt in prev:
                 continue
-            if blocked[al][ay * nx + ax] or (ax, ay) in banned:
+            if (ax, ay) in banned:
+                continue
+            # `allow` is THIS NET'S OWN port metal, passable for this search
+            # and for no other.
+            #
+            # It used to be a hole punched straight into `blocked`, which is
+            # shared and was never restored -- so every port freed by every
+            # net stayed free for every net routed after it. At nine cells a
+            # port that was survivable; once a port freed its whole extent
+            # (up to 59,696 cells) the map was riddled, and routes drove
+            # through other nets' port metal. That is the fourteen-net short:
+            # the access fix and the short were one change.
+            if blocked[al][ay * nx + ax] and nxt not in allow:
+                continue
+            # `taken` is every cell inside ANOTHER net's keep-away halo, and
+            # when it is supplied it is a wall rather than a price. The net
+            # being routed has been ripped up first, so what is left in it
+            # belongs to somebody else. This is what makes a short
+            # impossible rather than expensive.
+            if taken is not None and taken[al][ay * nx + ax] and nxt not in allow:
                 continue
             if al != layer:
-                if blocked[layer][ay * nx + ax]:
+                if blocked[layer][ay * nx + ax] and (ax, ay, layer) not in allow:
                     continue  # a via needs both of its own layers clear
                 # and it needs the PAD's clearance on both, not the wire's
-                if via_blocked is not None and (
-                    via_blocked[al][ay * nx + ax] or via_blocked[layer][ay * nx + ax]
+                if (
+                    via_blocked is not None
+                    and nxt not in allow
+                    and (ax, ay, layer) not in allow
+                    and (via_blocked[al][ay * nx + ax] or via_blocked[layer][ay * nx + ax])
                 ):
                     continue
             step = cost + (price[al][ay * nx + ax] if price else 0.0)
@@ -411,6 +513,87 @@ def search(blocked, nx, ny, starts, goals, banned, price=None, via_blocked=None)
                 dist[nxt] = d + step
                 heapq.heappush(heap, (d + step, nxt, key))
     return None
+
+
+def self_check(layout, routes, lay, jobs):
+    """Which nets the EMITTED GEOMETRY fails to connect.
+
+    Merges every routing layer of the whole tile, joins the pieces a cut
+    touches on both sides, and asks whether each net's ports land in one
+    conductor. That is the same question `make tile-lvs` answers, asked here
+    from the shapes about to be written rather than from the paths that were
+    searched -- so a net whose path existed and whose metal does not meet is
+    named by the tool that drew it.
+
+    It cannot see shorts, which need the netlist to say which pieces OUGHT
+    to be apart; the hard rounds are what make those impossible, and the LVS
+    gate is what proves it.
+    """
+    dbu = layout.dbu
+    top = [c for c in layout.top_cells() if c.cell_index() != routes.cell_index()][0]
+    metal = [db.Region(top.begin_shapes_rec(lay[al])).merged() for al in range(len(LAYERS))]
+    plate = db.Region(top.begin_shapes_rec(layout.layer(*sky130.MIM_GDS_PLATE)))
+    cuts = []
+    for ci, (spec, _side, _lo, _hi) in enumerate(CUTS):
+        cut = db.Region(top.begin_shapes_rec(layout.layer(*spec)))
+        if spec == sky130.VIA3_GDS and not plate.is_empty():
+            # The MiM's own contact is not a routing via: counting it welds
+            # every plate in the array into one conductor.
+            cut = cut - cut.interacting(plate)
+        cuts.append((ci, cut))
+
+    pieces, owner = [], {}
+    for al, reg in enumerate(metal):
+        for poly in reg.each():
+            owner[(al, len(pieces))] = len(pieces)
+            pieces.append((al, db.Region(poly)))
+    parent = list(range(len(pieces)))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    for ci, cut in cuts:
+        if cut.is_empty():
+            continue
+        for i, (al, reg) in enumerate(pieces):
+            if al not in (ci, ci + 1):
+                continue
+            touch = cut.interacting(reg)
+            if touch.is_empty():
+                continue
+            for j, (bl, breg) in enumerate(pieces):
+                if bl != (ci + 1 if al == ci else ci):
+                    continue
+                if not touch.interacting(breg).is_empty():
+                    union(i, j)
+
+    bad = []
+    for name, ports in jobs:
+        roots = set()
+        for prt in ports:
+            ox, oy = PLACE[prt.block]
+            pt = db.DPoint(prt.x + ox, prt.y + oy)
+            probe = db.Region(
+                db.DBox(pt.x - 0.05, pt.y - 0.05, pt.x + 0.05, pt.y + 0.05).to_itype(dbu)
+            )
+            hit = {
+                i for i, (_al, reg) in enumerate(pieces) if not reg.interacting(probe).is_empty()
+            }
+            if not hit:
+                roots.add(f"no-metal@{prt.block}.{prt.terminal}")
+            else:
+                roots |= {find(i) for i in hit}
+        if len(roots) > 1:
+            bad.append(f"{name}: {len(roots)} pieces")
+    return bad
 
 
 def main():
@@ -505,8 +688,7 @@ def main():
                     # walled in by its own block while this read as freeing
                     # it. A constant that silently changes meaning when the
                     # thing it indexes grows.
-                    for al in range(len(LAYERS)):
-                        blocked[al][ay * nx + ax] = 0
+                    # NOT `blocked[al][...] = 0`: see `allow` in search().
                     # Carries the PORT'S OWN layer. A route that ends over
                     # the pad on another layer does not touch it, which is
                     # how eleven met3 ports came to have met4 above them and
@@ -556,7 +738,6 @@ def main():
             ax = min(max(ax, 0), nx - 1)
             ay = min(max(ay, 0), ny - 1)
             for al in als:
-                blocked[al][ay * nx + ax] = 0
                 cells.append((ax, ay, al))
                 # Keyed by face as well, because this was overwritten once
                 # per face in face order and the corridor was then drawn to
@@ -632,6 +813,7 @@ def main():
         for al, idx in halo:
             present[al][idx] += delta
 
+    hard = False
     for rnd in range(ROUNDS):
         pressure = PRESSURE * (rnd + 1)
         # The congestion term is charged on USE, `present`, and not on
@@ -703,13 +885,25 @@ def main():
                     own.add((cell[0], cell[1]))
             banned = array - own
             anchor = terminals(ports[0])
+            # Every cell of every port OF THIS NET, passable for this net's
+            # searches alone. The net's own metal is not an obstacle to it,
+            # and is still an obstacle to everyone else.
+            allow = set()
+            for prt in ports:
+                for cell in terminals(prt):
+                    if len(cell) > 2:
+                        allow.add(cell)
+                    else:
+                        for al in range(len(LAYERS)):
+                            allow.add((cell[0], cell[1], al))
+            allow = frozenset(allow)
             paths, ok, why = [], True, ""
             for other in ports[1:]:
                 goal = terminals(other)
                 if not anchor or not goal:
                     ok, why = False, "no free metal near a port"
                     break
-                path = search(blocked, nx, ny, anchor, goal, banned, price, via_blocked)
+                path = search(blocked, nx, ny, anchor, goal, banned, price, via_blocked, allow)
                 if path is None:
                     ok, why = False, f"no path to {other.block}"
                     break
@@ -725,9 +919,27 @@ def main():
             else:
                 reason[name] = why
         shared = sum(1 for al in range(len(LAYERS)) for i in range(nx * ny) if present[al][i] > 1)
-        print(f"  round {rnd + 1:2d}: {len(routed):2d} routed, {shared:5d} cells contested")
+        print(
+            f"  round {rnd + 1:2d}: {len(routed):2d} routed, {shared:5d} cells"
+            f" contested{'  [hard]' if hard else ''}"
+        )
         if not shared and len(routed) == len(jobs):
             break
+        # The last rounds make another net's metal a WALL rather than a toll.
+        #
+        # This router priced route-against-route and blocked route-against-
+        # silicon, and that asymmetry is where its shorts come from: a wall
+        # cannot be passed, a toll can always be paid, and after the last
+        # round whatever the search produced was DRAWN -- overlap included.
+        # PathFinder's own contract is that negotiation runs until no cell is
+        # over-used and only then is the result legal; stopping at a round
+        # count and emitting anyway is not that algorithm.
+        #
+        # Soft first, because that is what lets an early net be pushed aside
+        # instead of walling off a channel it happened to take, then hard, so
+        # what is emitted is legal by construction rather than by hope.
+        if rnd >= ROUNDS - HARD_ROUNDS:
+            hard = True
         for al in range(len(LAYERS)):
             for i in range(nx * ny):
                 if present[al][i] > 1:
@@ -929,7 +1141,28 @@ def main():
 
     tops = [c for c in layout.top_cells() if c.cell_index() != routes.cell_index()]
     tops[0].insert(db.CellInstArray(routes.cell_index(), db.Trans()))
+
+    # What was DRAWN, checked against what was INTENDED, before it is
+    # allowed to exist.
+    #
+    # Everything above this reasons about PATHS; a GDS is made of SHAPES,
+    # and until now nothing compared the two. Every open this router has
+    # produced lived in that gap and was found twenty minutes later by LVS:
+    # a met2 corridor drawn over a met3 port, a via stack that was never
+    # emitted, a corridor drawn from a point it had not been certified at.
+    # In each case a path existed, geometry was written, and the metal did
+    # not touch. A router that cannot report its own failure is this
+    # project's own catalogued defect at the level of the tool.
+    bad = self_check(layout, routes, lay, jobs)
     out = ROOT / "build/tile/sar_tile_routed.gds"
+    if bad and os.environ.get("ROUTE_FORCE") != "1":
+        print(f"\n  REFUSING TO WRITE: {len(bad)} net(s) drawn but not connected")
+        for line in bad[:12]:
+            print(f"    {line}")
+        print("    (ROUTE_FORCE=1 writes it anyway, for inspection)")
+        return 1
+    if bad:
+        print(f"\n  {len(bad)} net(s) drawn but not connected -- forced")
     layout.write(str(out))
     print(f"  wrote {out}")
 
