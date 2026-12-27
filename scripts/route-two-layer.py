@@ -31,6 +31,7 @@ sys.path[:0] = [str(ROOT / p) for p in ("tech", "reference", "model", "sim", "la
 
 import crossing_nets  # noqa: E402
 import sky130  # noqa: E402
+import template  # noqa: E402
 
 # A 1 um wire on a 1 um grid is coarse: with the obstacle map grown by half
 # the wire plus the spacing, every route needs 0.8 um of clearance it mostly
@@ -66,7 +67,16 @@ def snap(um):
     return round(um / GRID) * GRID
 
 
-W, H = 334.88, 225.76
+#: The routable area is the analog strip, not the die. This was the die, so
+#: the grid let routes run up into the hardened digital macro's territory and
+#: a landing pad reached x = -0.245, off the die entirely -- met3 spanned
+#: (-0.245, 0.755) to (333.745, 158.745) against a strip that ends at 155.76.
+#: LibreLane owns the macro's area and the edge is not ours to draw on.
+W, H = template.analog_strip()
+
+#: Keep a wire's own half-width inside the boundary, since the grid marks
+#: centres and a route on the last cell would otherwise hang over the edge.
+EDGE = 1.0
 WIRE = float(os.environ.get("ROUTE_WIRE", sky130.METAL3_WIDTH_MIN))
 
 #: How many grid cells a drawn route must keep clear of the next one, in
@@ -206,7 +216,7 @@ def main():
     layout = db.Layout()
     layout.read(str(ROOT / "build/tile/sar_tile_draft.gds"))
     dbu = layout.dbu
-    nx, ny = int(W / STEP), int(H / STEP)
+    nx, ny = int((W - EDGE) / STEP), int((H - EDGE) / STEP)
     blocked = rasterise(layout, nx, ny)
     for i, (_, _, _) in enumerate(LAYERS):
         free = nx * ny - sum(blocked[i])
