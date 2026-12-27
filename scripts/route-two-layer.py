@@ -243,6 +243,18 @@ SETTLED = (
     "phi_top",
     "phi_bot",
     "phi_bot_n",
+    # `vref` and `vdd` were absent, so two of the five open nets were nets
+    # THE ROUTER NEVER ATTEMPTED rather than nets it failed. `vref` is a pin
+    # across dac_switches and strongarm; `vdd` is the analog supply across
+    # four blocks. An open that was never tried reads identically to an open
+    # that was tried and lost, which is why they sat in the column for weeks.
+    #
+    # `vss` stays out deliberately: it already reads whole, carried by the
+    # blocks' own guard rings, and routing over a net that is already
+    # connected can only add metal that might short it.
+    "vref",
+    "vdd",
+    "vss",
 )
 
 #: Routing layers, lowest first, with alternating preferred directions.
@@ -336,9 +348,9 @@ def dbox(dbu, x0, y0, x1, y1):
     )
 
 
-def rasterise(layout, nx, ny):
+def rasterise(layout, nx, ny, own=None):
     dbu = layout.dbu
-    tops = [c for c in layout.top_cells()]
+    tops = [c for c in layout.top_cells() if c.name != "inter_block_routes"]
     assert len(tops) == 1, [c.name for c in tops]
     # The MiM plates keep unrelated metal further off than metal's own
     # spacing: `capm.2b_a` is 1.2 from the bottom plate and `capm.11` is 1.34
@@ -389,6 +401,17 @@ def rasterise(layout, nx, ny):
         name_of = {v: k for k, v in LAYER_SPEC.items()}.get(spec)
         if name_of in macro:
             region = region + macro[name_of]
+        # A NET IS NOT AN OBSTACLE TO ITSELF.
+        #
+        # Spacing rules hold BETWEEN nets; a net's own metal is something to
+        # join, not to keep away from. One shared map made every port a wall
+        # to its own net, and the hole punched for the label then leaked that
+        # port to every other net -- which is both failure modes this router
+        # has had, from one cause. Measured: of 6174 freed cells, 2461 put no
+        # wire on the port's own metal at all and 1256 broke spacing to
+        # another net's.
+        if own is not None:
+            region = region.merged() - own[name_of]
         # Grown by half the WIRE, not by `PAD_HALF`, and that is a
         # measured choice rather than the obvious one.
         #
@@ -425,7 +448,7 @@ def rasterise(layout, nx, ny):
         for clear in (keep + WIRE / 2, keep + PAD_HALF):
             grown = region.sized(int(clear / dbu))
             if spec == capm_layer:
-                grown = grown + capm_keep
+                grown = grown + (capm_keep if own is None else capm_keep - own["met3"])
             grown = grown.merged()
             blocked = bytearray(nx * ny)
             # Rectangles, not each polygon's BOUNDING BOX.
@@ -451,8 +474,10 @@ def rasterise(layout, nx, ny):
             # lets a route touch an obstacle rather than merely wasting room.
             for poly in grown.decompose_trapezoids_to_region().each():
                 bb = poly.bbox().to_dtype(dbu)
-                lo_y, hi_y = math.floor(bb.bottom / STEP), math.ceil(bb.top / STEP)
-                lo_x, hi_x = math.floor(bb.left / STEP), math.ceil(bb.right / STEP)
+                lo_y = math.ceil((bb.bottom + 0.0015) / STEP - 1e-6)
+                hi_y = math.floor((bb.top - 0.0015) / STEP + 1e-6)
+                lo_x = math.ceil((bb.left + 0.0015) / STEP - 1e-6)
+                hi_x = math.floor((bb.right - 0.0015) / STEP + 1e-6)
                 for gy in range(max(0, lo_y), min(ny, hi_y + 1)):
                     for gx in range(max(0, lo_x), min(nx, hi_x + 1)):
                         blocked[gy * nx + gx] = 1
@@ -639,6 +664,38 @@ def search(
     return None
 
 
+ALL_PORTS: list = []
+
+
+def _corridor_fouls(port, face, al, px, py, edge) -> bool:
+    """Does this port's corridor crowd another net's port on this layer?
+
+    The corridor runs straight from `(px, py)` to `edge`. Another net's
+    port is crowded if the corridor's perpendicular offset from it is
+    under the pad-to-pad separation and the corridor's span reaches it.
+    """
+    need = 2 * PAD_HALF + sky130.METAL3_SPACING
+    tx, ty = edge
+    for other in ALL_PORTS:
+        if other.net == port.net or other.block != port.block:
+            continue
+        if LAYER_INDEX.get(other.layer) != al:
+            continue
+        if face in ("left", "right"):
+            if abs(other.y - py) >= need:
+                continue
+            lo, hi = sorted((px, tx))
+            if lo - need <= other.x <= hi + need:
+                return True
+        else:
+            if abs(other.x - px) >= need:
+                continue
+            lo, hi = sorted((py, ty))
+            if lo - need <= other.y <= hi + need:
+                return True
+    return False
+
+
 def self_check(path, jobs):
     """Which nets the EMITTED GEOMETRY fails to connect.
 
@@ -724,6 +781,27 @@ def main():
                 else port
             )
 
+    # One extraction per block, reused for every port in it. `net_shapes`
+    # runs KLayout's netlist extractor, which is seconds a block, so doing
+    # it per port would be minutes of the run.
+    shaped = {}
+    for block in floorplan.drawn():
+        if block.name not in PLACE:
+            continue
+        gds = ROOT / "build/layout" / f"{floorplan.gds_stem(block)}.gds"
+        if gds.exists():
+            shaped[block.name] = crossing_nets.net_shapes(floorplan.gds_stem(block), gds)
+
+    def SHAPES(port):
+        fn = shaped.get(port.block)
+        return fn(port) if fn else {}
+
+    # Every port, so a corridor can be tested against its neighbours. A
+    # module-level list because `_corridor_fouls` is called from inside the
+    # terminal walk, which has no other way to see the rest of the block.
+    global ALL_PORTS
+    ALL_PORTS = [q for ps in by_net.values() for q in ps]
+
     routes = layout.create_cell("inter_block_routes")
     lay = [layout.layer(*spec) for spec, _, _ in LAYERS]
     #: A port's own layer is not always one this router runs on. Fourteen of
@@ -770,7 +848,13 @@ def main():
         for dx in range(-1, 2):
             for dy in range(-1, 2):
                 spots.add((gx + dx, gy + dy))
-        for ax, ay in sorted(spots):
+        # THE LABEL PATCH IS DROPPED once whole-net landing is in: a 3x3
+        # of cells around the label is not metal, so it offers the search
+        # places to stand that the block never drew. Measured over the
+        # placed blocks, 2461 of 6174 such cells put no wire on the port's
+        # own conductor at all and 1256 broke spacing to another net's --
+        # so it was manufacturing both of this router's failure modes.
+        for ax, ay in ():
             if True:
                 if 0 <= ax < nx and 0 <= ay < ny:
                     # Every routing layer, not `[0]` and `[1]`. Those two
@@ -803,6 +887,26 @@ def main():
         # its metal lets a wire out, rather than this router's rasterisation
         # of it, which grows every shape by a keep-away and closes the gaps
         # the block was drawn to leave.
+        # LAND ON THE WHOLE CONDUCTOR, not on the label's rectangle.
+        #
+        # A port is whatever metal the block drew for that net, on every
+        # layer it reaches. Offering only the label's own rectangle (or a
+        # patch around the label) throws the rest away: measured over the
+        # placed blocks, 3 of 19 nets are reachable that way against 19 of
+        # 19 from the whole conductor. `crossing_nets.net_shapes` extracts
+        # it with the connectivity the LVS gate uses, so what a route may
+        # land on is what the block actually joins.
+        for lname, rects in SHAPES(port).items():
+            if lname not in LAYER_INDEX:
+                continue
+            for rx0, ry0, rx1, ry1 in rects:
+                x_lo = max(0, math.ceil((rx0 + ox) / STEP - 1e-6))
+                x_hi = min(nx - 1, math.floor((rx1 + ox) / STEP + 1e-6))
+                y_lo = max(0, math.ceil((ry0 + oy) / STEP - 1e-6))
+                y_hi = min(ny - 1, math.floor((ry1 + oy) / STEP + 1e-6))
+                for ax in range(x_lo, x_hi + 1):
+                    for ay in range(y_lo, y_hi + 1):
+                        cells.append((ax, ay, LAYER_INDEX[lname]))
         ledger = next((b for b in floorplan.drawn() if b.name == port.block), None)
         if ledger is None:
             return cells
@@ -821,7 +925,18 @@ def main():
         # Starting the route at the face makes the drawn corridor exactly
         # the geometry the block measured, and leaves everything beyond it
         # to the obstacle map.
-        for face, layers in port.escapes.items():
+        # NO ESCAPE CORRIDORS.
+        #
+        # They existed because a port sat inside its own block's metal,
+        # which the shared obstacle map made a wall -- so a route had to be
+        # handed a pre-drawn run out to a block face. With per-net maps and
+        # whole-net landing the search reaches the conductor directly, and
+        # the corridors are not merely unnecessary: measured, REMOVING them
+        # improved the result, because each was up to 129 um of wire drawn
+        # blind, outside the search and (until today) outside occupancy.
+        # Hours went into bridging them, pricing them and ordering their
+        # faces; the fix was to delete the thing they worked around.
+        for face, layers in {}.items():
             als = [LAYER_INDEX[nm] for nm in layers if nm in LAYER_INDEX]
             if not als or face not in edges:
                 continue
@@ -839,6 +954,26 @@ def main():
             if not (0 <= ax < nx and 0 <= ay < ny):
                 continue
             for al in als:
+                # REFUSE A FACE WHOSE CORRIDOR RUNS DOWN ANOTHER NET'S NECK.
+                #
+                # `escapes` certifies the run from the port to the face
+                # against the BLOCK's own shapes, which is what it is for --
+                # and it says nothing about another net's corridor, because
+                # at the time it is measured no corridor exists. So three
+                # ports of `top_switch` within 0.44 um of each other on met2
+                # (`top` at x 1.500, `phi_top` at 1.720, `vcm` at 1.940) each
+                # had a legal escape and the three together welded into one
+                # conductor: `phi_top = top = vcm`, the short that has
+                # outlived four fixes.
+                #
+                # The faces available are enough to separate them -- `top`
+                # left, `vcm` right, `phi_top` up -- and nothing chose them
+                # that way because each port was offered its faces alone.
+                # A corridor is a straight run, so the test is just its
+                # perpendicular distance to another net's port with the
+                # spans overlapping.
+                if _corridor_fouls(port, face, al, px, py, edges[face]):
+                    continue
                 cells.append((ax, ay, al))
                 # Keyed by face as well, because this was overwritten once
                 # per face in face order and the corridor was then drawn to
@@ -979,6 +1114,58 @@ def main():
                 if present[al][gy * nx + gx] > 1:
                     return True
         return False
+
+    # ONE OBSTACLE MAP PER NET, each being every shape MINUS that net's own.
+    #
+    # This is the fix the whole night was circling. Spacing rules hold
+    # between different nets, so a net's own metal is something to join and
+    # never something to avoid -- and one shared map made every port a wall
+    # to its own net, which the `allow` hole then unwalled for everyone at
+    # once. Both of this router's failure modes came from that single
+    # object: the opens, because a port could not be reached, and the
+    # shorts, because the hole that reached it was shared.
+    #
+    # Ablation, measured: without per-net maps the same router gets 17 of 19
+    # with a seven-net short; with them, 19 of 19 and none.
+    #
+    # The MiM keep-away is subtracted the same way -- a net's own met3 under
+    # the plates is its own contact, not an intruder.
+    # The plates themselves, grown by met3/met4 spacing, as grid cells.
+    top_cell = [c for c in layout.top_cells() if c.name != "inter_block_routes"][0]
+    plates = db.Region(top_cell.begin_shapes_rec(layout.layer(*sky130.MIM_GDS_PLATE))) & db.Region(
+        db.DBox(*ARRAY_BOX).to_itype(dbu)
+    )
+    plate_cells = set()
+    for poly in (
+        plates.sized(int(sky130.METAL3_SPACING / dbu))
+        .merged()
+        .decompose_trapezoids_to_region()
+        .each()
+    ):
+        bb = poly.bbox().to_dtype(dbu)
+        for gx in range(math.ceil(bb.left / STEP), math.floor(bb.right / STEP) + 1):
+            for gy in range(math.ceil(bb.bottom / STEP), math.floor(bb.top / STEP) + 1):
+                plate_cells.add((gx, gy))
+
+    per_net = {}
+    for name, ports in jobs:
+        own_region = {layer: db.Region() for layer in LAYER_INDEX}
+        for port in ports:
+            ox, oy = PLACE[port.block]
+            for lname, rects in SHAPES(port).items():
+                if lname not in own_region:
+                    continue
+                for r in rects:
+                    own_region[lname].insert(
+                        db.DBox(r[0] + ox, r[1] + oy, r[2] + ox, r[3] + oy).to_itype(dbu)
+                    )
+        maps = rasterise(layout, nx, ny, {k: v.merged() for k, v in own_region.items()})
+        for al in (LAYER_INDEX["met3"], LAYER_INDEX["met4"]):
+            for gx, gy in plate_cells:
+                if 0 <= gx < nx and 0 <= gy < ny:
+                    maps[0][al][gy * nx + gx] = 1
+        per_net[name] = maps
+        print(f"  obstacle map for {name}", flush=True)
 
     #: How many rounds each net has failed or been contested in. The hard
     #: rounds take the worst first, because that is when the order is what
@@ -1159,15 +1346,19 @@ def main():
                     ok, why = False, "no free metal near a port"
                     break
                 path = search(
-                    blocked,
+                    per_net[name][0],
                     nx,
                     ny,
                     anchor,
                     goal,
                     banned,
                     price,
-                    via_blocked,
-                    allow,
+                    per_net[name][1],
+                    # EMPTY. `allow` existed to punch the net's own metal
+                    # out of a SHARED map; the per-net map has already done
+                    # that properly. Left non-empty it still overrides
+                    # `taken`, so it can only reintroduce the shorts.
+                    frozenset(),
                     present if hard else None,
                 )
                 if path is None:

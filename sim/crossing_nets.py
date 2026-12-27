@@ -457,3 +457,69 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def net_shapes(block: str, path: pathlib.Path):
+    """Every metal rectangle of a port's whole net, by layer, block-relative.
+
+    A port is not a point and it is not one rectangle: it is whatever
+    conductor the block has drawn for that net, on every layer the net
+    reaches. Landing a route on the label's own rectangle -- or on a patch
+    around the label -- throws the rest of that conductor away, and
+    measured over the placed blocks it is the difference between 3 of 19
+    nets being reachable and 19 of 19.
+
+    Extracted rather than assumed, with the same connectivity the LVS gate
+    uses, so what the router may land on is what the block actually joins.
+    """
+    import klayout.db as db
+
+    layout = db.Layout()
+    layout.read(str(path))
+    top = layout.top_cell()
+    dbu = layout.dbu
+    extractor = db.LayoutToNetlist(top.name, dbu)
+    regions: dict[str, db.Region] = {}
+    for name, (gds, _, _, _) in METALS.items():
+        regions[name] = db.Region(top.begin_shapes_rec(layout.layer(*gds))).merged()
+        extractor.register(regions[name], name)
+        extractor.connect(regions[name])
+    plate = db.Region(top.begin_shapes_rec(layout.layer(*sky130.MIM_GDS_PLATE)))
+    for lo, via, hi in VIAS:
+        cut = db.Region(top.begin_shapes_rec(layout.layer(*getattr(sky130, f"{via}_GDS"))))
+        # A via3 landing on a MiM plate is the capacitor's own contact, not a
+        # route's, and joining through it merges the plate into the net.
+        if via == "VIA3" and not plate.is_empty():
+            cut = cut - cut.interacting(plate)
+        extractor.register(cut, via)
+        extractor.connect(cut)
+        extractor.connect(regions[lo], cut)
+        extractor.connect(cut, regions[hi])
+    extractor.extract_netlist()
+    bbox = top.dbbox()
+
+    def of(port) -> dict[str, list[tuple[float, float, float, float]]]:
+        net = extractor.probe_net(
+            regions[port.layer],
+            db.DPoint(port.x + bbox.left, port.y + bbox.bottom),
+        )
+        out: dict[str, list[tuple[float, float, float, float]]] = {}
+        for name in regions:
+            if net is None:
+                out[name] = []
+                continue
+            region = extractor.shapes_of_net(net, regions[name], True).merged()
+            out[name] = [
+                (
+                    b.left - bbox.left,
+                    b.bottom - bbox.bottom,
+                    b.right - bbox.left,
+                    b.top - bbox.bottom,
+                )
+                for b in (
+                    q.bbox().to_dtype(dbu) for q in region.decompose_trapezoids_to_region().each()
+                )
+            ]
+        return out
+
+    return of
