@@ -2058,10 +2058,42 @@ def main():
     #: than its diameter, and `_clearance` now holds every pair at 0.405 um
     #: or more against this 0.10. LVS is what proves it rather than this
     #: sentence: a bridge would show as a short, and the gate reports them.
-    CLOSE = 0.05
-    for al in range(len(LAYERS)):
+    #: THE CLOSE IS SIZED BY THE RULE IT HAS TO SATISFY, PER LAYER.
+    #:
+    #: It was 0.05, which fills a notch of 0.10 and no more, against
+    #: measured notches of 0.20 to 0.26 -- so it could not reach the defect
+    #: it was written for, and a run with it on reported exactly the count
+    #: of a run with it off. A remedy smaller than the thing it remedies is
+    #: indistinguishable from no remedy, and reads as one having been tried.
+    #:
+    #: WHERE THE NOTCHES COME FROM, which is arithmetic and not bad luck:
+    #: the grid is FINER than the met3/met4 spacing rule.
+    #:
+    #:   STEP 0.25, WIRE 0.30, met3 spacing 0.30
+    #:     1 track apart: centres 0.25 -> shapes OVERLAP 0.05, merge, legal
+    #:     2 tracks     : centres 0.50 -> GAP 0.20, under 0.30, VIOLATION
+    #:     3 tracks     : centres 0.75 -> gap 0.45, legal
+    #:
+    #: `SELF_MARGIN` and `CONTEST` are both 3 tracks, so DIFFERENT nets are
+    #: never in that window. A net's OWN two segments are, and Magic's
+    #: spacing rule fires on a same-net notch, which is why the gate that
+    #: proves there is no short says nothing about this.
+    #:
+    #: Bounded both ways. To fill a gap `g` needs a radius over `g/2`; to
+    #: bridge two nets needs a diameter over their separation, which
+    #: `SELF_MARGIN` holds at 3 tracks, 0.45 um of gap. So met3/met4 take
+    #: 0.155, filling to 0.310 and bridging nothing under 0.450, and
+    #: met1/met2 take 0.075 for their 0.14 rule. LVS is still what proves
+    #: it: a bridge is a short and the gate reports shorts.
+    CLOSE = {
+        sky130.METAL1_GDS: (sky130.METAL1_SPACING + 2 * GRID) / 2,
+        sky130.METAL2_GDS: (sky130.METAL2_SPACING + 2 * GRID) / 2,
+        sky130.METAL3_GDS: (sky130.METAL3_SPACING + 2 * GRID) / 2,
+        sky130.METAL4_GDS: (sky130.METAL4_SPACING + 2 * GRID) / 2,
+    }
+    for al, (spec, _, _) in enumerate(LAYERS):
         merged = db.Region(routes.shapes(lay[al])).merged()
-        grow = int(CLOSE / layout.dbu)
+        grow = int(CLOSE[spec] / layout.dbu)
         merged = merged.sized(grow).sized(-grow).merged()
         routes.shapes(lay[al]).clear()
         routes.shapes(lay[al]).insert(merged)
