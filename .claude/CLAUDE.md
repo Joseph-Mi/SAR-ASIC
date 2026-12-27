@@ -657,6 +657,59 @@ origin is solved for rather than nudged (`band_origin_x`), and `connect`
 refuses to draw a jog rather than drawing a short. Mutation-checked:
 bridging two risers gives 13 nets against 14 and fails pin matching.
 
+**DD-20 - A tile candidate is accepted by DRC AND LVS together, never by
+one, and a repair that adds metal is collision-checked before it is
+drawn.**
+Both halves of this were paid for in one session, three times each.
+
+**DRC cannot see a short, because a short is legal geometry.** Two wires of
+different nets that overlap merge into a single polygon, and a single
+polygon breaks no width or spacing rule. Chasing the tile's last DRC
+violations produced three repairs that each read **Magic COUNT 0 on five
+decks** -- a perfect score -- while LVS reported b0 b1 b2 b4 b6 b8 b9 and
+phi_bot welded into one net and phi_bot_n welded to vdd. Rendered, the
+added metal was a bar lying straight across the ends of ten bit lines that
+the router had deliberately stopped short of a trunk. The danger is
+specific and worth naming: **the moment you are chasing a DRC number is the
+moment DRC alone feels like the gate**, and it is exactly then that it
+cannot see what you are breaking. M7 learned the same thing on the
+comparator, where three defects passed every deck and only the
+extraction's net count disagreed; this is that lesson at tile scale.
+
+**So neither number is a result on its own.** The tile's gate is the pair,
+and the artifact to compare against is the last one that passed BOTH. A
+candidate that improves one and regresses the other is a worse tile, and
+`build/tile/v13` -- 19 of 19 whole, 0 shorts, one met3.1 sliver -- is
+better than any of the three DRC-perfect ones.
+
+**A repair that adds metal must be bounded and checked, and all three
+failures were unbounded and unchecked.** They computed a fill and inserted
+it blind. Two rules follow, and both are arithmetic rather than judgement:
+
+* **Bound the fill by the feature, not by the shape it is attached to.**
+  Squaring off a ledge wants a right angle one minimum width deep. Running
+  it to the route shape's far end instead gives a bar, because that shape
+  is a trunk tens of micrometres long: 52 um, then 47, then 182, against
+  the 0.126 um2 a corner needs. Measure what a repair ADDED against the
+  clean artifact -- `(after - before)` as a region, largest piece first --
+  because the total hides one long bar among many small patches.
+* **Test every candidate against every other net's metal, grown by that
+  layer's spacing, before drawing it.** Then the worst case is a surviving
+  violation, which is a known state, rather than a short, which is a
+  broken chip that reports as clean.
+
+**And a repair says what it did.** A fix that silently did not run reports
+exactly the count of a run without it, which reads as "it did not help".
+That happened twice here -- once because a close had already turned the
+cell's boxes into polygons and `sh.box` is None for a polygon, so a later
+loop skipped every shape. So the pass prints `N drawn, M refused`. This is
+the file's own rule about measurements, applied to fixes: **a no-op and an
+ineffective fix are indistinguishable unless the fix can report itself.**
+
+When a route, a deck or a search refuses, `docs/routing-lessons.md` is the
+symptom-to-cause table; this decision is why the tile is graded the way it
+is.
+
 ---
 
 ## Environment
