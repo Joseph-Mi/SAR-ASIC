@@ -133,12 +133,12 @@ geometry and that a refresh adding geometry would be noticed.
 
 ## The split
 
-    digital   334.88 x 70.00   at the top
-    analog    334.88 x 155.76  at the bottom
+    digital   334.88 x 65.00   at the top
+    analog    334.88 x 160.76  at the bottom
 
-`DIE_AREA` for the digital macro is therefore `0 0 334.88 70.00`.
+`DIE_AREA` for the digital macro is therefore `0 0 334.88 65.00`.
 
-### Why 70
+### Why 65
 
 **This was 130 um, and 130 was never measured.** It came from the table below,
 whose "digital used" column is a *synthesis estimate* inflated by a guessed
@@ -161,16 +161,22 @@ fails global routing, twice, because the floor is a standard-cell row quantum
 -- `floor((H - 12) / 2.72)` rows of sky130_fd_sc_hd's site, so 60.96 is the
 smallest die holding 18 rows.
 
-**70 and not the 60.96 floor**, because M2's rule is to over-budget this half
-deliberately: 70 holds 21 rows and leaves three for the RTL to grow into,
-which is the only margin the digital half has. Going lower buys the analog
-half area it has no use for -- at 70 the analog strip is 61.9% full with every
-drawn block in it -- and spends that margin to do it.
+**65 and not the 60.96 floor**, because M2's rule is to over-budget this half
+deliberately: 65 holds 19 rows (`floor((65 - 12) / 2.72)`) and leaves one for
+the RTL to grow into, which is the only margin the digital half has. Going
+lower than the floor is not possible, and going higher is capped by the
+channel above the macro: the DAC switches end at y 153.855, so the band
+between them and the macro is 160.76 - 153.855 = **6.905 um** at 65, where at
+70 it would have been 155.76 - 153.855 = 1.905 um, too narrow for the sixteen
+nets that cross it. The seven drawn analog blocks are 99.0% of the strip at 65
+(the figure `tech/template.py` records for that split; it was not recomputed
+for this document). The 61.9% this paragraph used to quote, at 70, was already
+stale there.
 
 **The array does not grow into the taller strip**, and that is a decision
 rather than an oversight: `array_place.placement` maximises rows to minimise
 columns, so an unbounded array fills whatever the split leaves it, and at
-155.76 um it came out 124.17 x 154.84 -- 99.4% of the strip height, 0.92 um of
+the 70 um split's 155.76 um it came out 124.17 x 154.84 -- 99.4% of the strip height, 0.92 um of
 vertical margin, where DD-13 requires a double guard ring. The taller array is
 arguably better *placed*, since 124 x 155 is nearly square and DD-17 says a
 square array makes a gradient shortest in both directions; it is not taken,
