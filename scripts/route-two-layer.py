@@ -1821,6 +1821,18 @@ def main():
     crowded_pads: list[str] = []
     total = 0.0
     print(f"\n{'net':10s} {'len':>7s} {'vias':>5s}  verdict")
+    #: Which net each drawn shape belongs to. The flush-landing pass below
+    #: needs it: extending a route to ANY pad it overlaps extends it to
+    #: other nets' pads too, which welded b0 b1 b2 b4 b6 b8 b9 and phi_bot
+    #: into one net and phi_bot_n into vdd. DRC went to zero and LVS
+    #: reported 2 shorts -- a repair that trades a rule for a short is not
+    #: a repair, and only the second gate could say so.
+    drawn_by_net: dict = {}
+
+    def emit(ai, shp, nm):
+        routes.shapes(lay[ai]).insert(shp)
+        drawn_by_net.setdefault(nm, []).append((ai, shp))
+
     for name, ports in jobs:
         paths = routed.get(name)
         if paths is None:
@@ -1900,7 +1912,7 @@ def main():
                     run = (min(px, tx), py - half, max(px, tx), py + half)
                 else:
                     run = (px - half, min(py, ty), px + half, max(py, ty))
-                routes.shapes(lay[al]).insert(dbox(dbu, *run))
+                emit(al, dbox(dbu, *run), name)
                 # A PAD ONLY WHERE A VIA IS ACTUALLY BUILT.
                 #
                 # `PAD_HALF` is a via's metal enclosure, so on a port
@@ -1912,14 +1924,16 @@ def main():
                 # negotiation could have avoided it -- the shapes were
                 # drawn before any path was chosen.
                 if al != LAYER_INDEX[port.layer]:
-                    routes.shapes(lay[al]).insert(
+                    emit(
+                        al,
                         dbox(
                             dbu,
                             px - PAD_HALF,
                             py - PAD_HALF,
                             px + PAD_HALF,
                             py + PAD_HALF,
-                        )
+                        ),
+                        name,
                     )
                 # BRIDGE the corridor to where the route actually starts.
                 #
@@ -1938,14 +1952,16 @@ def main():
                 # 0.44 um apart and a wider pad shorts them.
                 sx = (int(px / STEP) + 0.5) * STEP if False else int(px / STEP) * STEP
                 sy = int(py / STEP) * STEP
-                routes.shapes(lay[al]).insert(
+                emit(
+                    al,
                     dbox(
                         dbu,
                         min(px, sx) - WIRE / 2,
                         min(py, sy) - WIRE / 2,
                         max(px, sx) + WIRE / 2,
                         max(py, sy) + WIRE / 2,
-                    )
+                    ),
+                    name,
                 )
             if port.layer not in LAYER_INDEX:
                 raise SystemExit(
@@ -1976,8 +1992,8 @@ def main():
                 for ci in range(lo, hi):
                     cut, side, enc_lo, enc_hi = CUTS[ci]
                     routes.shapes(layout.layer(*cut)).insert(box(side / 2))
-                    routes.shapes(lay[ci]).insert(box(max(side / 2 + enc_lo, PAD_HALF)))
-                    routes.shapes(lay[ci + 1]).insert(box(max(side / 2 + enc_hi, PAD_HALF)))
+                    emit(ci, box(max(side / 2 + enc_lo, PAD_HALF)), name)
+                    emit(ci + 1, box(max(side / 2 + enc_hi, PAD_HALF)), name)
         for path in paths:
             for i in range(len(path) - 1):
                 ax, ay, al = path[i]
@@ -2015,8 +2031,10 @@ def main():
                     continue
                 px0, px1 = sorted((ax * STEP, bx * STEP))
                 py0, py1 = sorted((ay * STEP, by * STEP))
-                routes.shapes(lay[al]).insert(
-                    dbox(dbu, px0 - WIRE / 2, py0 - WIRE / 2, px1 + WIRE / 2, py1 + WIRE / 2)
+                emit(
+                    al,
+                    dbox(dbu, px0 - WIRE / 2, py0 - WIRE / 2, px1 + WIRE / 2, py1 + WIRE / 2),
+                    name,
                 )
                 length += STEP
                 # Mark the whole segment plus a cell of keep-away, not just
@@ -2058,6 +2076,33 @@ def main():
     #: than its diameter, and `_clearance` now holds every pair at 0.405 um
     #: or more against this 0.10. LVS is what proves it rather than this
     #: sentence: a bridge would show as a short, and the gate reports them.
+    #: THE PORT LEDGE IS LEFT UNFIXED, DELIBERATELY. Three attempts, each
+    #: DRC-perfect and each with 2 shorts, and the trade is not worth it:
+    #: one sub-minimum-width sliver against seven bit lines welded together.
+    #:
+    #: The defect: the grid is 0.25 and no pad edge sits on it, so a route
+    #: edge lands PARTWAY ACROSS a pad (259.695..260.015, edge at 259.850)
+    #: and the uncovered strip is under the 0.30 minimum width.
+    #:
+    #: Why every repair shorted. A fill that makes the union flush has to
+    #: run from the pad's edge to the ROUTE SHAPE'S far end, and that shape
+    #: is a trunk tens of micrometres long -- so the fill is a bar, not a
+    #: patch: 52 um in the first version, 47 and 182 um in the "corner"
+    #: version that was supposed to be bounded. Measured against the clean
+    #: artifact, 80 um2 then 142 um2 of added metal where a corner needs
+    #: 0.126. The bars crossed the ends of b0..b9, which the router had
+    #: deliberately stopped short of the trunk.
+    #:
+    #: AND DRC CALLED ALL THREE PERFECT -- COUNT 0 on five decks -- because
+    #: a bar lying across ten lines merges into one legal polygon. Only LVS
+    #: dissented. A short is not a DRC error, and chasing a DRC number is
+    #: exactly when that is easiest to forget.
+    #:
+    #: The fix this wants is at ROUTING time, not after: land the final
+    #: segment on the pad's own edges, where the shape is the stub and its
+    #: extent is bounded by construction. Post hoc, the net's shapes have
+    #: been merged and a stub cannot be told from a trunk.
+
     #: THE CLOSE IS SIZED BY THE RULE IT HAS TO SATISFY, PER LAYER.
     #:
     #: It was 0.05, which fills a notch of 0.10 and no more, against

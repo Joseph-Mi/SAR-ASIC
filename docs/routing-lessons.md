@@ -117,12 +117,45 @@ remedy contradicted the diagnosis and was run anyway.** Worth more than the
 violations: having correctly identified a boundary between two cells, the
 repair has to span both.
 
-The untried fix that follows from the diagnosis: per net, build the region
-from the route's shapes UNION that net's own port shapes, close it, then
-subtract the port shapes and insert only the difference. That fills the
-notch with same-net metal, spans the boundary, and cannot bridge nets
-because only one net's shapes are ever in the region. (LVS still proves it,
-rather than this sentence.)
+*The untried fix was then tried, and it is also wrong.* Per net, union the
+route's shapes with that net's own port shapes, close, subtract the ports,
+insert the difference. It spans the boundary, it cannot bridge nets -- and
+it changed nothing, because **a close fills an ENCLOSED notch and this is an
+open STEP**. Rendering it is what showed that: the pad protrudes past the
+route's edge with nothing above it, so the "gap" has no far side and no
+radius reaches it. Right remedy, wrong SHAPE of defect.
+
+**What the defect actually is, measured.** The grid is 0.25 and no pad edge
+sits on it, so a route edge cannot land flush with a pad -- only partway
+across:
+
+    phase_gen pad   259.695..260.015   route left edge 259.850   ledge 0.155
+    input_sw  pad   238.620..239.000   route left edge 238.850   ledge 0.230
+
+The uncovered strip of pad dead-ends under the 0.30 minimum width. Same net,
+same layer, and they MUST merge -- the overlap is the connection, and every
+connectivity gate passes throughout. Only the merged polygon's shape is
+wrong, so the repair is to land FLUSH: extend the route to the pad's edge
+wherever its own edge falls strictly inside the pad.
+
+**A NO-OP IS INDISTINGUISHABLE FROM A FIX THAT DID NOT HELP**, and that cost
+three runs here, in three costumes:
+
+| attempt | what it really was |
+|---|---|
+| close at 0.05 | too small to reach a 0.26 notch; fills 0.10 |
+| per-net port close | a close aimed at a step rather than a notch |
+| flush extension | never executed: read `sh.box` on a merged POLYGON, got None |
+
+All three returned EXACTLY the count of a run without them, which reads as
+"the fix did not help" and was twice "the fix did not run". The third is the
+sharpest: the close replaces the route cell's boxes with merged polygons, so
+a later loop over `sh.box` silently skips every shape -- an ordering
+dependency between two repairs, invisible in the output.
+
+So a repair prints what it did (`flush landings on met3: N`). This is the
+file's own rule about measurements applied to FIXES: if a change cannot
+report that it fired, a zero effect and a zero execution look the same.
 
 Safe only while every net pair is further apart than the close diameter --
 and LVS is what proves it did not bridge, never the argument that it cannot.
