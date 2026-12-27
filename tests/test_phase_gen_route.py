@@ -91,29 +91,35 @@ def test_a_port_gets_a_lane_however_short_it_is() -> None:
     """A terminal is global because it must reach a port, not because
     it is far.
 
-    **This rule is inert today and the test says so rather than
-    pretending otherwise.** The closest port spans two gate columns and
-    `LOCAL_REACH` is one, so the reach test alone would already make
-    every port global -- the first version of this test asserted that
-    some port was short enough to need the rule, and that assertion was
-    false. A rule nothing exercises is a rule nobody knows is broken.
-
-    So it is exercised deliberately, at a reach wide enough to swallow
-    the whole block: everything becomes local **except** exactly the
-    five signal ports. That is the rule doing its work, visible, and it
-    fails if the rule is ever dropped -- which matters because a port
-    joined in place has nowhere to be labelled, and that extracts as a
-    correct circuit which cannot be instantiated.
+    **The rule is live now, and the test says which ports it governs.**
+    Ports used to span at least two gate columns, so the reach test
+    alone made every port global and the rule was inert. The forced-input
+    mode's `force_en` port and the generator's re-order brought three
+    ports (`phi_top`, `force_en`, `phi_bot_n`) to one column, which is
+    `LOCAL_REACH`: by distance alone they would be joined in place, and
+    only the port rule keeps them global. A rule that does work nobody
+    can see is the thing this test exists to show, so it asserts the
+    live set directly, and keeps the wider-reach check below as the
+    control that the rule is what keeps the rest global.
     """
     lines = body()
     ports = set(analog.generator_terminals()) - phase_gen_place.RAILS
     reaches = phase_gen_route.spread(lines, order())
+    by_reach_alone = {
+        net for net, columns in reaches.items() if columns <= phase_gen_route.LOCAL_REACH
+    }
+    live = by_reach_alone & ports
 
     assert ports <= set(phase_gen_route.classify(lines, order(), ports)["global"])
-    assert min(reaches[port] for port in ports) > phase_gen_route.LOCAL_REACH, (
-        "a port is now short enough for the reach test to call it local, so "
-        "the port rule has stopped being inert -- which is fine, but this "
-        "test's reasoning above is then stale"
+    assert live, (
+        "no port is short enough for the reach test to call it local, so the "
+        "port rule is inert again and this test's reasoning above is stale"
+    )
+    assert live <= set(phase_gen_route.classify(lines, order(), ports)["global"]), (
+        f"ports {sorted(live)} are local by reach and the port rule did not keep them global"
+    )
+    assert live == {"phi_top", "force_en", "phi_bot_n"}, (
+        f"the ports the rule governs are now {sorted(live)}; update the docstring"
     )
 
     swallowed = phase_gen_route.classify(lines, order(), ports, reach=len(order()) + 1)

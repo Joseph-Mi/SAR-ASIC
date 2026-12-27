@@ -73,11 +73,12 @@ def classify(devices, order, ports=(), reach: int = LOCAL_REACH) -> dict:
     on a bench's settings, and the netlist it draws would stop being
     the netlist they measure.
 
-    At today's reach that rule changes nothing: the closest port spans
-    two columns and the reach is one, so every port is already global
-    on distance alone. It is kept because it is free and because the
-    failure it prevents is silent, and its test exercises it at a wider
-    reach rather than asserting an effect it does not have at this one.
+    At today's reach the rule is live for three ports: `phi_top`,
+    `force_en` and `phi_bot_n` span one column, which is `LOCAL_REACH`,
+    so distance alone would join them in place and only this rule keeps
+    them global. The other ports span more and are global on distance.
+    Its test asserts that set directly, and exercises the rule at a wider
+    reach as well.
     """
     ports = set(ports) - phase_gen_place.RAILS
     reaches = spread(devices, order)

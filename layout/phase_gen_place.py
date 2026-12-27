@@ -15,19 +15,24 @@ non-rail net, the distance between the leftmost and rightmost gate
 carrying it, in gate pitches. A net joining neighbours costs 1; one
 spanning the block costs 25.
 
-**Signal order is not what the measurement picks, and the way it lost is
-worth more than the order is.** The obvious heuristic -- walk out from
-`sample` so a gate sits beside the gate it listens to -- is the *worst*
-of the candidates. An anneal over the same objective beats the netlist's
-own order by 2.58x and it beats signal order by 2.62x.
+**Signal order is not what the measurement picks.** The obvious heuristic
+-- walk out from `sample` so a gate sits beside the gate it listens to --
+loses to the anneal, which is the reason the order is searched rather than
+walked. Measured in micrometres (`span_of`, the wire's own unit) at the
+committed generator, the anneal scores 178.0 against 364.0 for the netlist's
+order, 339.0 for signal order and 329.0 for a plain alphabetical sort: a
+factor of at least 1.85x over every control. The anneal starts from the
+alphabetical order, so its 1.85x is an improvement over its own start, not
+over a strawman.
 
-**And the objective's unit reversed the ranking.** Scored in gate
-pitches, the netlist's order looked best of the three at 108 against
-signal order's 136. Scored in micrometres it is the worst at 974.8
-against 766.5 for a plain alphabetical sort. A pitch metric calls a 64 um
-buffer and a 0.42 um detector leg one unit each, and this block spans
-150x in width, so the two scores are not the same measurement taken
-differently -- they are measurements of different blocks. The
+**The ranking of the controls is not stable, and the test pins it rather
+than the prose.** Before the forced-input mode added `force_en`, signal
+order was the worst of the candidates in micrometres, at 974.8 against
+766.5 for alphabetical. The generator's gate set and net adjacency have
+since changed, and the netlist's order is now the worst control. Scored in gate
+pitches the ranking differs again: a pitch metric calls a 64 um buffer and
+a 0.42 um detector leg one unit each, and this block spans 150x in width, so
+pitch and micrometre scores are measurements of different blocks. The
 micrometre one is the one wire is billed in.
 
 So the order is annealed, deterministically, and the three candidates it

@@ -1,7 +1,8 @@
 """The gate's own poly RC, against the margins it could threaten."""
 
-import gate_rc
 import pytest
+
+import gate_rc
 
 #: The smallest phase-ordering margin on record (DD-18, after the forced-input
 #: glue took it from 92.5 ps). This is what a gate's own RC has to be small
