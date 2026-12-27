@@ -2076,32 +2076,98 @@ def main():
     #: than its diameter, and `_clearance` now holds every pair at 0.405 um
     #: or more against this 0.10. LVS is what proves it rather than this
     #: sentence: a bridge would show as a short, and the gate reports them.
-    #: THE PORT LEDGE IS LEFT UNFIXED, DELIBERATELY. Three attempts, each
-    #: DRC-perfect and each with 2 shorts, and the trade is not worth it:
-    #: one sub-minimum-width sliver against seven bit lines welded together.
+    #: THE PORT LEDGE: A RIGHT ANGLE AT THE CORNER, BOUNDED, AND CHECKED.
     #:
-    #: The defect: the grid is 0.25 and no pad edge sits on it, so a route
-    #: edge lands PARTWAY ACROSS a pad (259.695..260.015, edge at 259.850)
-    #: and the uncovered strip is under the 0.30 minimum width.
+    #: The grid is 0.25 and no pad edge sits on it, so a route edge lands
+    #: PARTWAY ACROSS a pad -- 259.695..260.015 with the edge at 259.850 --
+    #: and the uncovered strip of pad is under the 0.30 minimum width.
     #:
-    #: Why every repair shorted. A fill that makes the union flush has to
-    #: run from the pad's edge to the ROUTE SHAPE'S far end, and that shape
-    #: is a trunk tens of micrometres long -- so the fill is a bar, not a
-    #: patch: 52 um in the first version, 47 and 182 um in the "corner"
-    #: version that was supposed to be bounded. Measured against the clean
-    #: artifact, 80 um2 then 142 um2 of added metal where a corner needs
-    #: 0.126. The bars crossed the ends of b0..b9, which the router had
-    #: deliberately stopped short of the trunk.
+    #: Three earlier repairs each went DRC-perfect with 2 shorts, and all
+    #: three made the same mistake: they ran the fill to the ROUTE SHAPE'S
+    #: far end. That shape is a trunk tens of micrometres long, so the fill
+    #: came out a bar -- 52 um, then 47, then 182 -- lying across the ends
+    #: of b0..b9, which the router had deliberately stopped short of the
+    #: trunk. Measured against the clean artifact: 80 then 142 um2 of added
+    #: metal where a corner wants 0.126.
     #:
-    #: AND DRC CALLED ALL THREE PERFECT -- COUNT 0 on five decks -- because
-    #: a bar lying across ten lines merges into one legal polygon. Only LVS
-    #: dissented. A short is not a DRC error, and chasing a DRC number is
-    #: exactly when that is easiest to forget.
+    #: So the fill is bounded by `LEDGE_FILL` -- one minimum width past the
+    #: pad's own face, never the route's extent -- which is a right angle
+    #: at the corner and nothing more.
     #:
-    #: The fix this wants is at ROUTING time, not after: land the final
-    #: segment on the pad's own edges, where the shape is the stub and its
-    #: extent is bounded by construction. Post hoc, the net's shapes have
-    #: been merged and a stub cannot be told from a trunk.
+    #: AND EVERY CANDIDATE IS COLLISION-CHECKED before it is drawn, against
+    #: every other net's metal grown by this layer's spacing. All three
+    #: earlier versions inserted blind; none of them tested anything. A bar
+    #: is now refused rather than drawn, so the worst case is that a sliver
+    #: survives -- which is the trade this file already takes.
+    #:
+    #: It runs BEFORE the close: the close turns these boxes into merged
+    #: polygons and `sh.box` is None for a polygon, which silently skipped
+    #: every shape once and reported the count of a run without it.
+    LEDGE_FILL = max(sky130.METAL3_WIDTH_MIN, sky130.METAL4_WIDTH_MIN)
+    lname_of = {v: k for k, v in LAYER_SPEC.items()}
+    for al, (spec, clear, _) in enumerate(LAYERS):
+        if spec not in (sky130.METAL3_GDS, sky130.METAL4_GDS):
+            continue
+        lname = lname_of.get(spec)
+        blk = next(c for c in layout.top_cells() if c.cell_index() != routes.cell_index())
+        every = db.Region(blk.begin_shapes_rec(layout.layer(*spec)))
+        every.insert(db.Region(routes.shapes(lay[al])))
+        every = every.merged()
+        fired = refused = 0
+        for nm, items in drawn_by_net.items():
+            pads = []
+            for port in by_net.get(nm, ()):
+                if port.block not in PLACE:
+                    continue
+                ox, oy = PLACE[port.block]
+                for rx0, ry0, rx1, ry1 in SHAPES(port).get(lname, ()) or ():
+                    pads.append((rx0 + ox, ry0 + oy, rx1 + ox, ry1 + oy))
+            if not pads:
+                continue
+            mine = db.Region()
+            for q in pads:
+                mine.insert(db.DBox(*q).to_itype(dbu))
+            for ai, shp in items:
+                if ai == al:
+                    mine.insert(shp if isinstance(shp, db.Box) else shp.bbox())
+            others = (every - mine.merged()).merged()
+            for ai, shp in items:
+                if ai != al:
+                    continue
+                b = shp if isinstance(shp, db.Box) else shp.bbox()
+                r = (b.left * dbu, b.bottom * dbu, b.right * dbu, b.top * dbu)
+                for q in pads:
+                    if r[0] >= q[2] or r[2] <= q[0] or r[1] >= q[3] or r[3] <= q[1]:
+                        continue
+                    cs = []
+                    # A route edge inside the pad horizontally: square off
+                    # above and below the pad's own face, one width deep.
+                    for edge, lo, hi in ((r[0], q[0], r[0]), (r[2], r[2], q[2])):
+                        if not q[0] < edge < q[2] or hi - lo <= 0:
+                            continue
+                        if r[3] > q[3]:
+                            cs.append((lo, q[3], hi, min(r[3], q[3] + LEDGE_FILL)))
+                        if r[1] < q[1]:
+                            cs.append((lo, max(r[1], q[1] - LEDGE_FILL), hi, q[1]))
+                    for edge, lo, hi in ((r[1], q[1], r[1]), (r[3], r[3], q[3])):
+                        if not q[1] < edge < q[3] or hi - lo <= 0:
+                            continue
+                        if r[2] > q[2]:
+                            cs.append((q[2], lo, min(r[2], q[2] + LEDGE_FILL), hi))
+                        if r[0] < q[0]:
+                            cs.append((max(r[0], q[0] - LEDGE_FILL), lo, q[0], hi))
+                    for c in cs:
+                        if c[2] - c[0] <= 0 or c[3] - c[1] <= 0:
+                            continue
+                        cand = db.Region(db.DBox(*c).to_itype(dbu))
+                        if not (cand.sized(int(clear / dbu)) & others).is_empty():
+                            refused += 1
+                            continue
+                        routes.shapes(lay[al]).insert(db.DBox(*c).to_itype(dbu))
+                        fired += 1
+        # SAY WHAT IT DID. A no-op and a fix that did not help read the
+        # same in a DRC count, and that cost three runs here.
+        print(f"    ledge corners on {lname}: {fired} drawn, {refused} refused", flush=True)
 
     #: THE CLOSE IS SIZED BY THE RULE IT HAS TO SATISFY, PER LAYER.
     #:
