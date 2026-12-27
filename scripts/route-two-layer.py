@@ -221,13 +221,22 @@ def rasterise(layout, nx, ny):
     out = []
     for spec, keep, _ in LAYERS:
         region = db.Region(tops[0].begin_shapes_rec(layout.layer(*spec)))
-        # Grow by half the WIRE as well as the spacing. The obstacle map
-        # marks cell centres, and a 1 um wire centred on a free cell still
-        # reaches 0.5 um into its neighbour -- so a route could sit one grid
-        # step from existing metal and be 0.5 um from it in fact. That is the
-        # remaining 28 m3.2/m4.2 violations, scattered wherever a route
-        # passes a block's own metal, and it is why clearing the isolated
-        # landing pads moved the count by one.
+        # Grown by half the WIRE, not by `PAD_HALF`, and that is a
+        # measured choice rather than the obvious one.
+        #
+        # The widest object drawn here IS the pad, 0.245 against the
+        # wire's 0.150, and 32 of 40 violations were route-against-block
+        # metal -- so growing by the pad looks like the fix and was
+        # measured at **13 nets whole and 52 violations against 13 and
+        # 38**. Worse.
+        #
+        # Because an obstacle controls REACHABILITY where a price only
+        # discourages: widening obstacles does not move a route politely
+        # aside, it seals the escape channel and forces a worse path that
+        # then collides with something else. A price can be overpaid; a
+        # wall cannot be passed. So `CONTEST` is sized off the pad (where
+        # over-charging is free) and this is sized off the wire (where it
+        # is not), and the two are deliberately different.
         clear = keep + WIRE / 2
         grown = (region.sized(int(clear / dbu)) + capm_keep).merged()
         blocked = bytearray(nx * ny)

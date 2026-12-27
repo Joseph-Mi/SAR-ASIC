@@ -124,3 +124,48 @@ Each of these produced a confident wrong number. The repository's own rule --
 * The simulated-annealing gate order loses to plain netlist order on the
   glue by **1.65x** (376.10 um against 620.89). Parameters tuned on 26 gates
   miss at twice that. Second block where this happened.
+
+---
+
+## 5. Router parameters, four changes that did not beat 38
+
+The best measured state is **13 of 16 nets whole at 38 violations**. Four
+parameter changes were measured against it and none won. Recorded because
+each looked correct when proposed, and two were derived from a diagnosis that
+was itself right.
+
+| change | whole | DRC | why it lost |
+|---|---|---|---|
+| contention radius sized off the wire (1 cell) | 11 | 118 | the router draws pads, not bare wires |
+| obstacle growth sized off the pad | 13 | 52 | an obstacle seals a channel; a price only discourages |
+| forbid cell sharing on the final rounds | 12 | 144 | cost two nets, fixed nothing |
+| alternate escape layers through the stack | 13 | 187 | moved congestion; `m4.2` 67 -> 124 |
+
+**The asymmetry is the reusable part.** `CONTEST` (route against route) is
+sized off the **pad**, because over-charging a price is nearly free -- a route
+pays more and still gets through. `clear` (route against obstacle) is sized
+off the **wire**, because an over-grown obstacle is a wall: it removes the
+escape channel entirely and the detour collides with something else. Sizing
+both off the same dimension is wrong whichever dimension is chosen.
+
+**And the diagnosis that produced two of these was correct.** Classifying
+every violation by which shapes sit at it gives 32 route-against-block, 3
+route-against-route, 4 unattributable (the blocks are clean alone and clean
+placed together unrouted, so those are probe artefacts). That is a true
+statement about where the violations are, and *neither* repair derived from
+it worked. A correct diagnosis does not imply the obvious remedy.
+
+### What this means for where to spend effort
+
+The remaining violations are not a search problem and not a block problem.
+Two structural items are known-good and neither has been done:
+
+* **The digital crossing has no room.** The band between the DAC switches and
+  the macro is **1.905 um** at a 70 um digital half, and a met4 wire plus
+  clearance is about 0.9 um, so the sixteen boundary nets cannot physically
+  cross it. At 65 um it is 6.905 um. `h65` is already hardened and verified
+  clean -- all 72 steps, Magic DRC 0, KLayout DRC 0, LVS circuits match.
+* **The glue must be distributed, not placed.** No digital split rescues a
+  monolith: 99.0% of the strip at 65 um, 96.6% at 61. DD-13 already puts
+  `dac_b` buffers at the array edge, and the glue is ten identical per-bit
+  slices feeding exactly those drivers.
