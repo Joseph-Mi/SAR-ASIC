@@ -261,6 +261,7 @@ def main() -> int:
     # `vs` ends on a metal4 lane, so that is where it is labelled; `vs`
     # is the metal2 spine and is labelled on it.
     import analog
+    import port_fan
 
     met4 = (sky130.METAL4_PIN_GDS, sky130.METAL4_LABEL_GDS)
     half = input_switch_route.BUS_WIDTH / 2
@@ -269,12 +270,15 @@ def main() -> int:
         net: input_switch_route.grown_span(min(climbs[net]) - half, max(climbs[net]) + half)
         for net in sorted(climbs, key=lanes.get)
     }
-    # Inside the block's present edges, so no extension can grow it.
+    # A landing inside the block's present edges, so nothing can grow it.
+    landing = port_fan.landing(sky130.METAL4_MIN_AREA)
     (x0, _), (x1, _) = written.get_bounding_box()
-    at = input_switch_route.fan_ports(
+    at = port_fan.fan(
         spans,
         {net: min(xs) for net, xs in climbs.items()},
-        (x0 + half, x1 - half),
+        (x0 + landing / 2, x1 - landing / 2),
+        half,
+        landing / 2 + sky130.METAL4_SPACING,
     )
     added = 0.0
     for net, x in at.items():

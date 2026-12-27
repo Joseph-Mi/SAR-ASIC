@@ -36,12 +36,11 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / p) for p in ("tech", "reference", "model", "sim", "layout")]
 
-import glue_route  # noqa: E402
-
 import analog  # noqa: E402
 import comparator_layout  # noqa: E402
 import devices  # noqa: E402
 import glue_place  # noqa: E402
+import glue_route  # noqa: E402
 import input_switch_route  # noqa: E402
 import rings  # noqa: E402
 import sky130  # noqa: E402
