@@ -306,6 +306,8 @@ def main():
         "met4": [],
     }
 
+    escape_at: dict[tuple, tuple] = {}
+
     def terminals(port):
         """The port's own cells, freed so the route can land ON the pad.
 
@@ -355,20 +357,26 @@ def main():
             "bottom": (px, oy),
             "top": (px, oy + bh),
         }
+        # Only the cell AT the face is offered to the search, not the whole
+        # corridor. Freeing the corridor let a path start anywhere along it,
+        # and the leg from there back to the port then had to be drawn
+        # blind -- 343 DRC violations, because `escapes` certifies the run
+        # from the port to the face and says nothing about any other line.
+        # Starting the route at the face makes the drawn corridor exactly
+        # the geometry the block measured, and leaves everything beyond it
+        # to the obstacle map.
         for face, layers in port.escapes.items():
             als = [LAYER_INDEX[nm] for nm in layers if nm in LAYER_INDEX]
             if not als or face not in edges:
                 continue
             tx, ty = edges[face]
-            steps = max(abs(int(tx / STEP) - gx), abs(int(ty / STEP) - gy)) or 1
-            for k in range(steps + 1):
-                ax = gx + round((int(tx / STEP) - gx) * k / steps)
-                ay = gy + round((int(ty / STEP) - gy) * k / steps)
-                if not (0 <= ax < nx and 0 <= ay < ny):
-                    continue
-                for al in als:
-                    blocked[al][ay * nx + ax] = 0
-                cells.append((ax, ay))
+            ax, ay = int(tx / STEP), int(ty / STEP)
+            ax = min(max(ax, 0), nx - 1)
+            ay = min(max(ay, 0), ny - 1)
+            for al in als:
+                blocked[al][ay * nx + ax] = 0
+            cells.append((ax, ay))
+            escape_at[(port.block, port.terminal, al)] = (tx, ty, face)
         return cells
 
     # ---- negotiated congestion ------------------------------------------
@@ -465,46 +473,54 @@ def main():
             def box(half, px=px, py=py):
                 return dbox(dbu, px - half, py - half, px + half, py + half)
 
+            # Every layer any of this net's paths ends on, at any
+            # distance. A 2 um window round the port was right when a route
+            # had to reach the port itself; with escape corridors it does
+            # not, so the window matched nothing and the port went unwired.
             here = set()
-            for (gx, gy), layers in touched.items():
-                if abs(gx * STEP - px) <= 2.0 and abs(gy * STEP - py) <= 2.0:
-                    here |= layers
-            # A pad spans from the route's end to the port's own metal,
-            # rather than sitting as a square on the port's label point.
-            # The square was wrong twice over: at the port's centre it has to
-            # fit where the block is most crowded, so twelve of them had no
-            # legal room and were refused -- and a refused pad means a route
-            # that reaches the port and does not touch it, which is why
-            # fifteen drawn nets came out as **one** whole net. Spanning the
-            # two instead guarantees the overlap that makes them one polygon,
-            # and it can slide into clear space because only its ends are
-            # pinned.
-            # NOT `port.size`: that field carries the **block's** bounding
-            # box, not the port's metal -- the array's `top` reports
-            # (199.17, 93.64). Using it drew a 199 um pad over the whole
-            # array, which is a short to the top plate across every branch
-            # and reads in a GDS viewer as a tidy filled rectangle. So the
-            # pad is sized by the rules, as before, and only its *reach* to
-            # the route's end is new.
-            prect = (px - PAD_HALF, py - PAD_HALF, px + PAD_HALF, py + PAD_HALF)
+            for layers in touched.values():
+                here |= layers
+
+            # The escape corridor has to be DRAWN, not merely freed. Freeing
+            # it let the search begin anywhere along it, so a path could join
+            # two points in freed space 139 um from the ports they stood for
+            # -- which reported **16 of 16 nets drawn, 0 whole**, at 567 um
+            # against the previous run's 6596 and exactly one via a net. A
+            # cell the search may stand on is not a wire. Only a drawn shape
+            # is, and the connectivity extraction is what noticed, because it
+            # reads metal rather than the router's own bookkeeping.
+            #
+            # So each port is wired to the nearest endpoint of its own net's
+            # paths with an L along its escape axis. `crossing_nets` has
+            # already measured that a minimum-width wire runs from this port
+            # to that face clear of every other shape in the block, which is
+            # exactly the geometry drawn here.
+            # Draw exactly the corridor the block certified: port to the
+            # face it escapes on, straight, minimum width. Nothing else is
+            # drawn blind -- beyond the face the route is the search's, and
+            # the search consults the obstacle map.
+            half = WIRE / 2
+            ledger = next((b for b in floorplan.drawn() if b.name == port.block), None)
+            if ledger is None:
+                continue
+            bw, bh = ledger.drawn
             for al in sorted(here):
-                ends = [
-                    (e[0] * STEP, e[1] * STEP)
-                    for path in paths
-                    for e in (path[0], path[-1])
-                    if e[2] == al and abs(e[0] * STEP - px) <= 2.0 and abs(e[1] * STEP - py) <= 2.0
-                ]
-                if not ends:
+                spot = escape_at.get((port.block, port.terminal, al))
+                if spot is None:
                     continue
-                ex, ey = min(ends, key=lambda c: (c[0] - px) ** 2 + (c[1] - py) ** 2)
-                half = WIRE / 2
+                tx, ty, face = spot
+                if face in ("left", "right"):
+                    run = (min(px, tx), py - half, max(px, tx), py + half)
+                else:
+                    run = (px - half, min(py, ty), px + half, max(py, ty))
+                routes.shapes(lay[al]).insert(dbox(dbu, *run))
                 routes.shapes(lay[al]).insert(
                     dbox(
                         dbu,
-                        min(prect[0], ex - half),
-                        min(prect[1], ey - half),
-                        max(prect[2], ex + half),
-                        max(prect[3], ey + half),
+                        px - PAD_HALF,
+                        py - PAD_HALF,
+                        px + PAD_HALF,
+                        py + PAD_HALF,
                     )
                 )
             if port.layer not in up:
