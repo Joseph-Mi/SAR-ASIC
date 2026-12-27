@@ -235,6 +235,10 @@ def _array_box():
 
 
 ARRAY_BOX = _array_box()
+#: The array's own floating top plate. DD-13's keep-out does not apply to
+#: it, because that rule is about what may sit NEAR this node, not about
+#: the node reaching its own comparator.
+TOP_PLATE_NET = "top"
 SETTLED = (
     *(f"b{i}" for i in range(10)),
     "bd",
@@ -661,6 +665,87 @@ def search(
             if dist.get(nxt, 1e30) > d + step:
                 dist[nxt] = d + step
                 heapq.heappush(heap, (d + step + hcost(nxt), d + step, nxt, key))
+    if os.environ.get("ROUTE_FLOOD"):
+        # Ask ONE seeded cell why each of its neighbours was refused. A
+        # search that expands exactly its seed count has been refused at
+        # every step, and the aggregate cannot say by which test.
+        # Tally the BOUNDARY: every refusal at a cell that has a neighbour
+        # outside the expanded set. The interior tells you nothing -- its
+        # neighbours are seeds, already at distance zero.
+        tally: dict[str, int] = {}
+        for k in prev:
+            gx, gy, layer = k
+            dxl, dyl = LAYERS[layer][2]
+            for (ax, ay, al), tag in (
+                ((gx + dxl, gy + dyl, layer), "same"),
+                ((gx - dxl, gy - dyl, layer), "same"),
+                ((gx + dyl, gy + dxl, layer), "same"),
+                ((gx - dyl, gy - dxl, layer), "same"),
+                *[((gx, gy, layer + dd), "via") for dd in (-1, 1) if 0 <= layer + dd < len(LAYERS)],
+            ):
+                if (ax, ay, al) in prev or not (0 <= ax < nx and 0 <= ay < ny):
+                    continue
+                if blocked[al][ay * nx + ax]:
+                    key = f"{tag}:blocked"
+                elif al != layer and blocked[layer][ay * nx + ax]:
+                    key = "via:ownlayer"
+                elif (
+                    al != layer
+                    and via_blocked is not None
+                    and (via_blocked[al][ay * nx + ax] or via_blocked[layer][ay * nx + ax])
+                ):
+                    key = "via:pad"
+                elif taken is not None and taken[al][ay * nx + ax]:
+                    key = f"{tag}:taken"
+                else:
+                    key = f"{tag}:FREE-NOT-PUSHED"
+                tally[key] = tally.get(key, 0) + 1
+        print(f"    boundary refusals: {dict(sorted(tally.items()))}", flush=True)
+        probe = sorted(k for k in prev)[len(prev) // 2] if prev else None
+        if probe is not None:
+            gx, gy, layer = probe
+            dxl, dyl = LAYERS[layer][2]
+            cand = [
+                ((gx + dxl, gy + dyl, layer), "fwd"),
+                ((gx - dxl, gy - dyl, layer), "back"),
+                ((gx + dyl, gy + dxl, layer), "perp+"),
+                ((gx - dyl, gy - dxl, layer), "perp-"),
+                *[
+                    ((gx, gy, layer + dd), f"via{layer + dd}")
+                    for dd in (-1, 1)
+                    if 0 <= layer + dd < len(LAYERS)
+                ],
+            ]
+            bits = []
+            for (ax, ay, al), tag in cand:
+                if not (0 <= ax < nx and 0 <= ay < ny):
+                    bits.append(f"{tag}=edge")
+                elif blocked[al][ay * nx + ax]:
+                    bits.append(f"{tag}=BLOCKED")
+                elif al != layer and blocked[layer][ay * nx + ax]:
+                    bits.append(f"{tag}=viaown")
+                elif (
+                    al != layer
+                    and via_blocked is not None
+                    and (via_blocked[al][ay * nx + ax] or via_blocked[layer][ay * nx + ax])
+                ):
+                    bits.append(f"{tag}=viapad")
+                elif taken is not None and taken[al][ay * nx + ax]:
+                    bits.append(f"{tag}=taken")
+                else:
+                    bits.append(f"{tag}=FREE")
+            print(f"    probe {probe}: " + " ".join(bits), flush=True)
+        xs = [k[0] for k in prev] or [0]
+        ys = [k[1] for k in prev] or [0]
+        print(
+            f"    search expanded {len(prev)} cells,"
+            f" x {min(xs) * STEP:.1f}..{max(xs) * STEP:.1f}"
+            f" y {min(ys) * STEP:.1f}..{max(ys) * STEP:.1f}"
+            f" layers {sorted({k[2] for k in prev})}"
+            f" | goal_on {len(goal_on)} goal_any {len(goal_any)}"
+            f" | overlap {len([k for k in prev if k in goal_on])}",
+            flush=True,
+        )
     return None
 
 
@@ -755,13 +840,6 @@ def main():
         free = nx * ny - sum(blocked[i])
         name = {v: k for k, v in LAYER_INDEX.items()}.get(i, f"layer{i}")
         print(f"  {name}: {100 * free / (nx * ny):.1f}% free")
-
-    x0, y0, x1, y1 = ARRAY_BOX
-    array = {
-        (gx, gy)
-        for gx in range(int(x0 / STEP), int(x1 / STEP) + 1)
-        for gy in range(int(y0 / STEP), int(y1 / STEP) + 1)
-    }
 
     by_net = {}
     for block in floorplan.drawn():
@@ -990,7 +1068,16 @@ def main():
     # then pricing the overlap is what lets an early net be pushed aside by a
     # later one that has nowhere else to go.
     jobs = []
+    #: Route only these nets, comma separated. An instrument, not a knob:
+    #: a refusal reported as "no path" cannot say whether a wall is other
+    #: nets or the blocks themselves, and those have different fixes --
+    #: ordering and pressure for the first, placement for the second. Routing
+    #: one net on an otherwise empty tile separates them in one run, because
+    #: whatever blocks it then is geometry by construction.
+    only = {n for n in os.environ.get("ROUTE_ONLY", "").split(",") if n}
     for name in SETTLED:
+        if only and name not in only:
+            continue
         ports = [p for p in by_net.get(name, []) if p.block in PLACE]
         if len(ports) >= 2:
             jobs.append((name, ports))
@@ -1150,6 +1237,7 @@ def main():
     per_net = {}
     for name, ports in jobs:
         own_region = {layer: db.Region() for layer in LAYER_INDEX}
+        own_cells: dict[str, list] = {}
         for port in ports:
             ox, oy = PLACE[port.block]
             for lname, rects in SHAPES(port).items():
@@ -1159,9 +1247,40 @@ def main():
                     own_region[lname].insert(
                         db.DBox(r[0] + ox, r[1] + oy, r[2] + ox, r[3] + oy).to_itype(dbu)
                     )
+                    own_cells.setdefault(lname, []).append(
+                        (
+                            math.floor((r[0] + ox) / STEP),
+                            math.floor((r[1] + oy) / STEP),
+                            math.ceil((r[2] + ox) / STEP),
+                            math.ceil((r[3] + oy) / STEP),
+                        )
+                    )
         maps = rasterise(layout, nx, ny, {k: v.merged() for k, v in own_region.items()})
+        # DD-13 keeps OTHER nets off the array. It cannot keep the top
+        # plate off the array: the plate's own met4 comb runs across it by
+        # construction, so banning those cells for `top` blocked the very
+        # metal `top` has to land on -- and with the seeding now requiring
+        # an unblocked cell, that net had nowhere to start. It was the one
+        # net still open, and it was open because the rule meant to protect
+        # it was being applied against it.
+        # DD-13 IS A RULE ABOUT FOREIGN NETS, and the top plate is not one.
+        # Keeping other nets off the array protects the floating node every
+        # decision is taken from; applied to that node's own net it protects
+        # it from itself, and what it actually did was seal it in. Measured:
+        # the search expanded exactly its 30313 seeded cells, all on met4,
+        # and took not one step -- the array's comb spans x 4.0..186.0 and
+        # the plates span x 1.2..190.7, so every neighbour was banned and so
+        # was the via down. Metal carrying `top` over the array couples to
+        # the top plate, which IS `top`, which is what the comb does already.
+        net_plates = set() if name == TOP_PLATE_NET else plate_cells
+        mine = set()
+        for layer in ("met3", "met4"):
+            for gx0, gy0, gx1, gy1 in own_cells.get(layer, ()):
+                for gx in range(gx0, gx1 + 1):
+                    for gy in range(gy0, gy1 + 1):
+                        mine.add((gx, gy))
         for al in (LAYER_INDEX["met3"], LAYER_INDEX["met4"]):
-            for gx, gy in plate_cells:
+            for gx, gy in net_plates - mine:
                 if 0 <= gx < nx and 0 <= gy < ny:
                     maps[0][al][gy * nx + gx] = 1
         per_net[name] = maps
@@ -1325,7 +1444,25 @@ def main():
                     continue
                 for cell in terminals(prt):
                     own.add((cell[0], cell[1]))
-            banned = array - own
+            # EMPTY, and the per-layer plate ban in the net's own obstacle
+            # map is what enforces DD-13 now.
+            #
+            # This was `array - own`: the whole array FOOTPRINT, tested as
+            # `(ax, ay) in banned` with no layer, so one banned position
+            # walled off all four metals at once. Two things wrong with it.
+            # It banned the array's BOX where DD-13 bans its PLATES -- the
+            # box also holds the ring, the trunks and the channels the array
+            # was drawn to leave -- and it banned met1 and met2, which run
+            # UNDER the met3 bottom plate that shields them and are the one
+            # place DD-13 has no quarrel with.
+            #
+            # What it cost: `top` was sealed inside its own comb. The search
+            # expanded exactly its 30313 seeded cells, all met4, and took no
+            # step -- 31044 boundary neighbours free on their own layer and
+            # every one of them refused here, on a test the per-neighbour
+            # diagnostic did not model either, which is why this took three
+            # wrong diagnoses (placement, vias, the plate ban) to find.
+            banned = set()
             anchor = terminals(ports[0])
             # Every cell of every port OF THIS NET, passable for this net's
             # searches alone. The net's own metal is not an obstacle to it,
@@ -1362,7 +1499,80 @@ def main():
                     present if hard else None,
                 )
                 if path is None:
-                    ok, why = False, f"no path to {other.block}"
+                    # A SEARCH THAT REFUSES MUST SAY WHETHER IT HAD ANYWHERE
+                    # TO STAND. "No path" conflates three different states:
+                    # no start cell, no goal cell, and a genuine wall between
+                    # two populated sets. Only the third is about congestion;
+                    # the first two mean the GRAPH is wrong, and A* being
+                    # complete is what makes that inference sound. Reported
+                    # as one string, they are indistinguishable -- and two
+                    # wrong repairs were attempted here before it was asked
+                    # which of the three this was.
+                    bl = per_net[name][0]
+                    free = sum(
+                        1 for c in anchor if not bl[c[2]][c[1] * nx + c[0]] and c not in banned
+                    )
+                    gfree = sum(
+                        1 for c in goal if not bl[c[2]][c[1] * nx + c[0]] and c not in banned
+                    )
+                    if os.environ.get("ROUTE_FLOOD"):
+                        # Flood from the goal through the SAME graph the
+                        # search uses, and report the box it fills. Where a
+                        # flood stops is where the wall is -- which a refusal
+                        # cannot say and a reader cannot guess.
+                        vb = per_net[name][1]
+                        seen, stack = set(goal), list(goal)
+                        while stack:
+                            c = stack.pop()
+                            gx, gy, layer = c
+                            dxl, dyl = LAYERS[layer][2]
+                            nbs = [
+                                (gx + dxl, gy + dyl, layer),
+                                (gx - dxl, gy - dyl, layer),
+                                (gx + dyl, gy + dxl, layer),
+                                (gx - dyl, gy - dxl, layer),
+                                *[
+                                    (gx, gy, layer + d)
+                                    for d in (-1, 1)
+                                    if 0 <= layer + d < len(LAYERS)
+                                    and not (
+                                        vb is not None and vb[min(layer, layer + d)][gy * nx + gx]
+                                    )
+                                ],
+                            ]
+                            for nb in nbs:
+                                if not (0 <= nb[0] < nx and 0 <= nb[1] < ny):
+                                    continue
+                                if nb in seen or nb in banned:
+                                    continue
+                                if bl[nb[2]][nb[1] * nx + nb[0]]:
+                                    continue
+                                seen.add(nb)
+                                stack.append(nb)
+                        hit = [c for c in anchor if c in seen]
+                        print(
+                            f"    anchor in flood: {len(hit)}/{len(anchor)}"
+                            f"  goal layers {sorted({g[2] for g in goal})}"
+                            f"  anchor layers {sorted({a[2] for a in anchor})}",
+                            flush=True,
+                        )
+                        xs = [c[0] for c in seen]
+                        ys = [c[1] for c in seen]
+                        print(
+                            f"    flood from goal: {len(seen)} cells,"
+                            f" x {min(xs) * STEP:.1f}..{max(xs) * STEP:.1f}"
+                            f" y {min(ys) * STEP:.1f}..{max(ys) * STEP:.1f}"
+                            f" layers {sorted({c[2] for c in seen})}",
+                            flush=True,
+                        )
+                    ok, why = (
+                        False,
+                        (
+                            f"no path to {other.block}"
+                            f" (start {free}/{len(anchor)} free,"
+                            f" goal {gfree}/{len(goal)} free)"
+                        ),
+                    )
                     break
                 paths.append(path)
                 # Keeps the LAYER. Dropped, a net's second leg could start
