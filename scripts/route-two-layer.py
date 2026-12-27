@@ -538,7 +538,23 @@ def rasterise(layout, nx, ny, own=None):
                 waiver = own.get(name_of, db.Region()) if own else db.Region()
                 if not waiver.is_empty():
                     waiver = waiver.sized(-int((WIRE / 2) / dbu))
-                grown = grown + (capm_keep if own is None or is_via else capm_keep - waiver)
+                # THE KEEP-AWAY GROWS BY HALF OF WHAT IS DRAWN AGAINST IT,
+                # exactly as the block metal above it already does.
+                #
+                # Block metal grows by `keep + WIRE/2` or `keep + PAD_HALF`
+                # so that a legal CENTRE implies a legal SHAPE. `capm_keep`
+                # was added raw, so the MiM's clearance was tested against a
+                # centre while the metal extended past it. Measured: a via
+                # pad centred clear of the 94.040 boundary reaches down to
+                # 94.005, which is 1.305 um from a plate top at 92.700
+                # against the 1.34 the rule asks -- short by 0.035 um, and
+                # that one pad is `capm.11`.
+                #
+                # Same arithmetic as the eroded waiver, sign reversed: a
+                # region a route must AVOID grows by the half-extent, a
+                # region it may USE shrinks by it.
+                reach = capm_keep.sized(int((PAD_HALF if is_via else WIRE / 2) / dbu))
+                grown = grown + (reach if own is None or is_via else reach - waiver)
             grown = grown.merged()
             blocked = bytearray(nx * ny)
             # Rectangles, not each polygon's BOUNDING BOX.
