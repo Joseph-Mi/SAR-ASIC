@@ -137,7 +137,25 @@ PAD_HALF = max(
 #: be worse: 11 nets whole at 118 violations against 13 at 38. The radius
 #: that looked like an over-charge was carrying the pads, and the "fix"
 #: removed a margin the drawn geometry needs.
-CONTEST = math.ceil((2 * PAD_HALF + sky130.METAL3_SPACING) / STEP)
+#: Grid radius each path stamps so two paths cannot come closer than the
+#: rule allows: `ceil(separation / STEP) - 1`.
+#:
+#: Not half the separation, which was the previous repair and is wrong for
+#: the reason the original was wrong -- by arithmetic nobody checked.
+#: `taken` and `contends` test a path's CENTRE against the other net's halo,
+#: so a radius of R forces R + 1 cells between centres, not 2R. At STEP 0.5
+#: the half-rule and this one both give 1 and the error is invisible; at
+#: 0.25 the half-rule gives 2, which permits 0.75 um centres where the pads
+#: need 0.79.
+#:
+#: This was the whole separation used as a radius, so two routes conflicted
+#: at 4 cells -- 2.0 um -- against a process that wants 0.79 um pad to pad
+#: and 0.6 um wire to wire. Harmless while the halo was only a PRICE; the
+#: moment the hard rounds made it a wall it became a 2.5x-too-thick wall,
+#: and it is why those rounds rejected 9 of 16 nets that the soft rounds
+#: had routed. A conservative price costs a little wire; a conservative
+#: wall costs the net.
+CONTEST = max(1, math.ceil((2 * PAD_HALF + sky130.METAL3_SPACING) / STEP) - 1)
 VIA_COST = 8  # steps; high enough that a turn is taken only when it pays
 
 #: Negotiated-congestion schedule (PathFinder). `PRESSURE` is what sharing a
@@ -441,13 +459,29 @@ def search(
     goalset = {(g[0], g[1], g[2]) if len(g) > 2 else (g[0], g[1], None) for g in goals}
     goal_any = {(g[0], g[1]) for g in goalset if g[2] is None}
     goal_on = {(g[0], g[1], g[2]) for g in goalset if g[2] is not None}
-    _targets = [(g[0], g[1]) for g in goalset]
+    # Distance to the goals' BOUNDING BOX, which is O(1) and still a lower
+    # bound on the distance to any goal, so the heuristic stays admissible
+    # and the paths stay optimal.
+    #
+    # The first version took `min` over every target, which is correct and
+    # unusable: since a port offers its whole metal as a goal, a goal set
+    # here reaches 59,696 cells, so every heap push cost sixty thousand
+    # operations and the A* ran SLOWER than the Dijkstra it replaced. An
+    # admissible heuristic that is expensive to evaluate is not a speedup --
+    # the bound has to be cheaper than the search it saves.
+    _gxs = [g[0] for g in goalset]
+    _gys = [g[1] for g in goalset]
+    _bx0, _bx1 = (min(_gxs), max(_gxs)) if _gxs else (0, 0)
+    _by0, _by1 = (min(_gys), max(_gys)) if _gys else (0, 0)
+    _have = bool(_gxs)
 
     def hcost(cell):
-        if not _targets:
+        if not _have:
             return 0
         x, y = cell[0], cell[1]
-        return min(abs(x - tx) + abs(y - ty) for tx, ty in _targets)
+        dx = _bx0 - x if x < _bx0 else (x - _bx1 if x > _bx1 else 0)
+        dy = _by0 - y if y < _by0 else (y - _by1 if y > _by1 else 0)
+        return dx + dy
 
     dist = {}
     heap = []
@@ -455,7 +489,18 @@ def search(
         layers = (cell[2],) if len(cell) > 2 else range(len(LAYERS))
         for layer in layers:
             key = (cell[0], cell[1], layer)
-            if not blocked[layer][cell[1] * nx + cell[0]]:
+            # `allow` HERE TOO, which is where it was missing.
+            #
+            # The seeding tested `blocked` alone. That was harmless while
+            # `terminals()` punched the port's cells out of the shared map --
+            # and the moment that hole-punching was removed (it was leaking
+            # every port to every later net, and caused the fourteen-net
+            # short) a port's own metal became an obstacle TO ITS OWN NET.
+            # b0..b9 kept 1 or 2 of their 16 to 26 start cells, and every one
+            # of b0..b8 then reported "no path to input_switches" -- at the
+            # 0.5 um grid and, identically, at 0.25, which is how it was
+            # mistaken for a pitch problem.
+            if key in allow or not blocked[layer][cell[1] * nx + cell[0]]:
                 dist[key] = 0
                 heapq.heappush(heap, (hcost(key), 0, key, None))
     prev = {}
@@ -1037,9 +1082,15 @@ def main():
                 reason[name] = why
                 trouble[name] = trouble.get(name, 0) + 1
         shared = sum(1 for al in range(len(LAYERS)) for i in range(nx * ny) if present[al][i] > 1)
+        # `flush`, because stdout redirected to a file is block-buffered and
+        # a long run then shows NOTHING until it ends -- 26 minutes of an
+        # empty log reads exactly like a hang, and the only way to tell them
+        # apart was to wait. The same shape as this project's note about
+        # pipes hiding a verdict.
         print(
             f"  round {rnd + 1:2d}: {len(routed):2d} routed, {shared:5d} cells"
-            f" contested{'  [hard]' if hard else ''}"
+            f" contested{'  [hard]' if hard else ''}",
+            flush=True,
         )
         if not shared and len(routed) == len(jobs):
             break
@@ -1154,6 +1205,32 @@ def main():
                         py - PAD_HALF,
                         px + PAD_HALF,
                         py + PAD_HALF,
+                    )
+                )
+                # BRIDGE the corridor to where the route actually starts.
+                #
+                # A corridor is drawn at the port's EXACT (px, py); the
+                # search runs on grid centres, so the path's first cell is
+                # at `int(px / STEP) * STEP` -- up to a whole STEP away. With
+                # a 0.245 pad and a 0.150 half-wire the two miss by about
+                # 0.1 um: the net reports "drawn", the metal does not touch,
+                # and the near-miss shows up as a spacing violation instead
+                # of as the open it is. Six of seven drawn nets were in two
+                # or three pieces for this reason.
+                #
+                # Drawn as a bar from the port to that cell rather than by
+                # enlarging the pad, because the pads are already the
+                # tightest things in the layout -- `top` and `vcm` sit
+                # 0.44 um apart and a wider pad shorts them.
+                sx = (int(px / STEP) + 0.5) * STEP if False else int(px / STEP) * STEP
+                sy = int(py / STEP) * STEP
+                routes.shapes(lay[al]).insert(
+                    dbox(
+                        dbu,
+                        min(px, sx) - WIRE / 2,
+                        min(py, sy) - WIRE / 2,
+                        max(px, sx) + WIRE / 2,
+                        max(py, sy) + WIRE / 2,
                     )
                 )
             if port.layer not in LAYER_INDEX:
