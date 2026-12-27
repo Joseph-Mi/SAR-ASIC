@@ -119,7 +119,25 @@ HISTORY = 1.0
 #: Keyed by the ledger's names, so the comparator is `comparator` here; its
 #: GDS is `strongarm.gds` and `floorplan.gds_stem` is what knows that.
 PLACE = {name: (x, y) for name, (x, y, _) in floorplan.PLACEMENT.items()}
-ARRAY_BOX = (0.0, 0.0, 199.17, 93.64)
+
+
+def _array_box():
+    """Where the array actually is, from the ledger and the placement.
+
+    This was hardcoded at `(0.0, 0.0, 199.17, 93.64)` -- the array's position
+    before the strip was re-placed. DD-13 forbids routing over the array, and
+    the ban is applied to this rectangle, so a stale one bans a region the
+    array has left and permits the region it now occupies. Both halves of
+    that are wrong and neither announces itself: the permitted half violates
+    DD-13 silently, and the banned half was walling `phi_top` out of the
+    channel it needed. Third stale copy of a placement in this one file.
+    """
+    block = next(b for b in floorplan.drawn() if b.name == "cap_array")
+    x, y = PLACE["cap_array"]
+    return (x, y, x + block.drawn[0], y + block.drawn[1])
+
+
+ARRAY_BOX = _array_box()
 SETTLED = (
     *(f"b{i}" for i in range(10)),
     "bd",
