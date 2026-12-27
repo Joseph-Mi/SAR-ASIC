@@ -29,13 +29,15 @@ def reach(span, x: float, half: float) -> tuple[float, float]:
     return min(span[0], x - half), max(span[1], x + half)
 
 
-def fan(spans, preferred, bounds, half: float, clear: float) -> dict:
+def fan(spans, preferred, bounds, half: float, clear: float, blocked=None) -> dict:
     """An x for every port, clear of the wires beside its own.
 
     `spans` is `{net: (lo, hi)}` in stacking order, `preferred` the x each net
     with a port would take if nothing were in its way, `bounds` the range a
     port's centre may take, `half` half the wire's width and `clear` how far a
     port's centre must sit, along the wires, from the end of a neighbour.
+    `blocked` is `{net: [(lo, hi)]}`, ranges of x a port's centre may not take
+    for a reason on another layer.
 
     Only neighbours constrain each other, so the stack is a chain and this is
     solved exactly, bottom up. It minimises the metal added first, since every
@@ -57,7 +59,11 @@ def fan(spans, preferred, bounds, half: float, clear: float) -> dict:
             return [(None, 0.0)]
         lo, hi = spans[net]
         found = []
-        for x in {on_grid(c) for c in [preferred[net], *shared]}:
+        shut = (blocked or {}).get(net, [])
+        edges = [e for span in shut for e in span]
+        for x in {on_grid(c) for c in [preferred[net], *shared, *edges]}:
+            if any(a + SLACK < x < b - SLACK for a, b in shut):
+                continue
             if bounds[0] - SLACK <= x <= bounds[1] + SLACK:
                 added = max(0.0, lo - x + half) + max(0.0, x + half - hi)
                 found.append((x, added + abs(x - preferred[net]) * 1e-3))

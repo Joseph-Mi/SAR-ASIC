@@ -273,12 +273,29 @@ def main() -> int:
     # A landing inside the block's present edges, so nothing can grow it.
     landing = port_fan.landing(sky130.METAL4_MIN_AREA)
     (x0, _), (x1, _) = written.get_bounding_box()
+    # A router leaves a port up or down on metal3 as readily as along its
+    # lane, and the risers are metal3. So a port also keeps a landing's
+    # spacing from every other net's column, over the block's whole height.
+    keep = landing / 2 + sky130.METAL3_SPACING
+    metal3 = [
+        (q[:, 0].min(), q[:, 0].max())
+        for q in written.get_polygons(by_spec=True)[sky130.METAL3_GDS]
+    ]
+    blocked = {
+        net: [
+            (a - keep, b + keep)
+            for a, b in metal3
+            if not any(a - sky130.LAYOUT_GRID < x < b + sky130.LAYOUT_GRID for x in xs)
+        ]
+        for net, xs in climbs.items()
+    }
     at = port_fan.fan(
         spans,
         {net: min(xs) for net, xs in climbs.items()},
         (x0 + landing / 2, x1 - landing / 2),
         half,
         landing / 2 + sky130.METAL4_SPACING,
+        blocked,
     )
     added = 0.0
     for net, x in at.items():

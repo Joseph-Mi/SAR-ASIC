@@ -89,6 +89,7 @@ WIRE = float(os.environ.get("ROUTE_WIRE", sky130.METAL3_WIDTH_MIN))
 #: where it allowed 0.5 um between centrelines and took DRC from 7 to 53.
 SELF_MARGIN = math.ceil((WIRE + sky130.METAL3_SPACING) / STEP)
 
+
 #: Half-side of a landing pad. A pad at half the wire width is 0.3 x 0.3 =
 #: 0.09 um2 against `m3.6`'s 0.240 minimum area, which is the six min-area
 #: violations; and a via wants its enclosure besides. So the pad is the
@@ -98,6 +99,18 @@ PAD_HALF = max(
     sky130.VIA3_SIDE / 2 + sky130.VIA3_METAL3_ENCLOSURE_CORNER,
     WIRE / 2,
 )
+#: Grid radius at which two ROUTES conflict.
+#:
+#: Sized by the widest object this router DRAWS, which is the landing pad and
+#: not the wire. Two pads need `2 * PAD_HALF + METAL3_SPACING` = 0.790 um
+#: between centres, so on a 0.500 um grid they conflict within two cells.
+#:
+#: Sizing it off the wire instead gives one cell -- 0.600 um, correct for two
+#: bare wires and wrong for everything else this draws -- and was measured to
+#: be worse: 11 nets whole at 118 violations against 13 at 38. The radius
+#: that looked like an over-charge was carrying the pads, and the "fix"
+#: removed a margin the drawn geometry needs.
+CONTEST = math.ceil((2 * PAD_HALF + sky130.METAL3_SPACING) / STEP)
 VIA_COST = 8  # steps; high enough that a turn is taken only when it pays
 
 #: Negotiated-congestion schedule (PathFinder). `PRESSURE` is what sharing a
@@ -435,8 +448,8 @@ def main():
         """
         for path in paths:
             for gx, gy, al in path:
-                for i in range(-SELF_MARGIN, SELF_MARGIN + 1):
-                    for j in range(-SELF_MARGIN, SELF_MARGIN + 1):
+                for i in range(-CONTEST, CONTEST + 1):
+                    for j in range(-CONTEST, CONTEST + 1):
                         ax, ay = gx + i, gy + j
                         if 0 <= ax < nx and 0 <= ay < ny:
                             present[al][ay * nx + ax] += delta
