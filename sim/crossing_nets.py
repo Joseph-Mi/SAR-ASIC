@@ -45,6 +45,29 @@ INSTANCES = {
 }
 
 
+#: Blocks that are drawn but are not yet instances on the tile's sheet.
+#:
+#: `INSTANCES` is the sheet's, so a block cannot join it before an instance
+#: of it exists there -- and the forced-input glue has a verified netlist, a
+#: layout and no sheet. Keeping it out of `INSTANCES` is what stops
+#: `test_every_block_on_the_sheet_is_wired_as_declared` from asserting a
+#: drawing that does not exist; putting it here is what lets the tile router
+#: read its ports the same way it reads every other block's. Each terminal
+#: of the glue is named after the tile net it carries, so the wiring is the
+#: identity and there is no table to disagree with.
+UNSHEETED: dict[str, object] = {"glue": analog.force_glue_terminals}
+
+
+def terminals(block: str, n_bits: int = N_BITS) -> dict[str, str]:
+    """`{terminal: tile net}` for any drawn block, on the sheet or not."""
+    found = wiring(n_bits)
+    if block in found:
+        return found[block]
+    if block in UNSHEETED:
+        return {t: t for t in UNSHEETED[block]()}
+    raise KeyError(f"{block} is neither on the sheet nor drawn ahead of it")
+
+
 def wiring(n_bits: int = N_BITS) -> dict[str, dict[str, str]]:
     """`{block: {its terminal: the tile net}}`, in instance order.
 
@@ -248,7 +271,7 @@ def ports(block: str, path: pathlib.Path) -> list[Port]:
             )
         return found
 
-    nets = wiring()[block]
+    nets = terminals(block)
     found = []
     for name, (_, label, _, _) in METALS.items():
         for shape in top.shapes(layout.layer(*label)).each():
@@ -295,11 +318,14 @@ def main() -> int:
     for net in crossing_nets().values():
         parties = ", ".join(net.blocks + net.elsewhere)
         print(f"{net.name:10} {net.kind:7} {parties}")
-    for block in INSTANCES:
+    for block in list(INSTANCES) + list(UNSHEETED):
+        path = root / "build" / "layout" / f"{block}.gds"
+        if not path.exists():
+            continue
         print()
-        drawn = ports(block, root / "build" / "layout" / f"{block}.gds")
+        drawn = ports(block, path)
         print(f"{block}  {drawn[0].size[0]} x {drawn[0].size[1]}")
-        for p in sorted(drawn, key=lambda p: list(wiring()[block]).index(p.terminal)):
+        for p in sorted(drawn, key=lambda p: list(terminals(block)).index(p.terminal)):
             out = "; ".join(f"{f}:{'/'.join(v)}" for f, v in p.escapes.items() if v) or "NONE"
             gap = p.to_face[p.face]
             print(f"  {p.net:10} {p.layer} ({p.x:8.3f},{p.y:7.3f}) {p.face:6} {gap:6.2f}  {out}")

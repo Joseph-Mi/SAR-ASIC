@@ -111,13 +111,20 @@ def terminals_of(line: str) -> tuple[str, str, str]:
     return field[1], field[2], field[3]
 
 
-def nets(devices) -> dict:
-    """Which gates touch each non-rail net."""
+def nets(devices, key=gate_of) -> dict:
+    """Which gates touch each non-rail net.
+
+    `key` is how a device name becomes a column, the same parameter
+    `gates` and `pack_columns` already take: a block whose NOR halves
+    are named `p0`/`n0` needs the two merged into one column, and a net
+    map built with a different rule from the placement would order a
+    different block from the one it draws.
+    """
     touching: dict[str, set] = collections.defaultdict(set)
     for line in devices:
         if not line.strip():
             continue
-        owner = gate_of(line.split()[0])
+        owner = key(line.split()[0])
         for net in terminals_of(line):
             if net not in RAILS:
                 touching[net].add(owner)
@@ -243,7 +250,9 @@ ANNEAL_STEPS = 60_000
 ANNEAL_SEED = 7
 
 
-def annealed_order(devices, widths, steps: int = ANNEAL_STEPS, seed: int = ANNEAL_SEED):
+def annealed_order(
+    devices, widths, steps: int = ANNEAL_STEPS, seed: int = ANNEAL_SEED, key=gate_of
+):
     """The gate order that minimises `span_of`, by simulated annealing.
 
     Twenty-six gates is 26! orders, which is not searched exhaustively,
@@ -255,8 +264,8 @@ def annealed_order(devices, widths, steps: int = ANNEAL_STEPS, seed: int = ANNEA
     import random
 
     rng = random.Random(seed)
-    touching = nets(devices)
-    current = sorted(gates(devices))
+    touching = nets(devices, key)
+    current = sorted(gates(devices, key))
     cost = span_of(current, widths, touching)
     best, best_cost = list(current), cost
     temperature = max(cost, 1e-9) / 10

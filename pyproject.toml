@@ -55,6 +55,7 @@ known-first-party = [
     "floorplan",
     "floorplan_diagram",
     "gate_rc",
+    "glue_place",
     "house",
     "injection",
     "input_switch_guard",

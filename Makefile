@@ -692,6 +692,16 @@ lvs-phase-gen: phase-gen-layout
 drc-phase-gen: phase-gen-layout
 	@sak-drc.sh -b -w $(BUILD_DIR)/phasegen/drc $(BUILD_DIR)/layout/phase_gen.gds
 
+## glue-layout: draw the forced-input glue -- the fifty-one gates that stand
+## 	between `dac_b` and `bit_dac`. Without it ten of the sixteen
+## 	digital-to-analog nets have no analog-side port to be routed to
+glue-layout:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/glue-layout.py
+
+## drc-glue: all five decks on the forced-input glue layout
+drc-glue: glue-layout
+	@sak-drc.sh -b -w $(BUILD_DIR)/glue/drc $(BUILD_DIR)/layout/glue.gds
+
 ## dac-switch-layout: draw the DAC switches -- a binary ladder and the
 ## 	per-branch logic that drives it, in one cell. Two placers, because the
 ## 	ladder abuts and the logic cannot: see layout/dac_switch_place.py
@@ -808,7 +818,8 @@ drc-top-switch: top-switch-layout
 lvs-top-switch: top-switch-layout
 	@OUT=$(BUILD_DIR)/topsw/lvs GDS=$(BUILD_DIR)/layout/top_switch.gds PYTHON=$(PYTHON) sh scripts/top-switch-lvs.sh
 
-.PHONY: array-layout verify-layout drc-array lvs-array comparator-layout phase-gen-layout drc-phase-gen lvs-phase-gen lvs-input-switch
+.PHONY: array-layout verify-layout drc-array lvs-array comparator-layout phase-gen-layout drc-phase-gen lvs-phase-gen lvs-input-switch \
+	glue-layout drc-glue
 .PHONY: drc-comparator lvs-comparator pex-comparator pex-array pex-top-switch pex-phase-gen phase-gen-pex-table pex-tables pex-input-switch
 .PHONY: top-switch-layout drc-top-switch lvs-top-switch
 .PHONY: dac-switch-layout drc-dac-switch lvs-dac-switch

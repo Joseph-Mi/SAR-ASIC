@@ -398,9 +398,22 @@ def main():
     reason: dict[str, str] = {}
 
     def occupy(paths, delta):
+        """Count the keep-away halo, not just the centreline.
+
+        Counting only the cells a path sits on makes the negotiation see
+        overlap and miss adjacency: two routes one grid step apart share no
+        cell, so `present` never exceeds one and nothing is ever reported as
+        contended, while they are drawn 0.5 um apart against a 0.6 um rule.
+        `SELF_MARGIN` is already that clearance in cells; charging it here is
+        what makes "too close" and "on top of" the same event to the price.
+        """
         for path in paths:
             for gx, gy, al in path:
-                present[al][gy * nx + gx] += delta
+                for i in range(-SELF_MARGIN, SELF_MARGIN + 1):
+                    for j in range(-SELF_MARGIN, SELF_MARGIN + 1):
+                        ax, ay = gx + i, gy + j
+                        if 0 <= ax < nx and 0 <= ay < ny:
+                            present[al][ay * nx + ax] += delta
 
     for rnd in range(ROUNDS):
         pressure = PRESSURE * (rnd + 1)
