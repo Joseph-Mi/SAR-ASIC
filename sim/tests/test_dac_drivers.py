@@ -216,18 +216,20 @@ def test_the_lightest_branch_is_driven_by_its_logic_and_the_heaviest_by_a_taper(
 
 
 def test_every_bit_of_the_bus_carries_the_same_load():
-    """What the digital half drives is one number, not ten.
+    """What the digital half drives is one number, not ten, and so is what the
+    forced-input gates drive into the DAC switches.
 
     The 512-to-1 spread is behind the drivers, on this side of the boundary,
     so the macro's timing closes against a single load per bit. The SDC's
     `set_load` is this figure in farads; here it is the width it comes from.
     """
     loads = gate_loads(netlist())
-    per_bit = {k: loads[f"dac_b[{k}]"] for k in range(N_BITS)}
-    assert len(set(per_bit.values())) == 1, f"the bus is not uniform: {per_bit}"
-    assert per_bit[0] == pytest.approx(analog.dac_bit_load()), (
-        f"the bus carries {per_bit[0]:g} um against the declared {analog.dac_bit_load():g}"
-    )
+    for bus, declared in (("dac_b", analog.bus_bit_load()), ("bit_dac", analog.dac_bit_load())):
+        per_bit = {k: loads[f"{bus}[{k}]"] for k in range(N_BITS)}
+        assert len(set(per_bit.values())) == 1, f"{bus} is not uniform: {per_bit}"
+        assert per_bit[0] == pytest.approx(declared), (
+            f"{bus} carries {per_bit[0]:g} um against the declared {declared:g}"
+        )
 
 
 def levels(tmp_path, word: int, nodes: list[str], phase_index: int) -> dict[str, float]:
@@ -477,7 +479,7 @@ def test_every_branch_but_the_msbs_shorts_its_plate_to_ground_entering_a_sample(
         extra_control=[
             f"meas tran dip MIN v(xdut.b{GROUND_BRANCH}) from={start:.6e} to={start + 2e-9:.6e}",
             f"meas tran plate_end FIND v(xdut.b{GROUND_BRANCH}) AT={3 * PHASE - 1e-12:.6e}",
-            f"meas tran vs_end FIND v(xdut.vs) AT={3 * PHASE - 1e-12:.6e}",
+            f"meas tran vs_end FIND v(vin) AT={3 * PHASE - 1e-12:.6e}",
         ]
         + [
             f"meas tran pk{k} MAX v(xdut.gate_n{k}) from={start:.6e} to={3 * PHASE:.6e}"

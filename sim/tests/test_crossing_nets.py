@@ -9,6 +9,7 @@ import pytest
 import analog
 import crossing_nets as crossing
 import sheet
+from interface import N_BITS
 
 needs_xschem = pytest.mark.skipif(shutil.which("xschem") is None, reason="xschem not on PATH")
 
@@ -47,24 +48,19 @@ def test_the_boundary_is_the_sheets_ports(tile):
 
 
 @needs_xschem
-def test_what_the_mux_reaches_is_what_no_drawn_block_does(tile):
-    """`vin` and the forced-input controls reach nothing drawn, and `vs` is
-    made by nothing drawn -- on the sheet, not only in this module."""
+def test_what_the_forced_input_gates_reach_is_undrawn(tile):
+    """`force_hi` reaches nothing drawn, and the line and bus the DAC switches
+    are given are made by nothing drawn -- on the sheet, not only in this
+    module. `vin` reaches the input switches with nothing in series."""
     header, instances = tile
     on_blocks = {net for nets in instances.values() for net in nets}
-    assert set(header) - on_blocks == {"vin", "force_en", "force_hi"}
+    assert set(header) - on_blocks == {"force_hi"} | {f"dac_b[{k}]" for k in range(N_BITS)}
     nets = crossing.crossing_nets()
-    assert {n for n, net in nets.items() if crossing.MUX in net.elsewhere} == {
-        "vin",
-        "vs",
-        "vref",
-        "vss",
-        "vdd",
-        "force_en",
-        "force_hi",
-    }
-    assert nets["vin"].terminals == ()
-    assert nets["vs"].blocks == ("input_switches",)
+    assert {n for n, net in nets.items() if crossing.MUX in net.elsewhere} == set(
+        analog.force_glue_terminals()
+    ) - {"vdd", "vss"}
+    assert nets["vin"].blocks == ("input_switches",)
+    assert nets["force_en"].blocks == ("phase_gen",)
 
 
 def test_the_bottom_plates_join_three_blocks():

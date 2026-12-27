@@ -17,7 +17,6 @@ block's bounding box, so they do not move when the tile's placement does.
 from __future__ import annotations
 
 import pathlib
-import re
 from dataclasses import dataclass
 
 import analog
@@ -49,37 +48,27 @@ INSTANCES = {
 def wiring(n_bits: int = N_BITS) -> dict[str, dict[str, str]]:
     """`{block: {its terminal: the tile net}}`, in instance order.
 
-    The comparator alone is wired through a table; every other block's
-    terminals are named after the nets they carry.
+    The comparator is wired through a table, as are the two blocks the
+    forced-input mode reaches; every other terminal is named after its net.
     """
     named = {
         "cap_array": analog.array_terminals(n_bits),
         "phase_gen": analog.generator_terminals(),
         "top_switch": analog.top_switch_terminals(),
-        "input_switches": analog.input_switch_terminals(n_bits),
-        "dac_switches": analog.dac_switch_terminals(n_bits),
     }
     found = {block: {t: t for t in terminals} for block, terminals in named.items()}
     found["strongarm"] = {t: analog.COMPARATOR_NETS[t] for t in strongarm.TERMINALS}
+    found["input_switches"] = analog.input_switch_nets(n_bits)
+    found["dac_switches"] = analog.dac_switch_nets(n_bits)
     return {block: found[block] for block in INSTANCES}
 
 
 def mux_nets() -> set[str]:
-    """What the forced-input multiplexer touches, read out of the block's deck.
+    """What the forced-input gates touch: their own boundary, less supplies.
 
-    It is three ideal switches on `vs` and the B-sources that drive them,
-    written inline in `analog.subckt`.
+    They are devices in the netlist and on no sheet and in no GDS.
     """
-    lines = analog.subckt(sampling=analog.NonOverlap()).splitlines()
-    switches = [line.split() for line in lines if line.startswith("S_") and line.split()[1] == "vs"]
-    controls = {fields[3] for fields in switches}
-    nets = {net for fields in switches for net in fields[1:3]}
-    for line in lines:
-        fields = line.split()
-        if fields and fields[0].startswith("B") and fields[1] in controls:
-            for inside in re.findall(r"v\(([^)]*)\)", line):
-                nets.update(inside.split(","))
-    return nets
+    return set(analog.force_glue_terminals()) - {"vdd", "vss"}
 
 
 def boundary() -> dict[str, str]:

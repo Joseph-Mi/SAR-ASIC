@@ -41,9 +41,10 @@ C {lab_pin.sym} -180 30 0 0 {name=l3 lab=top}
 C {lab_pin.sym} 430 -30 2 0 {name=l4 lab=vdd}
 C {lab_pin.sym} 430 -10 2 0 {name=l5 lab=vss}
 C {phase_gen.sym} -330 -150 0 0 {name=Xphases}
-C {lab_pin.sym} -480 -170 0 0 {name=lg0 lab=vdd}
-C {lab_pin.sym} -480 -150 0 0 {name=lg1 lab=vss}
-C {lab_pin.sym} -480 -130 0 0 {name=lg2 lab=sample}
+C {lab_pin.sym} -480 -180 0 0 {name=lg0 lab=vdd}
+C {lab_pin.sym} -480 -160 0 0 {name=lg1 lab=vss}
+C {lab_pin.sym} -480 -140 0 0 {name=lg2 lab=sample}
+C {lab_pin.sym} -480 -120 0 0 {name=lg7 lab=force_en}
 C {lab_pin.sym} -180 -180 0 0 {name=lg3 lab=phi_top}
 C {lab_pin.sym} -180 -160 0 0 {name=lg4 lab=phi_bot}
 C {lab_pin.sym} -180 -140 0 0 {name=lg5 lab=phi_bot_n}
@@ -71,7 +72,7 @@ C {lab_pin.sym} 0 190 0 0 {name=lt3 lab=vss}
 T {the top switch: returns the plate to vcm while sampling, and DD-11's
 first phase to let go} -180 230 0 0 0.25 0.25 {}
 C {input_switches.sym} -30 420 0 0 {name=Xinsw}
-C {lab_pin.sym} -180 400 0 0 {name=li0 lab=vs}
+C {lab_pin.sym} -180 400 0 0 {name=li0 lab=vin}
 C {lab_pin.sym} -180 420 0 0 {name=li1 lab=phi_bot}
 C {lab_pin.sym} -180 440 0 0 {name=li2 lab=phi_bot_n}
 C {lab_pin.sym} -60 560 0 0 {name=li3 lab=vdd}
@@ -89,23 +90,24 @@ C {lab_pin.sym} 120 500 0 0 {name=li14 lab=b9}
 C {lab_pin.sym} 120 520 0 0 {name=li15 lab=bd}
 T {the input switches: eleven transmission gates holding the array's bottom plates
 at the sampled input. DD-11's second phase to let go -- after the top switch, so
-their Vin-dependent charge lands on plates about to be driven anyway. `vs` reaches
-nothing else yet: the forced-input multiplexer is not drawn.} -180 620 0 0 0.25 0.25 {}
+their Vin-dependent charge lands on plates about to be driven anyway. Nothing
+sits between them and the `vin` pin: forced-input mode goes through the DAC
+switches.} -180 620 0 0 0.25 0.25 {}
 C {dac_switches.sym} -30 900 0 0 {name=Xdacsw}
 C {lab_pin.sym} -90 1040 0 0 {name=ld0 lab=vref}
-C {lab_pin.sym} -180 800 0 0 {name=ld1 lab=phi_conv}
+C {lab_pin.sym} -180 800 0 0 {name=ld1 lab=phi_dac}
 C {lab_pin.sym} -30 1040 0 0 {name=ld2 lab=vdd}
 C {lab_pin.sym} 30 1040 0 0 {name=ld3 lab=vss}
-C {lab_pin.sym} -180 820 0 0 {name=ld4 lab=dac_b[0]}
-C {lab_pin.sym} -180 840 0 0 {name=ld5 lab=dac_b[1]}
-C {lab_pin.sym} -180 860 0 0 {name=ld6 lab=dac_b[2]}
-C {lab_pin.sym} -180 880 0 0 {name=ld7 lab=dac_b[3]}
-C {lab_pin.sym} -180 900 0 0 {name=ld8 lab=dac_b[4]}
-C {lab_pin.sym} -180 920 0 0 {name=ld9 lab=dac_b[5]}
-C {lab_pin.sym} -180 940 0 0 {name=ld10 lab=dac_b[6]}
-C {lab_pin.sym} -180 960 0 0 {name=ld11 lab=dac_b[7]}
-C {lab_pin.sym} -180 980 0 0 {name=ld12 lab=dac_b[8]}
-C {lab_pin.sym} -180 1000 0 0 {name=ld13 lab=dac_b[9]}
+C {lab_pin.sym} -180 820 0 0 {name=ld4 lab=bit_dac[0]}
+C {lab_pin.sym} -180 840 0 0 {name=ld5 lab=bit_dac[1]}
+C {lab_pin.sym} -180 860 0 0 {name=ld6 lab=bit_dac[2]}
+C {lab_pin.sym} -180 880 0 0 {name=ld7 lab=bit_dac[3]}
+C {lab_pin.sym} -180 900 0 0 {name=ld8 lab=bit_dac[4]}
+C {lab_pin.sym} -180 920 0 0 {name=ld9 lab=bit_dac[5]}
+C {lab_pin.sym} -180 940 0 0 {name=ld10 lab=bit_dac[6]}
+C {lab_pin.sym} -180 960 0 0 {name=ld11 lab=bit_dac[7]}
+C {lab_pin.sym} -180 980 0 0 {name=ld12 lab=bit_dac[8]}
+C {lab_pin.sym} -180 1000 0 0 {name=ld13 lab=bit_dac[9]}
 C {lab_pin.sym} 120 800 0 0 {name=ld14 lab=b0}
 C {lab_pin.sym} 120 820 0 0 {name=ld15 lab=b1}
 C {lab_pin.sym} 120 840 0 0 {name=ld16 lab=b2}
@@ -120,5 +122,6 @@ C {lab_pin.sym} 120 1000 0 0 {name=ld24 lab=bd}
 T {the DAC switches and their drivers: each branch's bottom plate held at the
 reference or at ground during a conversion, by a driver as deep as that branch's
 own load (DD-18). The 512-to-1 spread across dac_b lives inside this block, so the
-bus carries one load per bit. `cnv_n` is internal to it: phi_conv is what arrives.}
+bus carries one load per bit. `cnv_n` is internal to it. phi_dac and bit_dac come
+from the forced-input gates (analog.force_glue_devices), which are not drawn yet.}
 -180 1100 0 0 0.25 0.25 {}
