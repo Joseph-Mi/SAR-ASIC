@@ -55,8 +55,20 @@ def conductors(path):
     def reg(spec):
         return db.Region(top.begin_shapes_rec(layout.layer(*spec))).merged()
 
-    metals = [reg(sky130.METAL2_GDS), reg(sky130.METAL3_GDS), reg(sky130.METAL4_GDS)]
-    cuts = [reg(sky130.VIA2_GDS), reg(sky130.VIA3_GDS)]
+    # met1 and via1 are in this list because the router now draws on them.
+    # They were absent while it ran on two layers, which was harmless then and
+    # is not now: a grader blind to a layer reports every net routed on it as
+    # BROKEN, so the failure would have read as a routing failure and sent the
+    # next day after a path that already existed. The same shape as every
+    # other instrument defect on this branch -- a quantity the tool cannot see
+    # reported as a property of the circuit.
+    metals = [
+        reg(sky130.METAL1_GDS),
+        reg(sky130.METAL2_GDS),
+        reg(sky130.METAL3_GDS),
+        reg(sky130.METAL4_GDS),
+    ]
+    cuts = [reg(sky130.VIA1_GDS), reg(sky130.VIA2_GDS), reg(sky130.VIA3_GDS)]
 
     # every merged polygon of every metal is a piece; vias union the pieces
     pieces = []
