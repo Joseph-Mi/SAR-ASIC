@@ -321,20 +321,40 @@ def search(blocked, nx, ny, starts, goals, banned, price=None, via_blocked=None)
     dist = {}
     heap = []
     for cell in starts:
-        for layer in range(len(LAYERS)):
+        layers = (cell[2],) if len(cell) > 2 else range(len(LAYERS))
+        for layer in layers:
             key = (cell[0], cell[1], layer)
             if not blocked[layer][cell[1] * nx + cell[0]]:
                 dist[key] = 0
                 heapq.heappush(heap, (0, key, None))
     prev = {}
-    goalset = {(g[0], g[1]) for g in goals}
+    # A goal carries its LAYER, and a path that arrives on another layer has
+    # not arrived.
+    #
+    # This dropped the layer -- `{(g[0], g[1]) for g in goals}` -- so a route
+    # ending anywhere above or below a port counted as reaching it. Measured
+    # consequence: all eleven of the array's bit ports are met3 with the
+    # route's met4 sitting directly over them and **no cut between**, zero
+    # overlap and zero connection, while the router reported every net drawn.
+    # 0 of 16 nets were whole.
+    #
+    # The repair is not to drop a via stack on each port, which was the first
+    # instinct and would be worse: the eleven cap ports all sit at x 198.99
+    # and their met4 corridors merge, so adding cuts shorts the array's bits
+    # to each other. Requiring the path to END on the port's metal is the
+    # same requirement stated where it can be satisfied -- the search then
+    # pays VIA_COST to get down to met3 and lands on the pad, which is what
+    # a connection is.
+    goalset = {(g[0], g[1], g[2]) if len(g) > 2 else (g[0], g[1], None) for g in goals}
+    goal_any = {(g[0], g[1]) for g in goalset if g[2] is None}
+    goal_on = {(g[0], g[1], g[2]) for g in goalset if g[2] is not None}
     while heap:
         d, key, parent = heapq.heappop(heap)
         if key in prev:
             continue
         prev[key] = parent
         gx, gy, layer = key
-        if (gx, gy) in goalset:
+        if (gx, gy) in goal_any or (gx, gy, layer) in goal_on:
             out = []
             while key is not None:
                 out.append(key)
@@ -449,7 +469,12 @@ def main():
                     # thing it indexes grows.
                     for al in range(len(LAYERS)):
                         blocked[al][ay * nx + ax] = 0
-                    cells.append((ax, ay))
+                    # Carries the PORT'S OWN layer. A route that ends over
+                    # the pad on another layer does not touch it, which is
+                    # how eleven met3 ports came to have met4 above them and
+                    # nothing joining the two.
+                    own = LAYER_INDEX.get(port.layer)
+                    cells.append((ax, ay) if own is None else (ax, ay, own))
 
         # A patch at the port is not enough, and the array proves it: its
         # `top` port sits **4.5 um inside the block's own metal**, so freeing
@@ -494,8 +519,12 @@ def main():
             ay = min(max(ay, 0), ny - 1)
             for al in als:
                 blocked[al][ay * nx + ax] = 0
-            cells.append((ax, ay))
-            escape_at[(port.block, port.terminal, al)] = (tx, ty, face)
+                cells.append((ax, ay, al))
+                # Keyed by face as well, because this was overwritten once
+                # per face in face order and the corridor was then drawn to
+                # whichever face happened to be last -- not the face the
+                # path actually used.
+                escape_at[(port.block, port.terminal, al, face)] = (tx, ty, face, ax, ay)
         return cells
 
     # ---- negotiated congestion ------------------------------------------
@@ -567,6 +596,40 @@ def main():
 
     for rnd in range(ROUNDS):
         pressure = PRESSURE * (rnd + 1)
+        # The congestion term is charged on USE, `present`, and not on
+        # over-use -- which is NOT what PathFinder says, and is kept because
+        # the correct form was measured and lost badly.
+        #
+        # `present` counts how many nets' keep-away halos cover a cell, so
+        # **1 is the uncontended case** -- one net is there and nobody is too
+        # close to it. Charging `present * pressure` therefore put a price on
+        # every cell within the halo of every wire already drawn, whether or
+        # not anything conflicted. A net was pushed away from all existing
+        # wire rather than away from wire it was actually too close to, which
+        # lands it in a fresh conflict somewhere else, which is priced next
+        # round, and so on: the signature is contention CLIMBING across
+        # rounds -- measured at 3030 to 6154 -- where a converging
+        # negotiation falls.
+        #
+        # PathFinder's cost is defined on occupancy beyond capacity, and a
+        # cell's capacity here is one net, so `max(0, present - 1)` is the
+        # textbook term. Measured, it is **64 KLayout and 341 Magic against
+        # 41 and 198** -- half again as bad on one deck and 1.7x on the
+        # other -- and contention did not converge either way.
+        #
+        # Why the correct form loses: **spacing is never hard-enforced in
+        # this router.** Nothing refuses to draw two routes too close
+        # together; the price is the only thing holding them apart. So
+        # charging use rather than over-use was doing two jobs, and the
+        # second one was load-bearing. Removing the over-charge made the
+        # congestion term right and deleted the spacing constraint with it.
+        #
+        # So this stays until spacing is a HARD constraint -- a route
+        # refused where another net's halo already sits, rather than priced
+        # -- at which point the textbook term becomes available and should
+        # be re-measured. Until then the over-charge is a spacing rule
+        # wearing a congestion term's clothes, and that is written down
+        # rather than silently relied on.
         price = [
             [
                 (history[al][i] * HISTORY + present[al][i] * pressure)
@@ -592,7 +655,11 @@ def main():
                     ok, why = False, f"no path to {other.block}"
                     break
                 paths.append(path)
-                anchor = anchor + [(c[0], c[1]) for c in path]
+                # Keeps the LAYER. Dropped, a net's second leg could start
+                # on a layer its first leg never occupied, so the two legs
+                # were two conductors and the net read broken however well
+                # each leg was routed.
+                anchor = anchor + [(c[0], c[1], c[2]) for c in path]
             if ok:
                 routed[name] = paths
                 occupy(paths, 1)
@@ -667,11 +734,25 @@ def main():
             if ledger is None:
                 continue
             bw, bh = ledger.drawn
+            # Draw the corridor to the face the PATH ACTUALLY USED, which
+            # means asking the path rather than the face order.
+            #
+            # The entry was keyed `(block, terminal, al)` and written once
+            # per face, so the last face in the iteration order -- left,
+            # right, bottom, top -- won, and the corridor was drawn to it
+            # whichever face the route had left by. Five of the dangling
+            # stubs in the first render are that: a corridor drawn south to
+            # y = 0 from a port whose route went north.
+            visited = {(c[0], c[1], c[2]) for pth in (paths or []) for c in pth}
+            spots = []
             for al in sorted(here):
-                spot = escape_at.get((port.block, port.terminal, al))
-                if spot is None:
-                    continue
-                tx, ty, face = spot
+                for (blk, term, kal, _face), v in escape_at.items():
+                    if (blk, term, kal) != (port.block, port.terminal, al):
+                        continue
+                    if (v[3], v[4], kal) in visited:
+                        spots.append((al, v))
+            for al, spot in spots:
+                tx, ty, face = spot[0], spot[1], spot[2]
                 if face in ("left", "right"):
                     run = (min(px, tx), py - half, max(px, tx), py + half)
                 else:

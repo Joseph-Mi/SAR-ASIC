@@ -169,3 +169,30 @@ Two structural items are known-good and neither has been done:
   monolith: 99.0% of the strip at 65 um, 96.6% at 61. DD-13 already puts
   `dac_b` buffers at the array edge, and the glue is ten identical per-bit
   slices feeding exactly those drivers.
+
+## Router pricing (all measured on `build/tile/sar_tile_routed.gds`)
+
+| change | KLayout | Magic | verdict |
+|---|---|---|---|
+| price on use, `present` (committed) | 41 | 198 | the baseline |
+| price on over-use, `max(0, present - 1)` | **64** | **341** | **worse, and it is the textbook form** |
+
+PathFinder defines its congestion cost on occupancy *beyond* capacity, and a
+cell's capacity here is one net, so `present - 1` is correct and `present` is
+not. It loses anyway, by half again on one deck and 1.7x on the other.
+
+**Because spacing is never hard-enforced in this router.** Nothing refuses to
+draw two routes too close together -- the obstacle map holds routes off
+*block* metal, and route-against-route is held apart only by the price. So
+charging use rather than over-use was doing two jobs and the second was
+load-bearing: making the congestion term correct deleted the spacing
+constraint along with it.
+
+The lesson is not about PathFinder. It is that **a term can be wrong on its
+own axis and load-bearing on another**, and replacing it with the right one
+removes a function nobody wrote down. Before taking the textbook term, make
+spacing a hard constraint -- refuse a cell another net's halo occupies rather
+than pricing it -- and then re-measure.
+
+Not tried, and the natural next step: a hard spacing constraint in the final
+round only, so the negotiation stays soft and the drawn result is legal.
