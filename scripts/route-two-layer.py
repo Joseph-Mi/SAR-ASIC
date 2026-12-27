@@ -183,8 +183,31 @@ LAYERS = (
     (sky130.METAL4_GDS, sky130.METAL4_SPACING, (0, 1)),
 )
 
-#: The cut between LAYERS[i] and LAYERS[i + 1].
-CUTS = (sky130.VIA1_GDS, sky130.VIA2_GDS, sky130.VIA3_GDS)
+#: The cut between LAYERS[i] and LAYERS[i + 1]: its mask, its side, and the
+#: enclosure it owes the metal below and the metal above. The three differ --
+#: via1 is 0.15 across and the other two 0.2 -- so no one cut's figures may
+#: stand in for another's. Each enclosure is the "two adjacent edges" value,
+#: applied to all four sides.
+CUTS = (
+    (
+        sky130.VIA1_GDS,
+        sky130.VIA1_SIDE,
+        sky130.VIA1_METAL1_ENCLOSURE_ADJACENT,
+        sky130.VIA1_METAL2_ENCLOSURE,
+    ),
+    (
+        sky130.VIA2_GDS,
+        sky130.VIA2_SIDE,
+        sky130.VIA2_METAL2_ENCLOSURE_ADJACENT,
+        sky130.VIA2_METAL3_ENCLOSURE_ADJACENT,
+    ),
+    (
+        sky130.VIA3_GDS,
+        sky130.VIA3_SIDE,
+        sky130.VIA3_METAL3_ENCLOSURE_CORNER,
+        sky130.VIA3_METAL4_ENCLOSURE,
+    ),
+)
 
 #: `crossing_nets` names layers; `LAYERS` is indexed.
 LAYER_INDEX = {"met1": 0, "met2": 1, "met3": 2, "met4": 3}
@@ -624,19 +647,23 @@ def main():
                     # it wants metal on both layers enclosing it by the rule,
                     # which is the other 128.
                     cx, cy = ax * STEP, ay * STEP
-                    h = sky130.VIA3_SIDE / 2
-                    # The cut between two layers is CUTS[lower], not always
-                    # via3: with four routing layers a transition can be any
-                    # of via1, via2 or via3, and drawing via3 for all of them
-                    # would put a met1-met2 cut on the wrong mask entirely --
-                    # geometry that no deck would flag as a missing
-                    # connection, because the cut it drew is legal where it
-                    # landed.
-                    cut = layout.layer(*CUTS[min(al, bl)])
+                    # The cut between two layers is CUTS[lower], with its own
+                    # size and enclosures: drawn on the wrong mask it is legal
+                    # where it lands and no deck reports the missing
+                    # connection.
+                    spec, side, below, above = CUTS[min(al, bl)]
+                    h = side / 2
+                    # Move the whole via off the die edge, not each box of
+                    # it: `inside_die` slides every box on its own, which
+                    # leaves a cut on the edge flush with its pad's edge.
+                    reach = max(h + below, h + above, PAD_HALF)
+                    cx = min(max(cx, reach), DIE_W - reach)
+                    cy = min(max(cy, reach), DIE_H - reach)
+                    cut = layout.layer(*spec)
                     routes.shapes(cut).insert(dbox(dbu, cx - h, cy - h, cx + h, cy + h))
                     for metal, enc in (
-                        (lay[min(al, bl)], sky130.VIA3_METAL3_ENCLOSURE_CORNER),
-                        (lay[max(al, bl)], sky130.VIA3_METAL4_ENCLOSURE),
+                        (lay[min(al, bl)], below),
+                        (lay[max(al, bl)], above),
                     ):
                         e = max(h + enc, PAD_HALF)
                         routes.shapes(metal).insert(dbox(dbu, cx - e, cy - e, cx + e, cy + e))

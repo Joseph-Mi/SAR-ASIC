@@ -142,6 +142,10 @@ KLAYOUT_DECLARED = {
     "via.2": sky130.VIA1_SPACING,
     "via.4a": sky130.VIA1_METAL1_ENCLOSURE,
     "via.5a": sky130.VIA1_METAL1_ENCLOSURE_ADJACENT,
+    "via.1a_a": sky130.VIA1_SIDE,
+    "via.1a_b": sky130.VIA1_SIDE,
+    "via2.1a_a": sky130.VIA2_SIDE,
+    "via2.1a_b": sky130.VIA2_SIDE,
     "via2.2": sky130.VIA2_SPACING,
     "via2.4": sky130.VIA2_METAL2_ENCLOSURE,
     "via2.5": sky130.VIA2_METAL3_ENCLOSURE_ADJACENT,
@@ -211,14 +215,18 @@ MAGIC_AREA_DECLARED = {
     "met4.4a": sky130.METAL4_MIN_AREA,
 }
 
-#: What Magic states instead of the via3 rules themselves: each one is
+#: What Magic states instead of the via rules themselves: each one is
 #: arithmetic on the primitives the KLayout deck states, from the edge of the
 #: capacitor contact rather than the edge of the cut. It is the same shape as
 #: `capm.4` and `capm.5` in the note above, and the reason it is checked here
 #: rather than declared as a constant is that a number nothing computes from
 #: pins a disagreement that is not one. Keys are Magic's own text, so the day
-#: it states a via3 rule plainly, its key disappears and this fails.
+#: it states a via rule plainly, its key disappears and this fails.
 MAGIC_COMPOUND = {
+    "via.1a + 2 * via.4a": lambda: sky130.VIA1_SIDE + 2 * sky130.VIA1_METAL1_ENCLOSURE,
+    "via.2 - 2 * via.4a": lambda: sky130.VIA1_SPACING - 2 * sky130.VIA1_METAL1_ENCLOSURE,
+    "via2.1a + 2 * via2.4": lambda: sky130.VIA2_SIDE + 2 * sky130.VIA2_METAL2_ENCLOSURE,
+    "via2.2 - 2 * via2.4": lambda: sky130.VIA2_SPACING - 2 * sky130.VIA2_METAL2_ENCLOSURE,
     "via3.1 + 2 * via3.4": lambda: sky130.VIA3_SIDE + 2 * sky130.VIA3_METAL3_ENCLOSURE,
     "via3.2 - 2 * via3.4": lambda: sky130.VIA3_SPACING - 2 * sky130.VIA3_METAL3_ENCLOSURE,
     "via3.5 - via3.4": lambda: sky130.VIA3_METAL3_ENCLOSURE_CORNER - sky130.VIA3_METAL3_ENCLOSURE,
@@ -407,12 +415,12 @@ def test_the_declared_area_is_the_magic_decks(rule, declared):
 
 @needs_pdk
 @pytest.mark.parametrize("stated", sorted(MAGIC_COMPOUND))
-def test_magics_via3_arithmetic_is_the_klayout_decks_primitives(stated):
-    """The four rules Magic states as expressions, each checked as one.
+def test_magics_via_arithmetic_is_the_klayout_decks_primitives(stated):
+    """The rules Magic states as expressions, each checked as one.
 
     This is the stronger half of reading two decks: the names do not even
     correspond, so what is compared is a number against the arithmetic its own
-    message spells out. If the decks ever disagree about a via3 it shows up
+    message spells out. If the decks ever disagree about a via it shows up
     here, on a rule neither deck names the same way.
     """
     found = magic_rules()
