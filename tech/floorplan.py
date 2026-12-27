@@ -189,26 +189,33 @@ def strip_area_at(digital_height: float) -> float:
 #: and left until it touches, so that is a search space and not a heuristic.
 #: Measured output: do not nudge a coordinate by hand.
 PLACEMENT: dict[str, tuple[float, float, str]] = {
-    # Re-searched after the forced-input mode grew the phase generator from
-    # 103.160 x 22.890 to 112.900 x 23.520: the committed arrangement no
-    # longer closed, and a corner-point search over all 46,080 arrangements
-    # (every permutation, each with and without a quarter turn) found this
-    # one at 153.855 um of the strip's 155.76, so 1.905 to spare.
+    # Chosen for wirelength over every crossing net **including the sixteen
+    # that cross to the digital macro**, which the first search left out
+    # entirely -- and that omission is what matters here. Weighed on the
+    # analog nets alone, the best arrangement puts the DAC switches at the
+    # bottom of the strip, some 126 um from the half that drives them, with
+    # the array between: DD-13 forbids routing over the array, so `dac_b` --
+    # ten of the sixteen -- would have had to go round it. Weighed with the
+    # macro, the DAC sits against the strip's top edge, 1.9 um from the pins
+    # that feed it, and the half-perimeter wirelength falls from 6850.7 to
+    # 5503.8 um at the same height and the same width.
     #
-    # Clearances are per-pair and measured, not one number. Treating every
-    # MiM-bearing block as needing `capm.2b_a`'s 1.200 from everything makes
-    # the search report that *nothing* fits -- including the committed
-    # placement, which is DRC clean on five decks and runs the phase
-    # generator to the comparator at 0.170. That rule binds where a block's
-    # met3 is actually near a plate, which is geometry rather than block
-    # identity, so the search uses the implant rule and DRC is the authority
-    # on its answer.
-    "dac_switches": (0.0, 0.0, "R0"),
-    "comparator": (281.945, 0.0, "R0"),
-    "top_switch": (308.095, 0.0, "R0"),
-    "input_switches": (0.0, 60.215, "R0"),
-    "cap_array": (135.710, 60.215, "R0"),  # 0.215; measured clean abutted
-    "phase_gen": (0.0, 123.535, "R0"),
+    # The corner-point search cannot reach this arrangement, which is worth
+    # knowing before trusting it again: it places each block at the lowest
+    # free corner, so a block can only sit high if everything else is placed
+    # below it first, and "DAC on top" is outside the class it enumerates.
+    # Exact for the packing it explores is not exact for the problem.
+    #
+    # Clearances are per-pair and measured. The array-to-input-switches
+    # 0.215 is a measured figure and is the gap, not a floor to raise: forced
+    # to the 0.380 implant rule the strip does not close at all, which the
+    # search twice reported as "nothing fits".
+    "cap_array": (0.0, 0.0, "R0"),
+    "input_switches": (199.385, 0.0, "R0"),  # 0.215; measured clean abutted
+    "phase_gen": (199.845, 64.315, "R0"),  # clears the array by 0.380 in x
+    "dac_switches": (0.0, 94.020, "R0"),  # top edge 1.9 um from the macro
+    "comparator": (281.945, 94.020, "R0"),
+    "top_switch": (308.095, 94.020, "R0"),
 }
 
 

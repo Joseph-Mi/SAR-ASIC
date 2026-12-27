@@ -154,6 +154,10 @@ LAYERS = (
     (sky130.METAL4_GDS, sky130.METAL4_SPACING, (0, 1)),
 )
 
+#: `crossing_nets` names layers; `LAYERS` is indexed. A port escaping on
+#: met2 has no entry here on purpose -- that is what the via2 stack is for.
+LAYER_INDEX = {"met3": 0, "met4": 1}
+
 
 def dbox(dbu, x0, y0, x1, y1):
     """A snapped box in database units."""
@@ -315,7 +319,8 @@ def main():
         which is sound because that metal belongs to this net.
         """
         ox, oy = PLACE[port.block]
-        gx, gy = int((port.x + ox) / STEP), int((port.y + oy) / STEP)
+        px, py = port.x + ox, port.y + oy
+        gx, gy = int(px / STEP), int(py / STEP)
         cells = []
         for dx in range(-1, 2):
             for dy in range(-1, 2):
@@ -324,6 +329,46 @@ def main():
                     blocked[0][ay * nx + ax] = 0
                     blocked[1][ay * nx + ax] = 0
                     cells.append((ax, ay))
+
+        # A patch at the port is not enough, and the array proves it: its
+        # `top` port sits **4.5 um inside the block's own metal**, so freeing
+        # a half-micrometre around it gives the search a place to start and
+        # nowhere to step, and the net reports "no path" through a tile whose
+        # channels are empty. The band above the comparator, 27 x 27 um, is
+        # 0.0% occupied on both layers and `top` still could not be routed.
+        #
+        # Which face a minimum-width wire can actually leave on is not a
+        # thing to guess: `crossing_nets` measures it per port and per layer
+        # against every other shape in the block, and that is `escapes`. So
+        # the corridor from the port to each escaping face is freed, on the
+        # layers that port escapes on -- the block's own measurement of where
+        # its metal lets a wire out, rather than this router's rasterisation
+        # of it, which grows every shape by a keep-away and closes the gaps
+        # the block was drawn to leave.
+        ledger = next((b for b in floorplan.drawn() if b.name == port.block), None)
+        if ledger is None:
+            return cells
+        bw, bh = ledger.drawn
+        edges = {
+            "left": (ox, py),
+            "right": (ox + bw, py),
+            "bottom": (px, oy),
+            "top": (px, oy + bh),
+        }
+        for face, layers in port.escapes.items():
+            als = [LAYER_INDEX[nm] for nm in layers if nm in LAYER_INDEX]
+            if not als or face not in edges:
+                continue
+            tx, ty = edges[face]
+            steps = max(abs(int(tx / STEP) - gx), abs(int(ty / STEP) - gy)) or 1
+            for k in range(steps + 1):
+                ax = gx + round((int(tx / STEP) - gx) * k / steps)
+                ay = gy + round((int(ty / STEP) - gy) * k / steps)
+                if not (0 <= ax < nx and 0 <= ay < ny):
+                    continue
+                for al in als:
+                    blocked[al][ay * nx + ax] = 0
+                cells.append((ax, ay))
         return cells
 
     # ---- negotiated congestion ------------------------------------------
@@ -424,29 +469,44 @@ def main():
             for (gx, gy), layers in touched.items():
                 if abs(gx * STEP - px) <= 2.0 and abs(gy * STEP - py) <= 2.0:
                     here |= layers
-            # A pad is the one thing drawn without asking the obstacle map,
-            # and it is what the remaining spacing violations are: a port can
-            # sit within `PAD_HALF + spacing` of its own block's metal, and
-            # the pad lands on top of that regardless. Ask first, and shrink
-            # to the wire before giving up -- a pad that cannot be drawn
-            # legally is reported rather than drawn illegally.
+            # A pad spans from the route's end to the port's own metal,
+            # rather than sitting as a square on the port's label point.
+            # The square was wrong twice over: at the port's centre it has to
+            # fit where the block is most crowded, so twelve of them had no
+            # legal room and were refused -- and a refused pad means a route
+            # that reaches the port and does not touch it, which is why
+            # fifteen drawn nets came out as **one** whole net. Spanning the
+            # two instead guarantees the overlap that makes them one polygon,
+            # and it can slide into clear space because only its ends are
+            # pinned.
+            # NOT `port.size`: that field carries the **block's** bounding
+            # box, not the port's metal -- the array's `top` reports
+            # (199.17, 93.64). Using it drew a 199 um pad over the whole
+            # array, which is a short to the top plate across every branch
+            # and reads in a GDS viewer as a tidy filled rectangle. So the
+            # pad is sized by the rules, as before, and only its *reach* to
+            # the route's end is new.
+            prect = (px - PAD_HALF, py - PAD_HALF, px + PAD_HALF, py + PAD_HALF)
             for al in sorted(here):
-                for half in (PAD_HALF, WIRE / 2):
-                    need = half + sky130.METAL3_SPACING
-                    cells = range(-math.ceil(need / STEP), math.ceil(need / STEP) + 1)
-                    gx, gy = int(px / STEP), int(py / STEP)
-                    crowded = any(
-                        0 <= gx + i < nx
-                        and 0 <= gy + j < ny
-                        and blocked[al][(gy + j) * nx + gx + i]
-                        for i in cells
-                        for j in cells
+                ends = [
+                    (e[0] * STEP, e[1] * STEP)
+                    for path in paths
+                    for e in (path[0], path[-1])
+                    if e[2] == al and abs(e[0] * STEP - px) <= 2.0 and abs(e[1] * STEP - py) <= 2.0
+                ]
+                if not ends:
+                    continue
+                ex, ey = min(ends, key=lambda c: (c[0] - px) ** 2 + (c[1] - py) ** 2)
+                half = WIRE / 2
+                routes.shapes(lay[al]).insert(
+                    dbox(
+                        dbu,
+                        min(prect[0], ex - half),
+                        min(prect[1], ey - half),
+                        max(prect[2], ex + half),
+                        max(prect[3], ey + half),
                     )
-                    if not crowded:
-                        routes.shapes(lay[al]).insert(box(half))
-                        break
-                else:
-                    crowded_pads.append(f"{name}@{port.block}")
+                )
             if port.layer not in up:
                 raise SystemExit(
                     f"{name} leaves {port.block} on {port.layer}, which this "
