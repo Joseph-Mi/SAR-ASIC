@@ -132,3 +132,36 @@ def test_every_cut_the_router_can_draw_joins_its_own_two_metals(tmp_path, lower,
         f"{cut} did not join {lower} to {upper}, so the grader is blind to "
         "routes drawn on that pair"
     )
+
+
+def test_a_via3_on_a_mim_plate_is_not_a_cut(tmp_path):
+    """The capacitor's own top-plate contact is not a met3-to-met4 via.
+
+    In the drawn array 1173 of 1322 via3 shapes land on `capm`. Counted as
+    cuts they weld every plate into one conductor, so b0..b9, bd and `top`
+    extract as a single net before anything is routed -- and this grader
+    then calls a bit net whole because a route touched some *other* array
+    net. The grader was doing exactly that while reporting whole-net counts.
+    """
+    layout = db.Layout()
+    layout.dbu = 0.001
+    top = layout.create_cell("probe")
+
+    def put(spec, box):
+        top.shapes(layout.layer(*spec)).insert(box.to_itype(layout.dbu))
+
+    # two met3 islands, a plate under a via3 on each: a plate contact, not a cut
+    put(sky130.METAL3_GDS, db.DBox(-10.0, -0.15, -2.0, 0.15))
+    put(sky130.METAL3_GDS, db.DBox(2.0, -0.15, 10.0, 0.15))
+    put(sky130.METAL4_GDS, db.DBox(-0.15, -10.0, 0.15, 10.0))
+    h = sky130.VIA3_SIDE / 2
+    put(sky130.MIM_GDS_PLATE, db.DBox(-1.0, -1.0, 1.0, 1.0))
+    put(sky130.VIA3_GDS, db.DBox(-h, -h, h, h))
+    path = tmp_path / "plate.gds"
+    layout.write(str(path))
+
+    assert holder(path, -9.0, 0.0) != holder(path, 0.0, -9.0), (
+        "a via3 sitting on a MiM plate was counted as a met3-to-met4 cut, so "
+        "the plate's own contact joined unrelated metal -- which in the real "
+        "array merges all 1024 plates into one conductor"
+    )

@@ -68,7 +68,21 @@ def conductors(path):
         reg(sky130.METAL3_GDS),
         reg(sky130.METAL4_GDS),
     ]
-    cuts = [reg(sky130.VIA1_GDS), reg(sky130.VIA2_GDS), reg(sky130.VIA3_GDS)]
+    # via3 that lands on a MiM plate is NOT a met3-to-met4 cut.
+    #
+    # It is the capacitor's own top-plate contact, and in the array 1173 of
+    # 1322 via3 shapes are of that kind. Counted as cuts they weld every
+    # plate in the array into a single conductor, so **b0..b9, bd and `top`
+    # all extract as one net** before a single route is drawn -- which means
+    # this grader could call a bit net whole because some route happened to
+    # touch any other array net, and a short between two bits was
+    # indistinguishable from correct wiring.
+    #
+    # The subtraction is `interacting`, not an area difference: a cut that
+    # touches a plate at all is a plate contact.
+    plate = reg(sky130.MIM_GDS_PLATE)
+    via3 = reg(sky130.VIA3_GDS)
+    cuts = [reg(sky130.VIA1_GDS), reg(sky130.VIA2_GDS), via3 - via3.interacting(plate)]
 
     # every merged polygon of every metal is a piece; vias union the pieces
     pieces = []
