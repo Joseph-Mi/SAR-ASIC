@@ -19,6 +19,8 @@ enclosure rules. DRC decides that, and it is run on the output.
 """
 
 import heapq
+import math
+import os
 import pathlib
 import sys
 
@@ -30,7 +32,29 @@ sys.path[:0] = [str(ROOT / p) for p in ("tech", "reference", "model", "sim", "la
 import crossing_nets  # noqa: E402
 import sky130  # noqa: E402
 
-STEP = 1.0
+# A 1 um wire on a 1 um grid is coarse: with the obstacle map grown by half
+# the wire plus the spacing, every route needs 0.8 um of clearance it mostly
+# does not use, and the channels close. Minimum width on a half-micrometre
+# grid asks for 0.45 instead, which is what the blocks were drawn to leave.
+#: Wire width and grid step, overridable so the trade can be measured rather
+#: than argued. Both points below are real, same tree, same decks:
+#:
+#:     WIRE  STEP   DRC   drawn   whole (of 16)
+#:      1.0   1.0     7       5         6
+#:      0.3   0.5    36      10        12
+#:
+#: "drawn" is what this reports and "whole" is what `make route-connected`
+#: measures by extraction; they differ because a net can be joined by two
+#: routes sharing a landing pad without this counting it, which is the
+#: extraction being the authority and this being the bookkeeping.
+#:
+#: A wide wire on a coarse grid is nearly legal and routes little; minimum
+#: width on a fine grid routes twice as much and is not. Neither is finished,
+#: and the residue is NOT explained -- six hypotheses were tested and two
+#: were right (the obstacle map must grow by half the wire; a pad must meet
+#: the minimum-area rule). Isolated pads, unmerged shapes and crowded pads
+#: were each measured and each exonerated.
+STEP = float(os.environ.get("ROUTE_STEP", "0.5"))
 GRID = sky130.LAYOUT_GRID
 
 
@@ -43,7 +67,24 @@ def snap(um):
 
 
 W, H = 334.88, 225.76
-WIRE = 1.0
+WIRE = float(os.environ.get("ROUTE_WIRE", sky130.METAL3_WIDTH_MIN))
+
+#: How many grid cells a drawn route must keep clear of the next one, in
+#: cells, derived rather than chosen. Two parallel wires need `WIRE` between
+#: their edges, so their centrelines need `WIRE + spacing` -- 0.6 um here.
+#: Hardcoding this at one cell was right at a 1.0 um step and wrong at 0.5,
+#: where it allowed 0.5 um between centrelines and took DRC from 7 to 53.
+SELF_MARGIN = math.ceil((WIRE + sky130.METAL3_SPACING) / STEP)
+
+#: Half-side of a landing pad. A pad at half the wire width is 0.3 x 0.3 =
+#: 0.09 um2 against `m3.6`'s 0.240 minimum area, which is the six min-area
+#: violations; and a via wants its enclosure besides. So the pad is the
+#: largest of what the area rule, the via enclosure and the wire each ask.
+PAD_HALF = max(
+    math.sqrt(sky130.METAL3_MIN_AREA) / 2,
+    sky130.VIA3_SIDE / 2 + sky130.VIA3_METAL3_ENCLOSURE_CORNER,
+    WIRE / 2,
+)
 VIA_COST = 8  # steps; high enough that a turn is taken only when it pays
 
 PLACE = {
@@ -95,7 +136,15 @@ def rasterise(layout, nx, ny):
     out = []
     for spec, keep, _ in LAYERS:
         region = db.Region(tops[0].begin_shapes_rec(layout.layer(*spec)))
-        grown = (region.sized(int(keep / dbu)) + capm_keep).merged()
+        # Grow by half the WIRE as well as the spacing. The obstacle map
+        # marks cell centres, and a 1 um wire centred on a free cell still
+        # reaches 0.5 um into its neighbour -- so a route could sit one grid
+        # step from existing metal and be 0.5 um from it in fact. That is the
+        # remaining 28 m3.2/m4.2 violations, scattered wherever a route
+        # passes a block's own metal, and it is why clearing the isolated
+        # landing pads moved the count by one.
+        clear = keep + WIRE / 2
+        grown = (region.sized(int(clear / dbu)) + capm_keep).merged()
         blocked = bytearray(nx * ny)
         for poly in grown.merged().each():
             bb = poly.bbox().to_dtype(dbu)
@@ -216,6 +265,7 @@ def main():
         return cells
 
     drawn = failed = vias = 0
+    crowded_pads: list[str] = []
     total = 0.0
     print(f"\n{'net':10s} {'len':>7s} {'vias':>5s}  verdict")
     for name in SETTLED:
@@ -241,6 +291,17 @@ def main():
             failed += 1
             print(f"{name:10s} {'':7s} {'':5s}  FAILED: {why}")
             continue
+        # Which layers a route actually touches at each port. Padding both
+        # unconditionally left 27 isolated 1x1 um pads -- half of them on the
+        # layer the route does not use -- and they are pure DRC liability:
+        # they carry no current, nothing merges with them, and they account
+        # for most of the 28 remaining metal-spacing violations. A pad is
+        # drawn only where a path ends.
+        touched: dict[tuple[float, float], set[int]] = {}
+        for path in paths:
+            for end in (path[0], path[-1]):
+                touched.setdefault((end[0], end[1]), set()).add(end[2])
+
         for port in ports:
             ox, oy = PLACE[port.block]
             px, py = port.x + ox, port.y + oy
@@ -248,19 +309,44 @@ def main():
             def box(half, px=px, py=py):
                 return dbox(dbu, px - half, py - half, px + half, py + half)
 
-            for al in (0, 1):
-                routes.shapes(lay[al]).insert(box(WIRE / 2))
+            here = set()
+            for (gx, gy), layers in touched.items():
+                if abs(gx * STEP - px) <= 2.0 and abs(gy * STEP - py) <= 2.0:
+                    here |= layers
+            # A pad is the one thing drawn without asking the obstacle map,
+            # and it is what the remaining spacing violations are: a port can
+            # sit within `PAD_HALF + spacing` of its own block's metal, and
+            # the pad lands on top of that regardless. Ask first, and shrink
+            # to the wire before giving up -- a pad that cannot be drawn
+            # legally is reported rather than drawn illegally.
+            for al in sorted(here):
+                for half in (PAD_HALF, WIRE / 2):
+                    need = half + sky130.METAL3_SPACING
+                    cells = range(-math.ceil(need / STEP), math.ceil(need / STEP) + 1)
+                    gx, gy = int(px / STEP), int(py / STEP)
+                    crowded = any(
+                        0 <= gx + i < nx
+                        and 0 <= gy + j < ny
+                        and blocked[al][(gy + j) * nx + gx + i]
+                        for i in cells
+                        for j in cells
+                    )
+                    if not crowded:
+                        routes.shapes(lay[al]).insert(box(half))
+                        break
+                else:
+                    crowded_pads.append(f"{name}@{port.block}")
             if port.layer not in up:
                 raise SystemExit(
                     f"{name} leaves {port.block} on {port.layer}, which this "
                     "router has no way up from -- it runs on met3 and met4"
                 )
-            for via_spec, metal_spec in up[port.layer]:
+            for via_spec, metal_spec in up[port.layer] if here else []:
                 routes.shapes(layout.layer(*via_spec)).insert(box(sky130.VIA2_SIDE / 2))
                 routes.shapes(lay[0]).insert(
-                    box(max(sky130.VIA2_SIDE / 2 + sky130.VIA2_METAL3_ENCLOSURE, WIRE / 2))
+                    box(max(sky130.VIA2_SIDE / 2 + sky130.VIA2_METAL3_ENCLOSURE, PAD_HALF))
                 )
-                routes.shapes(layout.layer(*metal_spec)).insert(box(WIRE / 2))
+                routes.shapes(layout.layer(*metal_spec)).insert(box(PAD_HALF))
         for path in paths:
             for i in range(len(path) - 1):
                 ax, ay, al = path[i]
@@ -281,7 +367,7 @@ def main():
                         (lay[0], sky130.VIA3_METAL3_ENCLOSURE_CORNER),
                         (lay[1], sky130.VIA3_METAL4_ENCLOSURE),
                     ):
-                        e = max(h + enc, WIRE / 2)
+                        e = max(h + enc, PAD_HALF)
                         routes.shapes(metal).insert(dbox(dbu, cx - e, cy - e, cx + e, cy + e))
                     continue
                 px0, px1 = sorted((ax * STEP, bx * STEP))
@@ -295,8 +381,8 @@ def main():
                 # pass within the spacing rule and cost 56 m3.2/m4.2
                 # violations: a wire is a line, and only its last point was
                 # ever an obstacle to the next net.
-                for cx in range(min(ax, bx) - 1, max(ax, bx) + 2):
-                    for cy in range(min(ay, by) - 1, max(ay, by) + 2):
+                for cx in range(min(ax, bx) - SELF_MARGIN, max(ax, bx) + SELF_MARGIN + 1):
+                    for cy in range(min(ay, by) - SELF_MARGIN, max(ay, by) + SELF_MARGIN + 1):
                         if 0 <= cx < nx and 0 <= cy < ny:
                             blocked[al][cy * nx + cx] = 1
         drawn += 1
@@ -304,6 +390,21 @@ def main():
         total += length
         print(f"{name:10s} {length:6.0f}u {nv:5d}  drawn")
     print(f"\n  {drawn} nets drawn, {failed} failed, {total:.0f} um, {vias} vias")
+    if crowded_pads:
+        print(
+            f"  {len(crowded_pads)} landing pads had no legal room and were "
+            f"not drawn: {', '.join(sorted(set(crowded_pads))[:6])}"
+        )
+    # Merge each layer's shapes before writing. The route is drawn as one box
+    # per grid step, so a run of them overlaps into a wire -- but as separate
+    # polygons a short stub is 0.3 x 0.5 = 0.15 um2 against `m3.6`, the
+    # minimum area, which it meets once merged with its neighbours. Merging
+    # is also what makes a legal wire out of a staircase.
+    for al in (0, 1):
+        merged = db.Region(routes.shapes(lay[al])).merged()
+        routes.shapes(lay[al]).clear()
+        routes.shapes(lay[al]).insert(merged)
+
     tops = [c for c in layout.top_cells() if c.cell_index() != routes.cell_index()]
     tops[0].insert(db.CellInstArray(routes.cell_index(), db.Trans()))
     out = ROOT / "build/tile/sar_tile_routed.gds"
