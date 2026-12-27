@@ -247,8 +247,23 @@ def ports(block: str, path: pathlib.Path) -> list[Port]:
         regions[name] = db.Region(top.begin_shapes_rec(layout.layer(*drawing))).merged()
         extractor.register(regions[name], name)
         extractor.connect(regions[name])
+    # A via3 that lands on a MiM plate is the capacitor's own top-plate
+    # contact, NOT a met3-to-met4 cut, and it has to come out of the stack
+    # before the extraction runs.
+    #
+    # In the drawn array 1173 of 1322 via3 shapes are of that kind. Left in,
+    # they weld all 1024 plates into one conductor, and this module then
+    # reports that **every face of the array is open to every bit** --
+    # including `left`, which is straight through the middle of the array.
+    # That is not a wrong decimal, because the router aims at what this
+    # declares: an audit of the routed tile found 68.7 um2 of met4 over the
+    # array, 22% of all route met4, invited there by this. DD-13 forbids it,
+    # and the violation had a cause rather than being a router that wandered.
+    plate = db.Region(top.begin_shapes_rec(layout.layer(*sky130.MIM_GDS_PLATE)))
     for low, via, high in VIAS:
         cut = db.Region(top.begin_shapes_rec(layout.layer(*getattr(sky130, f"{via}_GDS"))))
+        if via == "VIA3" and not plate.is_empty():
+            cut = cut - cut.interacting(plate)
         extractor.register(cut, via)
         extractor.connect(cut)
         extractor.connect(regions[low], cut)
