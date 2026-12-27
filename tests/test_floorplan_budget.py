@@ -35,7 +35,7 @@ import template  # noqa: E402
 #: which is drawn, is 39.1 um2, and had no row. Both are now read as the
 #: written GDS's bounding box, which is the only figure a floorplan question
 #: can use.
-UTILISATION = 0.912
+UTILISATION = 0.884
 
 
 def test_the_analog_half_holds_the_blocks_now_drawn_again():

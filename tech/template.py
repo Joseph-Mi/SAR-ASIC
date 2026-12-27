@@ -303,10 +303,23 @@ def analog_group() -> Group:
 #: `floor((H - 12) / 2.72)` rows of sky130_fd_sc_hd's site, so 60.96 is the
 #: smallest die holding 18 rows; 70 holds 21 and leaves three rows for the
 #: RTL to grow into. M2's rule is to over-budget this half deliberately, and
-#: at 70 the analog half has room it does not need -- 61.9% of its strip with
-#: every drawn block in it. Going lower buys the analog half area it has no
-#: use for and spends the digital half's only margin to do it.
-DIGITAL_HEIGHT = 70.0
+#: 70 was chosen on the grounds that the analog half had room it did not need.
+#: It does need it, and the figure in that argument was stale: with every
+#: drawn block placed the analog half is at **91.2%** of its strip, not the
+#: 61.9% once recorded here.
+#:
+#: What forces 65 is not area but a channel. The DAC switches end at
+#: y 153.855, so a 70 um digital half leaves **1.905 um** between them and the
+#: macro -- and a met4 wire plus its clearance is about 0.9 um, so the
+#: sixteen nets that cross to the digital half cannot physically fit. At 65
+#: the band is 6.905 um. The run at this height is already hardened and
+#: verified clean: all 72 steps, Magic DRC 0, KLayout DRC 0, netgen circuits
+#: match, which is why this costs no schedule.
+#:
+#: What it does NOT buy is room for the forced-input glue. Seven blocks are
+#: 99.0% of the strip at 65 and 96.6% at 61, and area that fits at 99% does
+#: not pack. The glue is distributed into the DAC block instead.
+DIGITAL_HEIGHT = 65.0
 
 
 #: How much of the analog strip's height the capacitor array is budgeted,

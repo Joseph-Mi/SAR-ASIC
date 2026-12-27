@@ -9,6 +9,15 @@ measurement of either.
 
 So this asks per net: take the conductor containing the first port, and check
 every other port of that net lies in it.
+
+**Two defects made every figure this produced an upper bound**, and both are
+fixed here. It unioned met2, met3, met4, via2 and via3 into ONE flat Region
+and merged it, so two wires crossing on different layers with no via between
+them became a single polygon and read as connected -- the conductor is built
+layer by layer now, joined only where a cut overlaps both metals. And it
+carried its own copy of the placement, which was stale for the phase
+generator, the comparator and the top switch, so their ports were probed at
+coordinates no block occupied; it reads `floorplan.PLACEMENT` now.
 """
 
 import pathlib
@@ -20,21 +29,25 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / p) for p in ("tech", "reference", "model", "sim", "layout")]
 
 import crossing_nets  # noqa: E402
+import floorplan  # noqa: E402
 import sky130  # noqa: E402
 
-PLACE = {
-    "cap_array": (0.0, 0.0),
-    "input_switches": (199.385, 0.0),
-    "phase_gen": (199.550, 63.155),
-    "strongarm": (302.880, 63.155),
-    "top_switch": (329.030, 63.155),
-    "dac_switches": (0.0, 94.020),
-}
+#: Read from the ledger, never copied. A second copy of a placement is a
+#: second thing to forget to update, and this one was stale for three of the
+#: six blocks.
+_GDS_NAME = {"comparator": "strongarm"}
+PLACE = {_GDS_NAME.get(name, name): (x, y) for name, (x, y, _) in floorplan.PLACEMENT.items()}
 SETTLED = [f"b{i}" for i in range(10)] + ["bd", "top", "vcm", "phi_top", "phi_bot", "phi_bot_n"]
 
 
 def conductors(path):
-    """Metal2 up, joined through via2 and via3. Returns a list of Regions."""
+    """Metal2 up, joined ONLY where a via overlaps both of its metals.
+
+    The flat union this replaced merged every layer at once, so a met3 wire
+    crossing a met4 wire with no via between them was one polygon and counted
+    as a connection. Here each metal is merged on its own, then a cut unions
+    the two pieces it actually touches, which is the question being asked.
+    """
     layout = db.Layout()
     layout.read(str(path))
     top = [c for c in layout.top_cells()][0]
@@ -42,11 +55,46 @@ def conductors(path):
     def reg(spec):
         return db.Region(top.begin_shapes_rec(layout.layer(*spec))).merged()
 
-    m2, m3, m4 = reg(sky130.METAL2_GDS), reg(sky130.METAL3_GDS), reg(sky130.METAL4_GDS)
-    v2, v3 = reg(sky130.VIA2_GDS), reg(sky130.VIA3_GDS)
-    # Union everything, then let klayout merge: a via overlapping both metals
-    # joins them into one polygon, which is the connectivity being asked for.
-    joined = (m2 + m3 + m4 + v2 + v3).merged()
+    metals = [reg(sky130.METAL2_GDS), reg(sky130.METAL3_GDS), reg(sky130.METAL4_GDS)]
+    cuts = [reg(sky130.VIA2_GDS), reg(sky130.VIA3_GDS)]
+
+    # every merged polygon of every metal is a piece; vias union the pieces
+    pieces = []
+    at = []
+    for li, metal in enumerate(metals):
+        for poly in metal.each():
+            at.append(li)
+            pieces.append(poly)
+
+    parent = list(range(len(pieces)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def union(i, j):
+        a, b = find(i), find(j)
+        if a != b:
+            parent[b] = a
+
+    for ci, cut in enumerate(cuts):
+        lo, hi = ci, ci + 1
+        for via in cut.each():
+            vr = db.Region(via)
+            touches = [
+                i
+                for i, poly in enumerate(pieces)
+                if at[i] in (lo, hi) and not db.Region(poly).interacting(vr).is_empty()
+            ]
+            for other in touches[1:]:
+                union(touches[0], other)
+
+    groups = {}
+    for i in range(len(pieces)):
+        groups.setdefault(find(i), db.Region()).insert(pieces[i])
+    joined = list(groups.values())
     return layout, joined
 
 
@@ -88,7 +136,10 @@ def main():
                     int((y + 0.2) / dbu),
                 )
             )
-            holder = joined.interacting(probe)
+            holder = next(
+                (c for c in joined if not c.interacting(probe).is_empty()),
+                db.Region(),
+            )
             if holder.is_empty():
                 broken += 1
                 detail.append(f"    {net}: no conductor at its {pts[0][2]} port")

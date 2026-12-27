@@ -17,13 +17,13 @@
     0,
     0,
     334.88,
-    70.0
+    65.0
   ],
   "CORE_AREA": [
     6.0,
     6.0,
     328.88,
-    63.120000000000005
+    57.68
   ],
   "FP_DEF_TEMPLATE": "dir::pins_70.def",
   "FP_TEMPLATE_MATCH_MODE": "strict",
