@@ -37,36 +37,28 @@ import re
 
 import phase_gen_place as logic
 
-#: This block's gate gap, and at 51 gaps it *is* the block's width: the
-#: devices come to 115.82 um and the packed block to `115.82 + 50 * gap`.
+#: This block's gate gap: the narrowest that routes the block folded into
+#: `ROW_PAIRS` pairs, measured by building it.
 #:
-#: **Measured, and the generator's 1.4 does not transfer.** Each 0.6 um buys
-#: one more metal3 riser column in every gap, and this block needs them: it
-#: puts 319 metal3 pads -- 148 gate landings and 171 signal rails -- where the
-#: generator puts 112, which at 1.4 is 1.72 pads a micrometre against 0.99. A
-#: riser runs from its pad past the ceiling, so it must find an x clear of
-#: every pad in *both* row bands, and at that density those columns do not
-#: exist:
+#:     gap   6 rows, um         4 rows, um
+#:     2.2   fails              --
+#:     2.4   fails              fails
+#:     2.6   fails              fails
+#:     2.8   fails              --
+#:     3.0   fails              fails
+#:     3.2   114.355 x 80.160   fails            <- this
+#:     3.6   123.955 x 80.160   179.555 x 54.730
+#:     4.0   --                 193.955 x 54.730
+#:     4.4   --                 208.355 x 54.730
 #:
-#:     gap   devices wide   router
-#:     1.4       185.82     fails: for_y8 finds no column after 600 rip-ups
-#:     2.0       229.62     fails: for_a7 finds no column after 600 rip-ups
-#:     2.2       244.22     fails: for_y6 finds no column after 600 rip-ups
-#:     2.4       258.82     fails: for_y8 finds no column after 600 rip-ups
-#:     2.6       273.42     closes: 87 nets, 217 via3 landings   <- this
-#:     3.2       317.22     closes
+#: Four rows are wider than the 135.7 um free beside the array at every gap
+#: that routes. Routing every pair's risers to one shared set of lanes above
+#: the block, six rows failed at every gap from 2.6 to 5.2 -- which is why
+#: `glue_route` gives each pair lanes of its own.
 #:
-#: Not `phase_gen_place.GATE_GAP`, which is the 3.2 row and costs 43.8 um
-#: more. Passed in, the way `scripts/phase-gen-layout.py` passes its own, so
-#: the constant the DAC switches place by is left alone.
-#:
-#: The sweep is one-sided on purpose: 2.5 is unmeasured, and a finer step
-#: than this would be measuring the wrong quantity. A riser column is
-#: `METAL3_WIDTH_MIN + METAL3_SPACING` = 0.6 um wide, so steps below that
-#: only slide the pads about rather than adding anywhere to put a riser --
-#: which is why the four failing rows differ in *which* pad fails and not in
-#: whether one does. 2.6 is the narrowest figure measured to close.
-GLUE_GAP = 2.6
+#: Not `phase_gen_place.GATE_GAP`, though the figure is the same: passed in,
+#: the way `scripts/phase-gen-layout.py` passes its own.
+GLUE_GAP = 3.2
 
 #: Which gates every slice is made of, and the order they sit in within it.
 #: The signal runs `dac_b[k]` -> inverter -> NOR -> NOR -> inverter ->
@@ -219,7 +211,7 @@ ROW_PAIRS = 3
 #: Height reserved above each row pair for that pair's metal4 lanes. A riser
 #: that only has to clear its own pair's pads is what lets the folded block
 #: route: `glue_route.join_by_pair` refuses a figure its lanes do not fit.
-CHANNEL = 10.0
+CHANNEL = 8.0
 
 
 def split_order(order, widths, pairs: int, gap: float) -> list[list[str]]:

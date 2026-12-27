@@ -74,6 +74,8 @@ def snap(um):
 #: (-0.245, 0.755) to (333.745, 158.745) against a strip that ends at 155.76.
 #: LibreLane owns the macro's area and the edge is not ours to draw on.
 W, H = template.analog_strip()
+#: The die, which every drawn shape must stay inside.
+DIE_W, DIE_H = template.die_area()
 
 #: Keep a wire's own half-width inside the boundary, since the grid marks
 #: centres and a route on the last cell would otherwise hang over the edge.
@@ -159,8 +161,32 @@ LAYERS = (
 LAYER_INDEX = {"met3": 0, "met4": 1}
 
 
+def inside_die(x0, y0, x1, y1):
+    """Slide a box fully inside the die, keeping its size.
+
+    A port that sits on a block edge where that edge IS the die edge gets a
+    landing pad centred on it, and half the pad then hangs off the die -- 9
+    polygons did, out to x = -0.245 and y = -0.150. Trimming the overhang is
+    the wrong repair: a pad clipped to 0.300 x 0.490 is 0.147 um2 against
+    `METAL3_MIN_AREA`'s 0.240, which is where this run's four `m3.1`
+    violations come from. So the pad keeps its area and moves, which still
+    covers the port because a pad is wider than the wire it lands.
+    """
+    w, h = x1 - x0, y1 - y0
+    if x0 < 0.0:
+        x0, x1 = 0.0, w
+    if x1 > DIE_W:
+        x0, x1 = DIE_W - w, DIE_W
+    if y0 < 0.0:
+        y0, y1 = 0.0, h
+    if y1 > DIE_H:
+        y0, y1 = DIE_H - h, DIE_H
+    return x0, y0, x1, y1
+
+
 def dbox(dbu, x0, y0, x1, y1):
     """A snapped box in database units."""
+    x0, y0, x1, y1 = inside_die(x0, y0, x1, y1)
     return db.Box(
         int(round(snap(x0) / dbu)),
         int(round(snap(y0) / dbu)),

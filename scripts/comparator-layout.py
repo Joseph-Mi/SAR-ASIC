@@ -94,7 +94,10 @@ def main() -> int:
     rows_hi = comparator_guard.row_extent(
         report["arranged"], report["placed"], report["sizes"], "p"
     )[3]
-    plan = comparator_route.trunk_plan(vias, nets, report["arranged"], (rows_lo, rows_hi), channel)
+    signal_ports = tuple(t for t in strongarm.TERMINALS if t not in ("vdd", "vss"))
+    plan = comparator_route.trunk_plan(
+        vias, nets, report["arranged"], (rows_lo, rows_hi), channel, signal_ports
+    )
     columns = comparator_route.assign_columns(plan, vias, nets)
     clashes = comparator_route.stub_conflicts(columns)
     if clashes:
@@ -106,7 +109,6 @@ def main() -> int:
                 f" gap {clash['gap']}, y overlap {clash['y_overlap']}"
             )
         raise SystemExit(f"{len(clashes)} stub conflicts")
-    signal_ports = tuple(t for t in strongarm.TERMINALS if t not in ("vdd", "vss"))
     laid, trunks = comparator_route.route_trunks(top, plan, columns)
     comparator_route.label_block_ports(top, trunks, signal_ports)
     print(f"  channel {channel[0]:.2f}..{channel[1]:.2f} um ({channel[1] - channel[0]:.2f} wide)")

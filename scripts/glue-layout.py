@@ -12,9 +12,12 @@ Its circuit is `analog.force_glue_devices`, which is verified in simulation
 and is what the benches build. Nothing here states the netlist a second time:
 the devices, their widths and the port order are read from that function.
 
-The machinery is the phase generator's, reused rather than copied -- two
-rows, a column per gate, metal1 strap rails, a metal3 landing per gate, and
-metal4 lanes above the block. What this block adds is `layout/glue_place.py`,
+The machinery is the phase generator's, reused rather than copied -- a
+column per gate, metal1 strap rails, a metal3 landing per gate, and metal4
+lanes. The columns are folded into `glue_place.ROW_PAIRS` stacked row pairs so
+the block fits beside the array, each pair with its own lanes, and
+`layout/glue_route.py` joins the pairs and brings every terminal out on the
+right face. What this block adds to the placing is `layout/glue_place.py`,
 whose column rule merges a NOR's four devices into one column instead of two
 (the DAC switches paid 37.5 um of width for not doing that) and whose gate
 order is searched against three controls rather than asserted.

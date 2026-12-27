@@ -263,11 +263,30 @@ def main() -> int:
     import analog
 
     met4 = (sky130.METAL4_PIN_GDS, sky130.METAL4_LABEL_GDS)
-    places = {
-        net: (min(xs), lanes[net], *met4)
-        for group in (runs, phases, bulk)
-        for net, xs in group.items()
+    half = input_switch_route.BUS_WIDTH / 2
+    climbs = {net: xs for group in (runs, phases, bulk) for net, xs in group.items()}
+    spans = {
+        net: input_switch_route.grown_span(min(climbs[net]) - half, max(climbs[net]) + half)
+        for net in sorted(climbs, key=lanes.get)
     }
+    # Inside the block's present edges, so no extension can grow it.
+    (x0, _), (x1, _) = written.get_bounding_box()
+    at = input_switch_route.fan_ports(
+        spans,
+        {net: min(xs) for net, xs in climbs.items()},
+        (x0 + half, x1 - half),
+    )
+    added = 0.0
+    for net, x in at.items():
+        lo, hi = spans[net]
+        for a, b in ((x - half, lo), (hi, x + half)):
+            if b - a > sky130.LAYOUT_GRID / 2:
+                array_bottom.rectangle(
+                    written, (a, lanes[net] - half), (b, lanes[net] + half), sky130.METAL4_GDS
+                )
+                added += b - a
+    print(f"  ports fanned along their lanes: {added:.2f} um of metal4 added")
+    places = {net: (x, lanes[net], *met4) for net, x in at.items()}
     places["vs"] = (
         vs["spine_x"],
         vs["rows"][min(vs["rows"])][2],

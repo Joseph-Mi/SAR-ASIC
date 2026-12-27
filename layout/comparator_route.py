@@ -21,6 +21,8 @@ module does the rails and the ring ties; the signal nets follow.
 
 from __future__ import annotations
 
+import math
+
 import rings
 import sky130
 from array_bottom import rectangle as _rectangle
@@ -422,6 +424,21 @@ GRID_SLACK = sky130.LAYOUT_GRID / 100
 #: The shortest trunk `m3.6` will accept at `TRUNK_WIDTH`.
 TRUNK_MIN_LENGTH = rings.snap(sky130.METAL3_MIN_AREA / TRUNK_WIDTH + rings.sky130.LAYOUT_GRID)
 
+#: The square an inter-block router lands on a metal3 port: the smallest the
+#: minimum-area rule allows, so it is wider than the trunk under it.
+PORT_LANDING = rings.snap(math.sqrt(sky130.METAL3_MIN_AREA))
+
+
+def trunk_step(*ports: bool) -> float:
+    """Centre spacing of two neighbouring trunks, given which carry a port.
+
+    A trunk at `TRUNK_PITCH` is legal and cannot be landed on: the landing on
+    a port overhangs its trunk and comes inside `METAL3_SPACING` of the next
+    one. A port needs room for its own landing, and two need room for both.
+    """
+    reach = sum(PORT_LANDING / 2 if port else TRUNK_WIDTH / 2 for port in ports)
+    return max(TRUNK_PITCH, rings.snap(reach + sky130.METAL3_SPACING))
+
 
 def label_block_ports(top, drawn, ports) -> int:
     """Put each block port on its own trunk, as a pin and a label.
@@ -474,7 +491,7 @@ def label_block_ports(top, drawn, ports) -> int:
     return written
 
 
-def trunk_plan(vias, nets, arranged, bounds, channel) -> dict:
+def trunk_plan(vias, nets, arranged, bounds, channel, ports=()) -> dict:
     """Give each signal net a metal3 trunk, ordered so stubs travel least.
 
     A net with terminals in **both** rows gets its trunk in the channel
@@ -504,30 +521,37 @@ def trunk_plan(vias, nets, arranged, bounds, channel) -> dict:
     for net in sorted(members):
         groups[row_span(members[net])].append(net)
 
+    def steps(group):
+        pairs = zip(group, group[1:], strict=False)
+        return [trunk_step(a in ports, b in ports) for a, b in pairs]
+
     plan = {}
     # Crossing nets fill the channel from its lower edge upward. Any y
     # strictly between the rows gives the guarantee, so the order within
     # the channel is free and taken alphabetically for reproducibility.
-    cursor = channel[0] + TRUNK_WIDTH / 2
-    for net in groups[1]:
-        if cursor + TRUNK_WIDTH / 2 > channel[1]:
+    y = channel[0] + TRUNK_WIDTH / 2
+    for net, step in zip(groups[1], [0.0, *steps(groups[1])], strict=False):
+        y += step
+        if y + TRUNK_WIDTH / 2 > channel[1]:
+            needed = sum(steps(groups[1])) + TRUNK_WIDTH
             raise ValueError(
                 f"the channel holds {len(groups[1])} crossing trunks only if it"
-                f" is {len(groups[1]) * TRUNK_PITCH:.2f} um;"
-                f" it is {channel[1] - channel[0]:.2f}"
+                f" is {needed:.2f} um; it is {channel[1] - channel[0]:.2f}"
             )
-        plan[net] = (cursor, members[net])
-        cursor += TRUNK_PITCH
+        plan[net] = (y, members[net])
     # Row-local nets sit outside their own row, so their stubs travel away
     # from the channel and never share a height with a crossing stub.
     below = low - TRUNK_WIDTH / 2
-    for net in groups[0]:
+    for net, step in zip(groups[0], [0.0, *steps(groups[0])], strict=False):
+        below -= step
         plan[net] = (below, members[net])
-        below -= TRUNK_PITCH
-    above = high + TRUNK_WIDTH / 2
-    for net in groups[2]:
+    # The topmost trunk is the block's upper edge, so it stays where a plain
+    # `TRUNK_PITCH` stack would put it and any wider step is taken downward,
+    # over the row's own devices, rather than out of the footprint.
+    above = high + TRUNK_WIDTH / 2 + TRUNK_PITCH * (len(groups[2]) - 1)
+    for net, step in zip(groups[2][::-1], [0.0, *steps(groups[2])[::-1]], strict=False):
+        above -= step
         plan[net] = (above, members[net])
-        above += TRUNK_PITCH
     return plan
 
 
