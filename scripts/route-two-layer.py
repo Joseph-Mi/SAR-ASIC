@@ -523,16 +523,47 @@ def main():
         overlap and miss adjacency: two routes one grid step apart share no
         cell, so `present` never exceeds one and nothing is ever reported as
         contended, while they are drawn 0.5 um apart against a 0.6 um rule.
-        `SELF_MARGIN` is already that clearance in cells; charging it here is
-        what makes "too close" and "on top of" the same event to the price.
+        `CONTEST` is that clearance in cells -- not `SELF_MARGIN`, which
+        this docstring named for months while the code used `CONTEST` and
+        nothing read `SELF_MARGIN` at all. Charging it here is what makes
+        "too close" and "on top of" the same event to the price.
         """
+        # Each cell is charged ONCE for this net, however many of the net's
+        # own path cells put a halo on it.
+        #
+        # Without the set, consecutive cells of one path overlap -- at
+        # CONTEST 2 the halo is 5x5 and two adjacent cells share 20 of
+        # them -- so **a net contests itself**. Measured: one straight
+        # 40-cell route, alone on the die, leaves 210 cells reading
+        # `present > 1`, peaking at 5. Three consequences, all of which
+        # were live:
+        #
+        #   * "cells contested" measured nothing. The run that prompted
+        #     this printed 6397 climbing to 14127 across eight rounds with
+        #     all 16 nets routed every round -- that is a count of how
+        #     much wire exists, not of how much of it conflicts.
+        #   * the convergence exit `if not shared` could never fire once
+        #     anything was routed, so every run went the full eight rounds
+        #     whether or not it had settled.
+        #   * `history` is a permanent mark, so each round every net was
+        #     charged for keeping its own previous path -- PathFinder's
+        #     mechanism for breaking a deadlock, turned on a net that was
+        #     in no deadlock.
+        #
+        # So the negotiation this router is built around has been reading
+        # its own wire as congestion for as long as it has existed, which
+        # is the likeliest reason four parameter changes all moved the
+        # result by less than two violations.
+        halo = set()
         for path in paths:
             for gx, gy, al in path:
                 for i in range(-CONTEST, CONTEST + 1):
                     for j in range(-CONTEST, CONTEST + 1):
                         ax, ay = gx + i, gy + j
                         if 0 <= ax < nx and 0 <= ay < ny:
-                            present[al][ay * nx + ax] += delta
+                            halo.add((al, ay * nx + ax))
+        for al, idx in halo:
+            present[al][idx] += delta
 
     for rnd in range(ROUNDS):
         pressure = PRESSURE * (rnd + 1)
