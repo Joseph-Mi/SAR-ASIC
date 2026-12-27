@@ -297,10 +297,33 @@ def rasterise(layout, nx, ny):
         for clear in (keep + WIRE / 2, keep + PAD_HALF):
             grown = (region.sized(int(clear / dbu)) + capm_keep).merged()
             blocked = bytearray(nx * ny)
-            for poly in grown.merged().each():
+            # Rectangles, not each polygon's BOUNDING BOX.
+            #
+            # `poly.bbox()` of a merged polygon blocks everything inside its
+            # extent, so a guard ring blocks the whole cell it surrounds and
+            # an L-shaped block blocks its notch. Measured over the strip,
+            # the free fraction this router could see against the true one:
+            #
+            #     met1  11.8%  against  40.2%
+            #     met2  35.7%           51.2%
+            #     met3  41.5%           51.5%
+            #     met4  48.9%           53.8%
+            #
+            # On met1 it was being shown a quarter of the space that exists.
+            # `decompose_trapezoids_to_region` splits each polygon into
+            # rectangles covering it exactly: same geometry, no filled holes.
+            #
+            # Rounding stays OUTWARD -- floor the low edge, ceil the high --
+            # so a partly covered cell is still blocked. The bbox version was
+            # outward by accident; here it must be deliberate, because the
+            # point is that fewer cells are blocked, and an off-by-one now
+            # lets a route touch an obstacle rather than merely wasting room.
+            for poly in grown.decompose_trapezoids_to_region().each():
                 bb = poly.bbox().to_dtype(dbu)
-                for gy in range(max(0, int(bb.bottom / STEP)), min(ny, int(bb.top / STEP) + 1)):
-                    for gx in range(max(0, int(bb.left / STEP)), min(nx, int(bb.right / STEP) + 1)):
+                lo_y, hi_y = math.floor(bb.bottom / STEP), math.ceil(bb.top / STEP)
+                lo_x, hi_x = math.floor(bb.left / STEP), math.ceil(bb.right / STEP)
+                for gy in range(max(0, lo_y), min(ny, hi_y + 1)):
+                    for gx in range(max(0, lo_x), min(nx, hi_x + 1)):
                         blocked[gy * nx + gx] = 1
             maps.append(blocked)
         out.append(maps[0])
@@ -398,7 +421,8 @@ def main():
     blocked, via_blocked = rasterise(layout, nx, ny)
     for i, (_, _, _) in enumerate(LAYERS):
         free = nx * ny - sum(blocked[i])
-        print(f"  {'met3' if i == 0 else 'met4'}: {100 * free / (nx * ny):.1f}% free")
+        name = {v: k for k, v in LAYER_INDEX.items()}.get(i, f"layer{i}")
+        print(f"  {name}: {100 * free / (nx * ny):.1f}% free")
 
     x0, y0, x1, y1 = ARRAY_BOX
     array = {
@@ -642,7 +666,28 @@ def main():
         for name, ports in jobs:
             if name in routed:
                 occupy(routed.pop(name), -1)
-            banned = set() if any(p.block == "cap_array" for p in ports) else array
+            # DD-13: nothing is routed over the array, INCLUDING the nets
+            # that terminate on it.
+            #
+            # This read `set() if any(p.block == "cap_array" ...)`, which
+            # lifts the ban entirely for exactly the twelve nets most likely
+            # to cross -- the eleven bits and `top`. Measured on the routed
+            # tile: **88.3 um2 of route metal over the array**, which is a
+            # hard constraint violated, not a cost.
+            #
+            # The ban cannot be absolute either, because those nets have to
+            # reach ports that are inside the block's own footprint. What is
+            # exempted is the port's own cells and its certified escape
+            # corridor -- geometry `crossing_nets` has already measured to
+            # be clear -- and nothing else. So a net may leave the array at
+            # its own port and may not travel across it.
+            own = set()
+            for prt in ports:
+                if prt.block != "cap_array":
+                    continue
+                for cell in terminals(prt):
+                    own.add((cell[0], cell[1]))
+            banned = array - own
             anchor = terminals(ports[0])
             paths, ok, why = [], True, ""
             for other in ports[1:]:
