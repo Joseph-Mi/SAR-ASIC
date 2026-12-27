@@ -547,3 +547,43 @@ pitch cannot be presented to a router and legalised by it.
 
 That is a change to `layout/array_place.py`, and it is the next thing on the
 critical path for intra-analog routing.
+
+## Gates closed so far, with what each one measured
+
+Ticked here only when the number is beside it, and only against a named file.
+
+- [x] **Full-tile DRC on the unrouted placement: 0 on all five decks.**
+  `build/tile/sar_tile_draft.gds`, six analog blocks plus the hardened
+  digital macro, **360,557 shapes** over the full 334.88 x 225.76 die.
+  Magic "No errors found."; KLayout FEOL, BEOL, pin check and zero-area each
+  0, with the `feol:`/`beol:` switch lines read out of the logs, since a raw
+  deck call reports 0 on anything. The macro is genuinely present and not a
+  dangling reference: **168,549 polygons and 23,441 um2** sit above y 155.76.
+  What this does NOT establish: the routed tile, which has not been run
+  through the decks as a whole.
+- [x] **The array's port fan-out.** 0.510 um pitch to **2.000 um**, measured
+  through `crossing_nets.ports` against the 0.600 um two minimum-width wires
+  need, mutation-checked at 0.51. Footprint unchanged, couplings to `top`
+  moved under 0.001 fF.
+- [x] **Inter-block routing, best measured: 13 of 16 nets electrically whole
+  at 38 DRC violations**, on `build/tile/sar_tile_routed.gds` as the run
+  wrote it, graded by `make route-connected` (the unrouted draft reads 0
+  whole, so a whole net is the router's doing). Was 136 before the fan-out.
+
+### Still open, and not to be read as nearly done
+
+- [ ] 3 nets never whole: `top`, `phi_top`, one of the `phi_bot` pair. `top`
+      has no legal met3 exit from the array at all -- a via3 between plates
+      needs about 2.98 um against a 2.08 um row gap, and met4 to the right
+      crosses the supply stripe lane and shorts to a stripe, which **no DRC
+      deck reports**.
+- [ ] 38 violations, of which **30 are inside blocks**: 12 `m4.2` in the
+      input switches, 6 `m3.2` in the comparator, 7 in the array, 4 in the
+      top switch. 3 `capm.2b_a` and 5 others fall between blocks.
+- [ ] Full-tile DRC on the **routed** tile.
+- [ ] Tile LVS. Nothing has counted the tile's nets, and five clean decks do
+      not substitute: the comparator had three joined net pairs that every
+      deck called clean and only an extraction's net count caught.
+- [ ] Tile PEX, antenna, ERC, density fill. None attempted.
+- [ ] The floorplan does not hold the DFT glue: seven blocks are 102.2% of
+      the strip.

@@ -644,7 +644,7 @@ def plan_risers(boxes, ceiling, ports=(), ripups: int = RIPUP_LIMIT) -> tuple[di
     )
 
 
-def join_on_lanes(top, boxes, rectangle=_rectangle, ceiling=None, ports=()):
+def join_on_lanes(top, boxes, rectangle=_rectangle, ceiling=None, ports=(), reach=None):
     """Join every net: metal3 risers from the pads to metal4 lanes above.
 
     Metal4 leaves the rows entirely: each net that climbs gets one
@@ -655,6 +655,10 @@ def join_on_lanes(top, boxes, rectangle=_rectangle, ceiling=None, ports=()):
 
     `plan_risers` chooses the metal3. Tracks are packed from the spans of
     the risers actually chosen, so two lanes on a track cannot collide.
+
+    `reach` maps a net to an x its lane must also extend to, for a port that
+    leaves by a side face or a net carried on to another row pair. Those nets
+    must be in `ports`, so that they have a lane at all.
 
     Returns net -> `(lane_y, columns, first_x, last_x)` for the nets that
     have a lane, which every port does.
@@ -679,6 +683,11 @@ def join_on_lanes(top, boxes, rectangle=_rectangle, ceiling=None, ports=()):
             extent[net] = (first - grow, last + grow)
         else:
             extent[net] = (first - l_half, last + l_half)
+    for net, x in (reach or {}).items():
+        if net not in extent:
+            raise ValueError(f"{net} is to reach x={x:.2f} and has no lane")
+        low, high = extent[net]
+        extent[net] = (low, max(high, x + l_half))
     track_of: dict[str, int] = {}
     track_right: list[float] = []
     for name in sorted(extent, key=lambda key: (extent[key][0], key)):

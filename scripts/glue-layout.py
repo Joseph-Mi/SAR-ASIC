@@ -33,6 +33,8 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / p) for p in ("tech", "reference", "model", "sim", "layout")]
 
+import glue_route  # noqa: E402
+
 import analog  # noqa: E402
 import comparator_layout  # noqa: E402
 import devices  # noqa: E402
@@ -57,6 +59,7 @@ GAP = float(os.environ.get("GLUE_GAP", glue_place.GLUE_GAP))
 
 #: Row pairs, two device rows each. Overridable for the same reason.
 PAIRS = int(os.environ.get("GLUE_PAIRS", glue_place.ROW_PAIRS))
+CHANNEL = float(os.environ.get("GLUE_CHANNEL", glue_place.CHANNEL))
 
 
 def scheme():
@@ -158,7 +161,7 @@ def main() -> int:
         mark = "  <- taken" if name == chosen else ""
         print(f"    {name:13} {table[name]:9.2f}{mark}")
 
-    placed, baselines = glue_place.pack(body, order, sizes, GAP, PAIRS)
+    placed, baselines = glue_place.pack(body, order, sizes, GAP, PAIRS, CHANNEL)
     width = max(x + w for _, x, w, _, _ in placed.values())
     height = max(baselines[r] + h for r, _, _, h, _ in placed.values())
     strip_w, strip_h = template.analog_strip()
@@ -271,28 +274,24 @@ def main() -> int:
     print(f"  signals: {len(risen)} rails raised to metal3")
 
     boxes = phase_gen_route.pad_boxes(gated, risen, body)
-    joined = phase_gen_route.join_on_lanes(
-        written,
-        boxes,
-        array_bottom.rectangle,
-        ceiling=written.get_bounding_box()[1][1],
-        ports=set(analog.force_glue_terminals()),
+    declared = set(analog.force_glue_terminals())
+    signal_places, routed = glue_route.join_by_pair(
+        written, boxes, rung, declared, array_bottom.rectangle
     )
     print(
-        f"  nets: {len(joined)} joined on metal4, "
-        f"{sum(row[1] for row in joined.values())} via3 landings"
+        f"  nets: {routed['lanes']} lanes on metal4, {routed['landings']} via3 landings; "
+        f"{len(routed['cross'])} cross pairs on spines: {' '.join(routed['cross'])}"
     )
+    print("  channel used above each pair, um: " + " ".join(f"{h:.2f}" for h in routed["heights"]))
 
     pad1 = (sky130.VIA1_SIDE + 2 * sky130.VIA1_METAL1_ENCLOSURE_ADJACENT) / 2
     anchors = [
         (net, "METAL1_GDS", (x - pad1, x + pad1, edge - pad1, edge + pad1))
         for (net, x, edge) in tied.values()
     ]
-    declared = set(analog.force_glue_terminals())
     places = {
-        net: (first, lane_y, sky130.METAL4_PIN_GDS, sky130.METAL4_LABEL_GDS)
-        for net, (lane_y, _n, first, _last) in joined.items()
-        if net in declared
+        net: (x, y, sky130.METAL4_PIN_GDS, sky130.METAL4_LABEL_GDS)
+        for net, (x, y) in signal_places.items()
     }
     for row, rail in sorted(rail_of_row.items()):
         (x0, edge), (x1, _top) = rung[row]["centre"]

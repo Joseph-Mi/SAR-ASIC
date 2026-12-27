@@ -216,6 +216,11 @@ def widths_of(devices, sizes, gap: float = GLUE_GAP) -> dict[str, float]:
 #: 276 um bar, which fits nowhere in the analog strip.
 ROW_PAIRS = 3
 
+#: Height reserved above each row pair for that pair's metal4 lanes. A riser
+#: that only has to clear its own pair's pads is what lets the folded block
+#: route: `glue_route.join_by_pair` refuses a figure its lanes do not fit.
+CHANNEL = 10.0
+
 
 def split_order(order, widths, pairs: int, gap: float) -> list[list[str]]:
     """Cut the column order into `pairs` contiguous runs, the widest as narrow
@@ -244,7 +249,14 @@ def split_order(order, widths, pairs: int, gap: float) -> list[list[str]]:
     return [order[a:b] for a, b in zip(cuts, cuts[1:], strict=False)]
 
 
-def pack(devices, order, sizes, gap: float = GLUE_GAP, pairs: int = ROW_PAIRS):
+def pack(
+    devices,
+    order,
+    sizes,
+    gap: float = GLUE_GAP,
+    pairs: int = ROW_PAIRS,
+    channel: float = CHANNEL,
+):
     """Place each column: nfets below and pfets above, in `pairs` stacked pairs.
 
     Rows are keyed `n0`, `p0`, `n1`, ... from the bottom: the flavour letter
@@ -272,6 +284,7 @@ def pack(devices, order, sizes, gap: float = GLUE_GAP, pairs: int = ROW_PAIRS):
         + guard.ring_allowance("p")
         + guard.ring_allowance("n")
         + max(guard.row_gap("p"), guard.row_gap("n"))
+        + channel
     )
 
     placed, baselines = {}, {}
