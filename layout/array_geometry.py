@@ -102,5 +102,19 @@ def pitch_y(lanes: int, side: float) -> float:
     return on_grid(max(sky130.mim_pitch(side), lanes * track_pitch()))
 
 
+#: Vertical pitch of the branch ports on the right face.
+#:
+#: The trunks step one `track_pitch` (0.51) in x, which is legal for metal2 and
+#: not for the metal3 wire an inter-block router leaves on: two of those need
+#: width plus spacing, 0.6. Spreading the ports in y instead costs no area, and
+#: 2.0 rather than 0.6 leaves the router room for a via3 landing on each.
+PORT_PITCH = 2.0
+
+
+def port_side() -> float:
+    """Width of a port's metal3 stub: a via2 landing with its wider enclosure."""
+    return on_grid(sky130.VIA2_SIDE + 2 * sky130.VIA2_METAL3_ENCLOSURE_ADJACENT, multiple=2)
+
+
 def output_margin(n_bits: int) -> float:
     return sky130.MIM_METAL_SPACING + (n_bits + 1) * track_pitch() + metal2_width()

@@ -55,6 +55,9 @@ GENCELL_OPTIONS = "conn_gates 1"
 #: module's.
 GAP = float(os.environ.get("GLUE_GAP", glue_place.GLUE_GAP))
 
+#: Row pairs, two device rows each. Overridable for the same reason.
+PAIRS = int(os.environ.get("GLUE_PAIRS", glue_place.ROW_PAIRS))
+
 
 def scheme():
     return analog.NonOverlap(devices=devices.Sky130("tt"))
@@ -155,11 +158,11 @@ def main() -> int:
         mark = "  <- taken" if name == chosen else ""
         print(f"    {name:13} {table[name]:9.2f}{mark}")
 
-    placed, baselines = glue_place.pack(body, order, sizes, GAP)
+    placed, baselines = glue_place.pack(body, order, sizes, GAP, PAIRS)
     width = max(x + w for _, x, w, _, _ in placed.values())
-    height = baselines["p"] + max(h for r, _, _, h, _ in placed.values() if r == "p")
+    height = max(baselines[r] + h for r, _, _, h, _ in placed.values())
     strip_w, strip_h = template.analog_strip()
-    print(f"  two rows, devices {width:.2f} x {height:.2f} um")
+    print(f"  {2 * PAIRS} rows, devices {width:.2f} x {height:.2f} um")
     if width > strip_w or height > strip_h:
         raise SystemExit(
             f"the packed block is {width:.2f} x {height:.2f} um and the analog strip "
@@ -252,6 +255,17 @@ def main() -> int:
     )
     print(f"  supplies: {len(tied)} rails dropped onto a ring")
 
+    rail_of_row: dict[str, str] = {}
+    for (device, _which), (net, _x, _edge) in tied.items():
+        row = placed[device][0]
+        if rail_of_row.setdefault(row, net) != net:
+            raise SystemExit(
+                f"row {row} ties to {net} and {rail_of_row[row]}: a row carries one "
+                "rail, so either the placement or the netlist disagrees with itself"
+            )
+    straps = phase_gen_route.strap_rings(written, rung, rail_of_row, array_bottom.rectangle)
+    print(f"  rails: {' '.join(sorted(straps))} strapped across their rings")
+
     signals = phase_gen_route.signal_rails(body, placed)
     risen = phase_gen_route.reach_rails(written, placed, strapped, signals, array_bottom.rectangle)
     print(f"  signals: {len(risen)} rails raised to metal3")
@@ -280,22 +294,9 @@ def main() -> int:
         for net, (lane_y, _n, first, _last) in joined.items()
         if net in declared
     }
-    rail_of_row: dict[str, set[str]] = {}
-    for (device, _which), (net, _x, _edge) in tied.items():
-        rail_of_row.setdefault(placed[device][0], set()).add(net)
-    for row, rails in sorted(rail_of_row.items()):
-        if len(rails) != 1:
-            raise SystemExit(
-                f"row {row} ties to {sorted(rails)}: a row carries one rail, "
-                "so either the placement or the netlist disagrees with itself"
-            )
+    for row, rail in sorted(rail_of_row.items()):
         (x0, edge), (x1, _top) = rung[row]["centre"]
-        places[next(iter(rails))] = (
-            (x0 + x1) / 2,
-            edge,
-            sky130.METAL1_PIN_GDS,
-            sky130.METAL1_LABEL_GDS,
-        )
+        places[rail] = ((x0 + x1) / 2, edge, sky130.METAL1_PIN_GDS, sky130.METAL1_LABEL_GDS)
     ports = input_switch_route.add_ports(written, analog.force_glue_terminals(), places)
     print(f"  ports: {len(ports)} -- {' '.join(ports)}")
 
@@ -309,6 +310,10 @@ def main() -> int:
             "written and before a deck can call it clean."
         )
     print("  shorts: none")
+    broken = phase_gen_route.opens(written, boxes, anchors)
+    if broken:
+        raise SystemExit(f"nets left in pieces, which no DRC deck reports: {broken}")
+    print("  opens: none")
 
     library.write_gds(str(OUT))
     (lower, upper) = written.get_bounding_box()

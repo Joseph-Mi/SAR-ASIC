@@ -370,6 +370,42 @@ def tie_supplies(top, placed, strapped, drawn, carried, rectangle=_rectangle):
     return tied
 
 
+def strap_rings(top, drawn, rail_of_row, rectangle=_rectangle) -> dict:
+    """Join the rings that carry one rail, for a block with several row pairs.
+
+    Each ring is a frame of its own, so three rows on `vdd` are three separate
+    nets until something joins them, and no DRC deck reports an open. One
+    metal2 strap per rail stands left of every ring, and each ring reaches its
+    strap by a metal1 stub at its mid-height, where nothing but the ring is.
+
+    Returns net -> the strap's x.
+    """
+    import rings
+    import sky130
+
+    v1 = sky130.VIA1_SIDE / 2
+    pad1 = (sky130.VIA1_SIDE + 2 * sky130.VIA1_METAL1_ENCLOSURE_ADJACENT) / 2
+    # met2 asks more on two adjacent sides than its plain figure; met1's
+    # adjacent enclosure is the larger of the two and serves both layers.
+    pad2 = pad1
+    ring_half = max(rings.PSUB.strap_width, rings.NWELL.strap_width) / 2
+    pitch = 2 * pad1 + 2 * sky130.METAL2_SPACING
+    left = min(ring["centre"][0][0] for ring in drawn.values())
+    straps = {}
+    for index, net in enumerate(sorted(set(rail_of_row.values()))):
+        x = rings.snap(left - ring_half - (index + 1) * pitch)
+        ys = []
+        for row in sorted(r for r, rail in rail_of_row.items() if rail == net):
+            (x0, y0), (_x1, y1) = drawn[row]["centre"]
+            y = rings.snap((y0 + y1) / 2)
+            rectangle(top, (x - pad1, y - pad1), (x0, y + pad1), sky130.METAL1_GDS)
+            rectangle(top, (x - v1, y - v1), (x + v1, y + v1), sky130.VIA1_GDS)
+            ys.append(y)
+        rectangle(top, (x - pad2, min(ys) - pad2), (x + pad2, max(ys) + pad2), sky130.METAL2_GDS)
+        straps[net] = x
+    return straps
+
+
 def signal_rails(devices, placed) -> dict:
     """Which of each device's rails carry a net rather than a supply.
 

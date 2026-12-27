@@ -17,6 +17,8 @@ import pytest
 
 import glue_place as place
 import phase_gen_place as logic
+import phase_gen_route as route
+import rings
 
 
 def nor(gate: str, inputs, out: str, *, flavour_nets=("vdd", "vss")) -> list[str]:
@@ -116,3 +118,41 @@ def test_the_net_map_is_built_by_the_same_rule_as_the_placement():
     mine = place.nets(body)
     assert mine["sel"] == {"for_sel", "for_a0", "for_a1", "for_a2"}
     assert set(logic.nets(body)["sel"]) != mine["sel"]
+
+
+def test_the_row_cut_keeps_the_order_and_narrows_the_block():
+    """Contiguous, complete, and narrower than one run: the control is one pair."""
+    order = [f"g{k}" for k in range(9)]
+    widths = dict.fromkeys(order, 2.0) | {"g0": 6.0}
+    runs = place.split_order(order, widths, 3, gap=1.0)
+    assert [gate for run in runs for gate in run] == order
+    assert len(runs) == 3
+
+    def widest(cut):
+        return max(sum(widths[g] for g in run) + len(run) - 1 for run in cut)
+
+    assert widest(runs) < widest(place.split_order(order, widths, 1, gap=1.0))
+    # 9 for g0 and g1, then the other seven go four and three: 11.
+    assert widest(runs) == 11.0
+
+
+def test_more_row_pairs_than_columns_is_refused():
+    with pytest.raises(ValueError, match="cannot make"):
+        place.split_order(["g"], {"g": 1.0}, 2, gap=1.0)
+
+
+def test_two_rings_on_one_rail_are_open_until_they_are_strapped():
+    """The failure folding introduces: no deck reports two rings on one supply
+    that nothing joins, so the unstrapped half is the control."""
+    gdspy = pytest.importorskip("gdspy")
+    cell = gdspy.Cell("rings", exclude_from_current=True)
+    drawn, anchors = {}, []
+    for row, bottom in (("n0", 0.0), ("n1", 10.0)):
+        centre = ((0.0, bottom), (8.0, bottom + 4.0))
+        rings.draw(cell, centre, rings.PSUB)
+        drawn[row] = {"centre": centre}
+        anchors.append(("vss", "METAL1_GDS", (3.9, 4.1, bottom - 0.1, bottom + 0.1)))
+
+    assert route.opens(cell, [], anchors) == {"vss": 2}
+    route.strap_rings(cell, drawn, {"n0": "vss", "n1": "vss"})
+    assert route.opens(cell, [], anchors) == {}

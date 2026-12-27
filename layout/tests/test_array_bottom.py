@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import pytest
 
+import plates
 import sky130
 from array_bottom import branch_label
 from array_check import extract
 from array_gds import TOP, write_gds
+from array_geometry import port_side
 from array_place import placement
 from interface import N_BITS
 from sar import branch_slices
@@ -32,7 +34,7 @@ def test_extracted_branches_match_the_golden_unit_sets(tmp_path, n_bits):
     nets = {}
     for branch in range(n_bits + 1):
         label = labels[branch_label(branch, n_bits)]
-        nets[branch] = probe("m2", *label.position)
+        nets[branch] = probe("m3", *label.position)
     assert len(set(nets.values())) == n_bits + 1, "bottom branches are shorted"
     members = {branch: set() for branch in nets}
     for unit in drawn.units:
@@ -63,7 +65,7 @@ def test_a_removed_bottom_via_is_detected(tmp_path):
     )
     unit = next(u for u in drawn.units if u.slot == 0)
     assert probe("m3", unit.x + drawn.side / 2, unit.y + drawn.side / 2) != probe(
-        "m2", *label.position
+        "m3", *label.position
     )
     assert extractor.netlist() is not None
 
@@ -81,15 +83,33 @@ def test_a_short_between_bottom_branches_is_detected(tmp_path):
     top.add(
         gdspy.FlexPath(
             [first, (first[0], second[1]), second],
-            sky130.VIA2_SIDE,
-            layer=sky130.METAL2_GDS[0],
-            datatype=sky130.METAL2_GDS[1],
+            sky130.METAL3_WIDTH_MIN,
+            layer=sky130.METAL3_GDS[0],
+            datatype=sky130.METAL3_GDS[1],
         )
     )
     library.write_gds(str(path))
     extractor, probe = extract(path)
-    assert probe("m2", *first) == probe("m2", *second)
+    assert probe("m3", *first) == probe("m3", *second)
     assert extractor.netlist() is not None
+
+
+def test_every_port_leaves_the_right_face_clear_of_its_neighbours(tmp_path):
+    """A router leaves each port on metal3, so the heights are what must be apart."""
+    gdspy = pytest.importorskip("gdspy")
+    path = tmp_path / "cap_array.gds"
+    write_gds(placement(), path)
+    top = gdspy.GdsLibrary(infile=str(path)).cells[TOP]
+    ports = [
+        label for label in top.labels if (label.layer, label.texttype) == sky130.METAL3_LABEL_GDS
+    ]
+    names = {branch_label(k, N_BITS) for k in range(N_BITS + 1)} | {plates.DUMMY_TIE}
+    assert sorted(label.text for label in ports) == sorted(names)
+    heights = sorted(float(label.position[1]) for label in ports)
+    apart = min(high - low for low, high in zip(heights, heights[1:], strict=False))
+    assert apart >= sky130.METAL3_WIDTH_MIN + sky130.METAL3_SPACING
+    edge = top.get_bounding_box()[1][0]
+    assert all(edge - label.position[0] <= port_side() for label in ports)
 
 
 def test_the_routed_gds_stays_inside_the_analog_strip(tmp_path):
