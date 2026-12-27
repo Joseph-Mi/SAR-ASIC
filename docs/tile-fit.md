@@ -587,3 +587,62 @@ Ticked here only when the number is beside it, and only against a named file.
 - [ ] Tile PEX, antenna, ERC, density fill. None attempted.
 - [ ] The floorplan does not hold the DFT glue: seven blocks are 102.2% of
       the strip.
+
+## The instruments were the bottleneck, not the die
+
+Three defects found in one night, each of which made the routing problem
+look harder than it is. None was a parameter, and tuning parameters is what
+the preceding week went on.
+
+**1. The MiM's own contact was counted as a via.** In the drawn array 1173
+of 1322 via3 shapes land on a `capm` plate -- they are the capacitor's
+top-plate contacts. Counted as met3-to-met4 cuts they weld all 1024 plates
+into one conductor, so `b0..b9`, `bd` and `top` extracted as a single net
+before anything was routed.
+
+* In `scripts/route-connected.py` that made every whole-net count this
+  branch produced meaningless: a bit could read whole because a route
+  touched *any other* array net, and a short between two bits was
+  indistinguishable from correct wiring.
+* In `sim/crossing_nets.py` it was worse, because that module does not
+  grade -- it **declares which faces a port may escape on, and the router
+  aims at what it declares**. With the plates welded, every bit claimed
+  every face was open, `left` included, which is through the middle of the
+  array. Hence 68.7 um2 of route met4 over the array, 22% of all of it: the
+  DD-13 violation had a cause and was not a router that wandered.
+
+Fixed in both. After the fix `b0` reads `right:met3; bottom:met2/met3;
+top:met2`, which matched an independent audit's prediction exactly, and the
+ports still claiming `left` are down from twelve to `vss`, `b8` and `top`.
+
+**2. Obstacles were rasterised by bounding box.** A guard ring blocked the
+whole cell it surrounds and an L-shaped block blocked its notch. The free
+fraction the router could see, against the true one:
+
+```
+   met1  11.8%  against  40.2%
+   met2  35.7%           51.2%
+   met3  41.5%           51.5%
+   met4  48.9%           53.8%
+```
+
+On met1 it was shown a quarter of the space that exists. It had been solving
+a much harder problem than the die poses, on every layer.
+
+**3. Every net contested itself.** `occupy()` stamped a halo per path cell
+with no deduplication, so one 40-cell route alone read 210 contested cells.
+The congestion signal counted wire rather than conflict, the convergence
+exit could never fire, and `history` charged each net for keeping its own
+path.
+
+**The common shape, and it is this project's most repeated one.** Each is a
+quantity that is correct on the layer it came from and false on the layer it
+was read into -- via3 *is* a cut, everywhere except on a capacitor; a
+bounding box *is* the obstacle, for a convex one. And each was invisible
+because the thing that would have disagreed did not exist: no DRC deck
+reports a short, none reports metal over a block, and the only connectivity
+instrument had defect 1 in it.
+
+**What makes the difference between finding these in a night and not is
+having written DD-13 down.** Nothing in the tooling knew the array may not
+be crossed. A person reading a rendered picture did.
