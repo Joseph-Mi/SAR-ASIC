@@ -976,6 +976,30 @@ def main():
 
     escape_at: dict[tuple, tuple] = {}
 
+    #: Cells where a route may not LAND, because the port metal there is
+    #: itself inside the MiM keep-away. Landing is the one operation that
+    #: joins route metal to block metal, so it is the one the merging
+    #: mechanism travels through. met3 only: the keep-away is `capm.11`'s,
+    #: which is a metal3 rule, and the plates' own layer.
+    keepout_cells: set = set()
+    # NOT `layout.top_cell()`: the routes cell is a top cell too until it is
+    # instanced, so that call raises on a layout with more than one.
+    _top = next(c for c in layout.top_cells() if c.cell_index() != routes.cell_index())
+    _plates = db.Region(_top.begin_shapes_rec(layout.layer(*sky130.MIM_GDS_PLATE))).merged()
+    if not _plates.is_empty():
+        _al = LAYER_INDEX["met3"]
+        for _p in _plates.sized(int(sky130.MIM_METAL_SPACING / layout.dbu)).merged().each():
+            _b = _p.bbox()
+            for _gx in range(
+                max(0, int(_b.left * layout.dbu / STEP)),
+                min(nx - 1, int(_b.right * layout.dbu / STEP)) + 1,
+            ):
+                for _gy in range(
+                    max(0, int(_b.bottom * layout.dbu / STEP)),
+                    min(ny - 1, int(_b.top * layout.dbu / STEP)) + 1,
+                ):
+                    keepout_cells.add((_gx, _gy, _al))
+
     def terminals(port):
         """The port's own cells, freed so the route can land ON the pad.
 
@@ -1070,6 +1094,25 @@ def main():
                 y_hi = min(ny - 1, math.floor((ry1 + oy) / STEP + 1e-6))
                 for ax in range(x_lo, x_hi + 1):
                     for ay in range(y_lo, y_hi + 1):
+                        # DO NOT LAND ON PORT METAL THAT IS ITSELF INSIDE
+                        # THE MiM KEEP-AWAY.
+                        #
+                        # A route is not only where it runs, it is what it
+                        # JOINS: landing here unions the route's metal with
+                        # the block's into one polygon, and that polygon
+                        # inherits the block's proximity to a plate while
+                        # changing what it is connected to. `capm.11` is
+                        # spacing to UNRELATED metal3, so connectivity is
+                        # half the rule and the route need never approach a
+                        # plate itself. Three clearance-side fixes could not
+                        # reach this, because a waiver, a clearance and a
+                        # keep-away all govern where a route may STAND.
+                        #
+                        # The port keeps every other cell of its conductor,
+                        # which is usually most of it -- the whole-conductor
+                        # landing above is what makes that affordable.
+                        if (ax, ay, LAYER_INDEX[lname]) in keepout_cells:
+                            continue
                         cells.append((ax, ay, LAYER_INDEX[lname]))
         ledger = next((b for b in floorplan.drawn() if b.name == port.block), None)
         if ledger is None:
