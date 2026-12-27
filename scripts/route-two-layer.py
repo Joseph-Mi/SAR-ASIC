@@ -30,6 +30,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / p) for p in ("tech", "reference", "model", "sim", "layout")]
 
 import crossing_nets  # noqa: E402
+import floorplan  # noqa: E402
 import sky130  # noqa: E402
 import template  # noqa: E402
 
@@ -97,14 +98,27 @@ PAD_HALF = max(
 )
 VIA_COST = 8  # steps; high enough that a turn is taken only when it pays
 
-PLACE = {
-    "cap_array": (0.0, 0.0),
-    "input_switches": (199.385, 0.0),
-    "phase_gen": (199.550, 63.155),
-    "strongarm": (302.880, 63.155),
-    "top_switch": (329.030, 63.155),
-    "dac_switches": (0.0, 94.020),
-}
+#: Negotiated-congestion schedule (PathFinder). `PRESSURE` is what sharing a
+#: cell costs this round and it climbs each round, so early rounds let nets
+#: take the short way and find out who collides, and later rounds make a
+#: collision dearer than a detour. `HISTORY` is the permanent mark left on a
+#: cell that has ever been contested, which is what stops two nets swapping
+#: places round after round without either giving way.
+ROUNDS = int(os.environ.get("ROUTE_ROUNDS", "14"))
+PRESSURE = 2.0
+HISTORY = 1.0
+
+#: Where each block sits, read from the ledger rather than restated. This was
+#: a hardcoded copy, and it agreed with `floorplan.PLACEMENT` right up until
+#: the strip was re-placed -- after which the obstacle map came from the new
+#: draft while every port offset was still the old position, so ports landed
+#: inside other blocks and seven nets reported "no path" that were really
+#: "no port". A second copy of a placement is not a duplication until the
+#: placement moves, and then it is a silent one.
+#:
+#: Keyed by the ledger's names, so the comparator is `comparator` here; its
+#: GDS is `strongarm.gds` and `floorplan.gds_stem` is what knows that.
+PLACE = {name: (x, y) for name, (x, y, _) in floorplan.PLACEMENT.items()}
 ARRAY_BOX = (0.0, 0.0, 199.17, 93.64)
 SETTLED = (
     *(f"b{i}" for i in range(10)),
@@ -165,8 +179,16 @@ def rasterise(layout, nx, ny):
     return out
 
 
-def search(blocked, nx, ny, starts, goals, banned):
-    """Cheapest (x, y, layer) path, charging VIA_COST for a layer change."""
+def search(blocked, nx, ny, starts, goals, banned, price=None):
+    """Cheapest (x, y, layer) path, charging VIA_COST for a layer change.
+
+    `price` is the negotiated congestion cost per cell, two lists of floats
+    indexed as the obstacle map is. A cell another net is sitting on is not
+    forbidden -- it is expensive, and gets more expensive each round that two
+    nets both want it. That is what lets a net which routed first be pushed
+    aside by one that has no other way through, which a first-come-first-
+    served router cannot do however good its ordering.
+    """
     dist = {}
     heap = []
     for cell in starts:
@@ -206,9 +228,10 @@ def search(blocked, nx, ny, starts, goals, banned):
                 continue
             if al != layer and blocked[1 - al][ay * nx + ax]:
                 continue  # a via needs both layers clear
-            if dist.get(nxt, 1 << 30) > d + cost:
-                dist[nxt] = d + cost
-                heapq.heappush(heap, (d + cost, nxt, key))
+            step = cost + (price[al][ay * nx + ax] if price else 0.0)
+            if dist.get(nxt, 1e30) > d + step:
+                dist[nxt] = d + step
+                heapq.heappush(heap, (d + step, nxt, key))
     return None
 
 
@@ -230,11 +253,22 @@ def main():
     }
 
     by_net = {}
-    for block in PLACE:
-        p = ROOT / "build/layout" / f"{block}.gds"
-        if p.exists():
-            for port in crossing_nets.ports(block, p):
-                by_net.setdefault(port.net, []).append(port)
+    for block in floorplan.drawn():
+        if block.name not in PLACE:
+            continue
+        p = ROOT / "build/layout" / f"{floorplan.gds_stem(block)}.gds"
+        if not p.exists():
+            continue
+        # `crossing_nets` keys its wiring by the netlist's name for the
+        # block, which for the comparator is `strongarm`; the ledger and the
+        # placement call it `comparator`. Ports are relabelled to the
+        # placement's name so one table does the offsets.
+        for port in crossing_nets.ports(floorplan.gds_stem(block), p):
+            by_net.setdefault(port.net, []).append(
+                port.__class__(**{**port.__dict__, "block": block.name})
+                if port.block != block.name
+                else port
+            )
 
     routes = layout.create_cell("inter_block_routes")
     lay = [layout.layer(*LAYERS[0][0]), layout.layer(*LAYERS[1][0])]
@@ -274,33 +308,82 @@ def main():
                     cells.append((ax, ay))
         return cells
 
+    # ---- negotiated congestion ------------------------------------------
+    # A first-come-first-served router gives the channel to whichever net is
+    # asked for first, and the nets that come later fail -- which is what was
+    # happening: 19 of 19 nets have a path in isolation and only 12 of 16
+    # survived together. Routing them all at once with overlap *allowed* and
+    # then pricing the overlap is what lets an early net be pushed aside by a
+    # later one that has nowhere else to go.
+    jobs = []
+    for name in SETTLED:
+        ports = [p for p in by_net.get(name, []) if p.block in PLACE]
+        if len(ports) >= 2:
+            jobs.append((name, ports))
+
+    history = [[0.0] * (nx * ny) for _ in (0, 1)]
+    present = [[0] * (nx * ny) for _ in (0, 1)]
+    routed: dict[str, list] = {}
+    reason: dict[str, str] = {}
+
+    def occupy(paths, delta):
+        for path in paths:
+            for gx, gy, al in path:
+                present[al][gy * nx + gx] += delta
+
+    for rnd in range(ROUNDS):
+        pressure = PRESSURE * (rnd + 1)
+        price = [
+            [
+                (history[al][i] * HISTORY + present[al][i] * pressure)
+                if present[al][i] or history[al][i]
+                else 0.0
+                for i in range(nx * ny)
+            ]
+            for al in (0, 1)
+        ]
+        for name, ports in jobs:
+            if name in routed:
+                occupy(routed.pop(name), -1)
+            banned = set() if any(p.block == "cap_array" for p in ports) else array
+            anchor = terminals(ports[0])
+            paths, ok, why = [], True, ""
+            for other in ports[1:]:
+                goal = terminals(other)
+                if not anchor or not goal:
+                    ok, why = False, "no free metal near a port"
+                    break
+                path = search(blocked, nx, ny, anchor, goal, banned, price)
+                if path is None:
+                    ok, why = False, f"no path to {other.block}"
+                    break
+                paths.append(path)
+                anchor = anchor + [(c[0], c[1]) for c in path]
+            if ok:
+                routed[name] = paths
+                occupy(paths, 1)
+            else:
+                reason[name] = why
+        shared = sum(1 for al in (0, 1) for i in range(nx * ny) if present[al][i] > 1)
+        print(f"  round {rnd + 1:2d}: {len(routed):2d} routed, {shared:5d} cells contested")
+        if not shared and len(routed) == len(jobs):
+            break
+        for al in (0, 1):
+            for i in range(nx * ny):
+                if present[al][i] > 1:
+                    history[al][i] += 1.0
+
     drawn = failed = vias = 0
     crowded_pads: list[str] = []
     total = 0.0
     print(f"\n{'net':10s} {'len':>7s} {'vias':>5s}  verdict")
-    for name in SETTLED:
-        ports = [p for p in by_net.get(name, []) if p.block in PLACE]
-        if len(ports) < 2:
-            continue
-        banned = set() if any(p.block == "cap_array" for p in ports) else array
-        anchor = terminals(ports[0])
-        ok, why, length, nv = True, "", 0.0, 0
-        paths = []
-        for other in ports[1:]:
-            goal = terminals(other)
-            if not anchor or not goal:
-                ok, why = False, "no free metal near a port"
-                break
-            path = search(blocked, nx, ny, anchor, goal, banned)
-            if path is None:
-                ok, why = False, f"no path to {other.block}"
-                break
-            paths.append(path)
-            anchor = anchor + [(c[0], c[1]) for c in path]
-        if not ok:
+    for name, ports in jobs:
+        paths = routed.get(name)
+        if paths is None:
             failed += 1
-            print(f"{name:10s} {'':7s} {'':5s}  FAILED: {why}")
+            print(f"{name:10s} {'':7s} {'':5s}  FAILED: {reason.get(name, '?')}")
             continue
+        length = nv = 0
         # Which layers a route actually touches at each port. Padding both
         # unconditionally left 27 isolated 1x1 um pads -- half of them on the
         # layer the route does not use -- and they are pure DRC liability:
