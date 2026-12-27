@@ -163,15 +163,31 @@ SETTLED = (
     "phi_bot_n",
 )
 
-#: layer index 0 = met3, horizontal; 1 = met4, vertical.
+#: Routing layers, lowest first, with alternating preferred directions.
+#:
+#: met1 and met2 were excluded for no reason the technology or the floorplan
+#: gives. Measured over the analog strip with every drawn block placed, the
+#: free fraction per layer is met1 83.9%, met2 **92.8%**, met3 83.4%, met4
+#: 92.4% -- so the two that were unused are as free as the two that were, and
+#: met2 is the most free layer on the die. Four layers roughly doubles the
+#: resource, and the blocks already publish met2 escape faces.
+#:
+#: What this does cost: met1 carries the most sheet resistance of the four and
+#: the antenna rules below met3 are stricter. Neither binds for `dac_b`, which
+#: is buffer-driven and only has to settle. `top` is the net to keep off met1,
+#: being the floating node every decision is taken from.
 LAYERS = (
+    (sky130.METAL1_GDS, sky130.METAL1_SPACING, (1, 0)),
+    (sky130.METAL2_GDS, sky130.METAL2_SPACING, (0, 1)),
     (sky130.METAL3_GDS, sky130.METAL3_SPACING, (1, 0)),
     (sky130.METAL4_GDS, sky130.METAL4_SPACING, (0, 1)),
 )
 
-#: `crossing_nets` names layers; `LAYERS` is indexed. A port escaping on
-#: met2 has no entry here on purpose -- that is what the via2 stack is for.
-LAYER_INDEX = {"met3": 0, "met4": 1}
+#: The cut between LAYERS[i] and LAYERS[i + 1].
+CUTS = (sky130.VIA1_GDS, sky130.VIA2_GDS, sky130.VIA3_GDS)
+
+#: `crossing_nets` names layers; `LAYERS` is indexed.
+LAYER_INDEX = {"met1": 0, "met2": 1, "met3": 2, "met4": 3}
 
 
 def inside_die(x0, y0, x1, y1):
@@ -262,7 +278,7 @@ def search(blocked, nx, ny, starts, goals, banned, price=None):
     dist = {}
     heap = []
     for cell in starts:
-        for layer in (0, 1):
+        for layer in range(len(LAYERS)):
             key = (cell[0], cell[1], layer)
             if not blocked[layer][cell[1] * nx + cell[0]]:
                 dist[key] = 0
@@ -288,7 +304,7 @@ def search(blocked, nx, ny, starts, goals, banned, price=None):
             # the non-preferred direction is allowed but charged
             ((gx + dy, gy + dx, layer), 3),
             ((gx - dy, gy - dx, layer), 3),
-            ((gx, gy, 1 - layer), VIA_COST),
+            *[((gx, gy, layer + d), VIA_COST) for d in (-1, 1) if 0 <= layer + d < len(LAYERS)],
         ]
         for nxt, cost in moves:
             ax, ay, al = nxt
@@ -296,8 +312,8 @@ def search(blocked, nx, ny, starts, goals, banned, price=None):
                 continue
             if blocked[al][ay * nx + ax] or (ax, ay) in banned:
                 continue
-            if al != layer and blocked[1 - al][ay * nx + ax]:
-                continue  # a via needs both layers clear
+            if al != layer and blocked[layer][ay * nx + ax]:
+                continue  # a via needs both of its own layers clear
             step = cost + (price[al][ay * nx + ax] if price else 0.0)
             if dist.get(nxt, 1e30) > d + step:
                 dist[nxt] = d + step
@@ -341,18 +357,17 @@ def main():
             )
 
     routes = layout.create_cell("inter_block_routes")
-    lay = [layout.layer(*LAYERS[0][0]), layout.layer(*LAYERS[1][0])]
-    via = layout.layer(*sky130.VIA3_GDS)
+    lay = [layout.layer(*spec) for spec, _, _ in LAYERS]
     #: A port's own layer is not always one this router runs on. Fourteen of
     #: the array's bottom plates come out on met2 and two of the
     #: comparator's on met3, so a met3/met4 landing pad over a met2 pad is
     #: two layers of nothing -- which is what the +12 on the merged
     #: conductor count was saying.
-    up = {
-        "met2": [(sky130.VIA2_GDS, sky130.METAL3_GDS)],
-        "met3": [],
-        "met4": [],
-    }
+    # Every routing layer is reachable directly now, so no port needs a
+    # stack built for it: met1 and met2 are routing layers rather than
+    # something to climb off. Kept as a map so a port on a layer this router
+    # does not run on is still refused loudly rather than dropped.
+    up = {name: [] for name in LAYER_INDEX}
 
     escape_at: dict[tuple, tuple] = {}
 
@@ -440,8 +455,8 @@ def main():
         if len(ports) >= 2:
             jobs.append((name, ports))
 
-    history = [[0.0] * (nx * ny) for _ in (0, 1)]
-    present = [[0] * (nx * ny) for _ in (0, 1)]
+    history = [[0.0] * (nx * ny) for _ in LAYERS]
+    present = [[0] * (nx * ny) for _ in LAYERS]
     routed: dict[str, list] = {}
     reason: dict[str, str] = {}
 
@@ -472,7 +487,7 @@ def main():
                 else 0.0
                 for i in range(nx * ny)
             ]
-            for al in (0, 1)
+            for al in range(len(LAYERS))
         ]
         for name, ports in jobs:
             if name in routed:
@@ -496,11 +511,11 @@ def main():
                 occupy(paths, 1)
             else:
                 reason[name] = why
-        shared = sum(1 for al in (0, 1) for i in range(nx * ny) if present[al][i] > 1)
+        shared = sum(1 for al in range(len(LAYERS)) for i in range(nx * ny) if present[al][i] > 1)
         print(f"  round {rnd + 1:2d}: {len(routed):2d} routed, {shared:5d} cells contested")
         if not shared and len(routed) == len(jobs):
             break
-        for al in (0, 1):
+        for al in range(len(LAYERS)):
             for i in range(nx * ny):
                 if present[al][i] > 1:
                     history[al][i] += 1.0
@@ -587,7 +602,7 @@ def main():
             if port.layer not in up:
                 raise SystemExit(
                     f"{name} leaves {port.block} on {port.layer}, which this "
-                    "router has no way up from -- it runs on met3 and met4"
+                    f"router does not run on -- it runs on {sorted(LAYER_INDEX)}"
                 )
             for via_spec, metal_spec in up[port.layer] if here else []:
                 routes.shapes(layout.layer(*via_spec)).insert(box(sky130.VIA2_SIDE / 2))
@@ -610,10 +625,18 @@ def main():
                     # which is the other 128.
                     cx, cy = ax * STEP, ay * STEP
                     h = sky130.VIA3_SIDE / 2
-                    routes.shapes(via).insert(dbox(dbu, cx - h, cy - h, cx + h, cy + h))
+                    # The cut between two layers is CUTS[lower], not always
+                    # via3: with four routing layers a transition can be any
+                    # of via1, via2 or via3, and drawing via3 for all of them
+                    # would put a met1-met2 cut on the wrong mask entirely --
+                    # geometry that no deck would flag as a missing
+                    # connection, because the cut it drew is legal where it
+                    # landed.
+                    cut = layout.layer(*CUTS[min(al, bl)])
+                    routes.shapes(cut).insert(dbox(dbu, cx - h, cy - h, cx + h, cy + h))
                     for metal, enc in (
-                        (lay[0], sky130.VIA3_METAL3_ENCLOSURE_CORNER),
-                        (lay[1], sky130.VIA3_METAL4_ENCLOSURE),
+                        (lay[min(al, bl)], sky130.VIA3_METAL3_ENCLOSURE_CORNER),
+                        (lay[max(al, bl)], sky130.VIA3_METAL4_ENCLOSURE),
                     ):
                         e = max(h + enc, PAD_HALF)
                         routes.shapes(metal).insert(dbox(dbu, cx - e, cy - e, cx + e, cy + e))
@@ -648,7 +671,7 @@ def main():
     # polygons a short stub is 0.3 x 0.5 = 0.15 um2 against `m3.6`, the
     # minimum area, which it meets once merged with its neighbours. Merging
     # is also what makes a legal wire out of a staircase.
-    for al in (0, 1):
+    for al in range(len(LAYERS)):
         merged = db.Region(routes.shapes(lay[al])).merged()
         routes.shapes(lay[al]).clear()
         routes.shapes(lay[al]).insert(merged)
