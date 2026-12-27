@@ -77,7 +77,7 @@ class Block:
 BLOCKS: tuple[Block, ...] = (
     Block("cap_array", (199.170, 93.640), "build/layout/cap_array.gds bounding box"),
     Block("input_switches", (135.495, 62.940), "build/layout/input_switches.gds bounding box"),
-    Block("phase_gen", (103.160, 22.890), "build/layout/phase_gen.gds bounding box"),
+    Block("phase_gen", (112.900, 23.520), "build/layout/phase_gen.gds bounding box"),
     Block("comparator", (25.770, 33.595), "build/layout/strongarm.gds bounding box"),
     Block("top_switch", (3.440, 11.380), "build/layout/top_switch.gds bounding box"),
     # Routed, DRC clean on all five decks, LVS clean at 205 devices and 117
@@ -189,15 +189,26 @@ def strip_area_at(digital_height: float) -> float:
 #: and left until it touches, so that is a search space and not a heuristic.
 #: Measured output: do not nudge a coordinate by hand.
 PLACEMENT: dict[str, tuple[float, float, str]] = {
-    # Clearances are per-pair and measured, not one number: the needed
-    # bounding-box gap is 0.38 (`psdm.1`) minus whichever block insets its
-    # implant, and the array insets nothing on any side.
-    "cap_array": (0.0, 0.0, "R0"),
-    "input_switches": (199.385, 0.0, "R0"),  # 0.215 gap; psdm clears by 0.965
-    "phase_gen": (199.550, 63.155, "R0"),  # 0.380 - 0.055 inset = 0.325
-    "comparator": (302.880, 63.155, "R0"),  # 1.200 for capm.2b_a, not 0.380
-    "top_switch": (329.030, 63.155, "R0"),
-    "dac_switches": (0.0, 94.020, "R0"),  # 0.380: neither implant is inset
+    # Re-searched after the forced-input mode grew the phase generator from
+    # 103.160 x 22.890 to 112.900 x 23.520: the committed arrangement no
+    # longer closed, and a corner-point search over all 46,080 arrangements
+    # (every permutation, each with and without a quarter turn) found this
+    # one at 153.855 um of the strip's 155.76, so 1.905 to spare.
+    #
+    # Clearances are per-pair and measured, not one number. Treating every
+    # MiM-bearing block as needing `capm.2b_a`'s 1.200 from everything makes
+    # the search report that *nothing* fits -- including the committed
+    # placement, which is DRC clean on five decks and runs the phase
+    # generator to the comparator at 0.170. That rule binds where a block's
+    # met3 is actually near a plate, which is geometry rather than block
+    # identity, so the search uses the implant rule and DRC is the authority
+    # on its answer.
+    "dac_switches": (0.0, 0.0, "R0"),
+    "comparator": (281.945, 0.0, "R0"),
+    "top_switch": (308.095, 0.0, "R0"),
+    "input_switches": (0.0, 60.215, "R0"),
+    "cap_array": (135.710, 60.215, "R0"),  # 0.215; measured clean abutted
+    "phase_gen": (0.0, 123.535, "R0"),
 }
 
 

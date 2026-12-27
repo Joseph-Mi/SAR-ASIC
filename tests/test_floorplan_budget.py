@@ -35,7 +35,7 @@ import template  # noqa: E402
 #: which is drawn, is 39.1 um2, and had no row. Both are now read as the
 #: written GDS's bounding box, which is the only figure a floorplan question
 #: can use.
-UTILISATION = 0.907
+UTILISATION = 0.912
 
 
 def test_the_analog_half_holds_the_blocks_now_drawn_again():
@@ -115,8 +115,8 @@ def test_the_split_the_area_alone_would_need():
     """
     die_width, die_height = template.die_area()
     need = floorplan.drawn_area() / die_width
-    assert need == pytest.approx(141.220, abs=0.01)
-    assert die_height - need == pytest.approx(84.540, abs=0.01)
+    assert need == pytest.approx(142.099, abs=0.01)
+    assert die_height - need == pytest.approx(83.661, abs=0.01)
     assert die_height - need > template.DIGITAL_HEIGHT, (
         "the declared split no longer clears even the area bound, which is "
         "the weakest of the three -- say which block grew"
@@ -259,7 +259,7 @@ def test_the_split_is_the_lever_it_is_claimed_to_be():
         "strip means the reserve is not needed at all, above 80's means no "
         "split closes it -- see test_the_split_the_area_alone_would_need"
     )
-    assert at_80 - floorplan.drawn_area() == pytest.approx(1520.1, abs=5.0), (
+    assert at_80 - floorplan.drawn_area() == pytest.approx(1226.0, abs=5.0), (
         "the area margin at the hardened split has moved; it is the figure a "
         "reader will weigh against the packing's needing 70"
     )
