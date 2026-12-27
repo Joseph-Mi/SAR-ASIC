@@ -743,6 +743,11 @@ lvs-dac-switch: dac-switch-layout
 ## 	which no packing can beat. Writes build/tile/sar_tile_draft.gds.
 tile-draft:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):layout $(PYTHON) scripts/tile-draft.py
+## tile-lvs: LVS on the routed analog half against xschem/sar_analog.sch --
+## 	opens and shorts, which no DRC deck sees. The digital macro is left out.
+## 	Run in the container after route-two-layer. See scripts/tile-lvs.sh.
+tile-lvs:
+	@PYTHON=$(PYTHON) sh scripts/tile-lvs.sh
 ## tile-picture: render the routes so a person can SEE which landed
 ##
 ## 	Writes build/tile/tile.png and build/tile/routes.png. The second is the
@@ -794,7 +799,7 @@ route-two-layer:
 route-connected:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/route-connected.py
 
-.PHONY: tile-draft tile-stripes tile-nets route-space route-check route-draw route-two-layer route-connected
+.PHONY: tile-draft tile-lvs tile-stripes tile-nets route-space route-check route-draw route-two-layer route-connected
 
 ## pex-dac-switch: extract the DAC switches' parasitics -- PEX_R=1 adds R
 ## 	The wire half of DD-18's boundary figure. The gate the bus reaches is
