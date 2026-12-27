@@ -831,6 +831,38 @@ Two things that are easy to get wrong:
   that touches `strongarm.py` wants `verify-integration` at least. Consider
   mirroring the tag to GHCR if pull times get annoying -- the image is ~20 GB.
 
+### When a route, a DRC deck or a search refuses, read `docs/routing-lessons.md` first
+
+It is a symptom-to-cause table, not prose, and every row was paid for.
+Its index, so the common ones need no second file open: a net that cannot
+leave its own port was an obstacle to itself; a net sealed in with no
+router setting helping was a keep-out applied to the net it protects; a
+region impassable on every layer was an obstacle tested without a layer;
+a block that looks free but refuses routes had its BOX banned where only
+its PLATES are forbidden (met1/met2 UNDER the array are legal and
+shielded, met3/met4 over the plates are not, and surfacing through a via
+beside a plate is a third thing again); `capm.*` beside the array is a
+via owing the MiM its spacing WHATEVER net it is on, because a rule
+between a shape and a DEVICE is not waived by connectivity while a rule
+between two WIRES is; spacing violations that move between layers when
+fixed mean "spacing" is three relationships (route-to-block,
+route-to-route, cut-to-device) and only one was changed -- a
+redistribution is invisible if you watch only the total; scattered
+non-systematic violations mean the clearance EQUALLED the rule, which is
+not a margin against it; and sub-minimum-width slivers of 0.03-0.09 um
+are route metal and port metal meeting with unaligned edges in different
+cells, not a routing decision.
+
+Two that generalise past layout. **A\* is complete, so "no path" is an
+accusation against the obstacle model, not the search** -- and a refusal
+must say WHICH refusal it is, since no-start, no-goal and a genuine wall
+have different fixes. And **a diagnostic has to model every refusal path
+or it reports the ones it knows and calls the rest geometry**: three
+wrong diagnoses in a row came of flooding a graph without `via_blocked`
+and then probing neighbours without `banned`. The rule below is that a
+measurement has to be able to fail; the corollary is that a confident
+wrong diagnosis reads exactly like a finding.
+
 ### A measurement has to be able to fail
 
 The recurring defect in this project is not a wrong circuit. It is a

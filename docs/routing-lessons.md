@@ -1,0 +1,210 @@
+# Routing and layout: what each failure turned out to be
+
+Read the symptom column first. Every row was paid for with hours, and each
+names the immediate fix, so the cost is not paid twice. Nothing here is
+advice: every claim was measured, and the measurement is named.
+
+The ordering rule for the whole file: **when a gate refuses, find out which
+refusal it was before changing anything.** Three of the entries below were
+diagnosed wrongly first, and in every case the wrong diagnosis was
+confidently argued from a real measurement of the wrong quantity.
+
+---
+
+## The one-line index
+
+| Symptom | It was |
+|---|---|
+| A net cannot leave its own port | The net's own metal was an obstacle to itself |
+| One net is sealed in and no router setting helps | A keep-out applied to the net it exists to protect |
+| A whole region is impassable on every layer | An obstacle tested without a layer |
+| Routes refuse over a block that looks free | The block's *box* banned where only its *plates* are forbidden |
+| `capm.8` / `capm.5` beside the array | A via owes the MiM its spacing whatever net it is on |
+| Fixing spacing moves violations between layers | "Spacing" is three relationships, not one |
+| Scattered, non-systematic spacing violations | The clearance equalled the rule, so there was no margin |
+| Sub-minimum-width slivers (0.03-0.09 um) | Route metal and port metal meeting with unaligned edges |
+| "No path" from a complete search | The graph was wrong, not the search |
+| A diagnostic says everything is fine | The diagnostic did not model the test doing the refusing |
+| A deck reports zero and the design is broken | That deck never ran |
+
+---
+
+## Obstacles and keep-outs
+
+**A net is not an obstacle to itself.** Spacing rules hold BETWEEN nets; a
+net's own metal is something to join. One shared obstacle map said otherwise,
+so every port was a wall to its own net -- and the hole punched to work
+around that leaked each port to every other net. Both failure modes, opens
+AND shorts, came out of that one object. *Fix:* rasterise per net, every
+shape minus its own. Measured: 1 of 19 nets whole with 2 shorts, to 18 of 19
+with 0.
+
+**A keep-out does not apply to the net it protects.** DD-13 keeps foreign
+nets off the array because the top plate is the floating node every decision
+is taken from. Applied to that node's own net it protects it from itself:
+`top`'s met4 comb was sealed inside itself, the search expanded exactly its
+30,313 seeded cells and took not one step. Metal carrying `top` over the
+array couples to `top`, which is what the array's own comb does already.
+*Fix:* exempt the protected net from its own keep-out -- but see the next
+row, because exempt is not unconstrained.
+
+**Allowed over the plates is not unconstrained over them.** The exemption
+waives the ROUTING policy, never the DRAWING rules. `capm.2b_a`, `capm.5`,
+`capm.8` and `capm.11` still apply.
+
+**An obstacle tested without a layer blocks every layer.** `banned` was
+tested as `(ax, ay) in banned` -- a bare pair -- so one banned position
+walled off all four metals at once. *Fix:* every obstacle test carries its
+layer.
+
+**Ban the plates, not the block's bounding box.** The box also holds the
+ring, the trunks, and the channels the array was drawn to leave. This is the
+"a free area is not a free rectangle" error inverted, and the project has
+now made that family of mistake six times.
+
+**met1 and met2 under the array are legal and shielded** by the met3 bottom
+plate. met3 and met4 over the plates are not. Going UNDER the array is fine;
+SURFACING there through a via is not -- which is a different rule, below.
+
+---
+
+## Design rules
+
+**A via owes the MiM its spacing whatever net it is on.** `capm.8` (via2)
+and `capm.5` (via3) are GEOMETRY rules between a cut and the capacitor, not
+connectivity rules, so unlike a wire's clearance they are not waived by the
+cut belonging to the plate's own net. Subtracting own metal from the via
+map licensed 24 of the tile's 47 Magic violations. *Fix:* subtract own metal
+from the wire map only; the via map always owes the full keep-away.
+
+The general form, worth more than the instance: **a rule between a shape and
+a DEVICE is not waived by connectivity; a rule between two WIRES is.** Ask
+which kind a rule is before waiving it for a net.
+
+**"Spacing" is three separate relationships**, each with its own constant:
+
+| relationship | where it lives |
+|---|---|
+| route to block metal | the rasterised obstacle maps |
+| route to route | `SELF_MARGIN`, `CONTEST` |
+| cut to device | the MiM keep-away on the via map |
+
+Fixing one and leaving the others on an old constant MOVES violations
+between categories instead of removing them. Measured: met1 went 4 to 0 in
+the same run that met3 went 1 to 4, and the total stayed at 11. **A
+redistribution is invisible if you only watch the total** -- always read the
+per-category table.
+
+**A clearance equal to the rule is not a margin against the rule.** Growth
+of `spacing + WIRE/2` exactly puts a route at PRECISELY the minimum, with
+nothing left for quantising a 0.25 um search grid onto a 0.005 um layout
+grid. That is a coin flip per route, which is why violations appeared
+scattered rather than systematic. *Fix:* strictest applicable rule plus one
+grid step. And note `METAL3_WIDE_SPACING` / `METAL4_WIDE_SPACING` (0.4)
+exist, are read by `tech`, and were charged by nobody.
+
+**Sub-minimum-width slivers are an alignment artifact, not a routing
+decision.** Nothing draws a 0.035 um shape on purpose. Route metal and block
+port metal live in different cells, so they only union in the flattened view
+a deck reads; unaligned edges leave a thin tab.
+
+*Not yet fixed, and the attempt is instructive.* A morphological close
+(grow then shrink) was applied to the ROUTE cell alone and changed nothing:
+Magic 20 before, 20 after, same four categories. Of course it did -- the
+diagnosis says the tab forms where route metal meets BLOCK metal in another
+cell, and a close on one of the two cells cannot reach that boundary. **The
+remedy contradicted the diagnosis and was run anyway.** Worth more than the
+violations: having correctly identified a boundary between two cells, the
+repair has to span both.
+
+The untried fix that follows from the diagnosis: per net, build the region
+from the route's shapes UNION that net's own port shapes, close it, then
+subtract the port shapes and insert only the difference. That fills the
+notch with same-net metal, spans the boundary, and cannot bridge nets
+because only one net's shapes are ever in the region. (LVS still proves it,
+rather than this sentence.)
+
+Safe only while every net pair is further apart than the close diameter --
+and LVS is what proves it did not bridge, never the argument that it cannot.
+
+---
+
+## Searches and instruments
+
+**A* is complete: if no path is found, the GRAPH is wrong, not the search.**
+With four metal layers and free vias there is almost always a path, so
+"no path" should be read as an accusation against the obstacle model.
+
+**A refusal must say WHICH refusal it is.** "No path" conflates no start
+cell, no goal cell, and a genuine wall between two populated sets. Only the
+third is congestion; the first two mean the graph is wrong, and they have
+completely different fixes. *Instruments that now exist:* the refusal reports
+free start and goal counts; `ROUTE_ONLY` routes one net on an otherwise
+empty tile, which separates congestion from geometry in a single run; and
+`ROUTE_FLOOD` reports what the search expanded and tallies every boundary
+refusal BY THE TEST THAT MADE IT.
+
+**A diagnostic has to model every refusal path, or it reports the ones it
+knows and calls the rest geometry.** This cost three wrong diagnoses in a
+row on one bug: a flood from the goal ignored `via_blocked` and reached the
+whole tile, so the blocks were called walls and a placement fix was drafted;
+modelling vias changed 529 cells of 2.67 million; a per-neighbour probe then
+reported every neighbour FREE because it ignored `banned`. The repo's rule
+is that a measurement has to be able to fail. The corollary: **a confident
+wrong diagnosis reads exactly like a finding.**
+
+**An admissible heuristic that is expensive to evaluate is not a speedup.**
+Taking `min` over a goal set of 59,696 cells made the A* slower than the
+Dijkstra it replaced. Distance to the goals' bounding box is O(1) and still
+admissible. 40 minutes to 4.
+
+**Once the wrong object is fixed, every workaround built on it becomes
+harmful.** Escape corridors, the label patch and the `allow` set all existed
+to tunnel through the shared obstacle map. Deleting all three IMPROVED the
+result, after hours spent bridging, pricing and ordering them. When a root
+cause falls, audit what was built to compensate for it.
+
+---
+
+## Gates
+
+**DRC and LVS answer different questions and neither is evidence for the
+other.** A short is NOT a DRC error: overlapping metal of two nets merges
+into one legal polygon and every deck calls it clean. Connectivity is
+extraction's to judge; geometry is DRC's. "19/19 LVS clean" and "DRC clean"
+are two claims, and quoting one as though it were both is how a tile that is
+not legal gets called done.
+
+**A deck that did not run reports zero.** Magic refused the tile on a cell-
+name mismatch (`all19.gds` holding `sar_tile_draft`) and only KLayout's four
+decks ran, so 11 violations were quoted when the real figure was 47. *Fix:*
+name the GDS after its top cell, and check that every deck produced a
+report before believing any total.
+
+**A control is one gate, two artifacts, one variable.** Running the same DRC
+on the previous layout showed 24 BEOL violations against the current 9 --
+so the family being blamed on the newest change predated it and was nearly
+three times worse before. Without the control, the next change would have
+"fixed" a class that was already improving and taken the credit.
+
+**Blocks first.** All six analog blocks are DRC clean standalone (Magic
+COUNT 0, four KLayout decks 0). That one cheap run proves every tile
+violation is an INTERACTION, and so is the router's to fix -- which is worth
+knowing before touching placement.
+
+---
+
+## Process
+
+**Redirect to a file; do not pipe.** `head`/`tail` report their own exit
+status and buffer the verdict away. And a `print` to a redirected stdout is
+block-buffered: a 26-minute run showed an empty log, indistinguishable from
+a hang, until `flush=True`.
+
+**String-patching a large source file breaks indentation.** It happened
+twice in one session, both times loudly at import, producing no GDS. Use the
+editing tools for structural changes.
+
+**Extractions cannot run concurrently.** The committed LVS and PEX scripts
+`cd` to the repo root and `rm -f ./*.mag ./*.ext`, so two at once silently
+read each other's leftovers. Serialise them.

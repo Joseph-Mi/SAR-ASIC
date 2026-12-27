@@ -130,7 +130,14 @@ WIRE = float(os.environ.get("ROUTE_WIRE", sky130.METAL3_WIDTH_MIN))
 #: their edges, so their centrelines need `WIRE + spacing` -- 0.6 um here.
 #: Hardcoding this at one cell was right at a 1.0 um step and wrong at 0.5,
 #: where it allowed 0.5 um between centrelines and took DRC from 7 to 53.
-SELF_MARGIN = math.ceil((WIRE + sky130.METAL3_SPACING) / STEP)
+#: Route-to-ROUTE, and it takes the same strictest-applicable clearance that
+#: route-to-BLOCK takes. Deriving one and not the other is why the met1
+#: violations went to zero in the same run that met3's went from 1 to 4: the
+#: fix reached the obstacle maps and never reached the two constants that
+#: decide how close two drawn routes may run.
+SELF_MARGIN = math.ceil(
+    (WIRE + max(sky130.METAL3_WIDE_SPACING, sky130.METAL4_WIDE_SPACING) + GRID) / STEP
+)
 
 
 #: Half-side of a landing pad. A pad at half the wire width is 0.3 x 0.3 =
@@ -171,7 +178,13 @@ PAD_HALF = max(
 #: and it is why those rounds rejected 9 of 16 nets that the soft rounds
 #: had routed. A conservative price costs a little wire; a conservative
 #: wall costs the net.
-CONTEST = max(1, math.ceil((2 * PAD_HALF + sky130.METAL3_SPACING) / STEP) - 1)
+CONTEST = max(
+    1,
+    math.ceil(
+        (2 * PAD_HALF + max(sky130.METAL3_WIDE_SPACING, sky130.METAL4_WIDE_SPACING) + GRID) / STEP
+    )
+    - 1,
+)
 VIA_COST = 8  # steps; high enough that a turn is taken only when it pays
 
 #: Negotiated-congestion schedule (PathFinder). `PRESSURE` is what sharing a
@@ -261,6 +274,7 @@ SETTLED = (
     "vss",
 )
 
+
 #: Routing layers, lowest first, with alternating preferred directions.
 #:
 #: met1 and met2 were excluded for no reason the technology or the floorplan
@@ -274,11 +288,31 @@ SETTLED = (
 #: the antenna rules below met3 are stricter. Neither binds for `dac_b`, which
 #: is buffer-driven and only has to settle. `top` is the net to keep off met1,
 #: being the floating node every decision is taken from.
+#: The clearance a route owes OTHER metal on each layer, strictest rule
+#: first and a grid step of margin on top.
+#:
+#: Two things were missing and each cost real violations. met3 and met4 owe
+#: `METAL*_WIDE_SPACING` (0.4) where metal is wide, and that rule was read
+#: by `tech` and used by nobody -- the router charged 0.3. And the growth
+#: was `spacing + WIRE / 2` exactly, so a route sitting just outside the
+#: grown region was at PRECISELY the minimum from block metal, with nothing
+#: left for the quantisation of a 0.25 um search grid onto a 0.005 um
+#: layout grid. A clearance equal to the rule is not a margin against the
+#: rule: it is a coin flip per route, which is why four scattered `m1.2`
+#: hits appeared rather than a systematic failure.
+#:
+#: Measured, the blocks themselves are clean -- all six, Magic and four
+#: KLayout decks, zero violations -- so every violation in the routed tile
+#: is a route-to-block interaction and this is where they are fixed.
+def _clearance(spacing, wide=None):
+    return max(spacing, wide or 0.0) + GRID
+
+
 LAYERS = (
-    (sky130.METAL1_GDS, sky130.METAL1_SPACING, (1, 0)),
-    (sky130.METAL2_GDS, sky130.METAL2_SPACING, (0, 1)),
-    (sky130.METAL3_GDS, sky130.METAL3_SPACING, (1, 0)),
-    (sky130.METAL4_GDS, sky130.METAL4_SPACING, (0, 1)),
+    (sky130.METAL1_GDS, _clearance(sky130.METAL1_SPACING), (1, 0)),
+    (sky130.METAL2_GDS, _clearance(sky130.METAL2_SPACING), (0, 1)),
+    (sky130.METAL3_GDS, _clearance(sky130.METAL3_SPACING, sky130.METAL3_WIDE_SPACING), (1, 0)),
+    (sky130.METAL4_GDS, _clearance(sky130.METAL4_SPACING, sky130.METAL4_WIDE_SPACING), (0, 1)),
 )
 
 #: The cut between LAYERS[i] and LAYERS[i + 1]: its mask, its side, and the
@@ -449,10 +483,46 @@ def rasterise(layout, nx, ny, own=None):
         # near block metal; a wire is not. That is the actual rule, and one
         # map could not express it.
         maps = []
-        for clear in (keep + WIRE / 2, keep + PAD_HALF):
+        for is_via, clear in ((False, keep + WIRE / 2), (True, keep + PAD_HALF)):
             grown = region.sized(int(clear / dbu))
+            if is_via:
+                # A VIA OWES THE MiM ITS SPACING WHATEVER NET IT IS ON.
+                #
+                # `capm.8` (via2) and `capm.5` (via3) are spacing rules
+                # between a cut and the capacitor. They are geometry, not
+                # connectivity, so unlike a wire's clearance they are not
+                # waived by the cut belonging to the plate's own net.
+                #
+                # Charging them is what the via map never did. The plates'
+                # keep-away was added on the capm layer alone, and then the
+                # own-metal subtraction below removed it exactly where the
+                # bit nets' met3 bottom-plate ports sit -- which is where
+                # 24 of the tile's 47 Magic violations were, at (46.6,
+                # 27.4), (129.1, 84.4) and (283.1, 94.4), each a route
+                # going UNDER the array on met1/met2, which is legal and
+                # shielded, and then coming UP through a cut beside a
+                # plate, which is not.
+                grown = grown + capm.sized(int(sky130.MIM_VIA2_SPACING / dbu))
             if spec == capm_layer:
-                grown = grown + (capm_keep if own is None else capm_keep - own["met3"])
+                # ALLOWED OVER THE PLATES IS NOT UNCONSTRAINED OVER THEM.
+                #
+                # DD-13's exemption lets the top plate's own net cross its
+                # own plates -- metal carrying `top` couples to `top`. It
+                # does not excuse the MiM's DRAWING rules, and the first
+                # version of the exemption read it as if it did: it
+                # subtracted the net's own met3, so `capm.2b_a` and
+                # `capm.5` were free to fire, which they did, both at the
+                # array's top edge where the new route exits.
+                #
+                # The subtraction is of the net's own metal ON THIS LAYER,
+                # not met3 always -- `top`'s metal is met4 only, so a met3
+                # subtraction removed nothing for the one net that needed
+                # it -- and what is left still owes the keep-away.
+                grown = grown + (
+                    capm_keep
+                    if own is None or is_via
+                    else capm_keep - own.get(name_of, db.Region())
+                )
             grown = grown.merged()
             blocked = bytearray(nx * ny)
             # Rectangles, not each polygon's BOUNDING BOX.
@@ -1898,8 +1968,26 @@ def main():
     # polygons a short stub is 0.3 x 0.5 = 0.15 um2 against `m3.6`, the
     # minimum area, which it meets once merged with its neighbours. Merging
     # is also what makes a legal wire out of a staircase.
+    #: Morphological close radius. Grow then shrink: notches narrower than
+    #: twice this fill in, and nothing else moves.
+    #:
+    #: The last violations were not clearances but SLIVERS -- 0.135 x 0.065
+    #: and 0.150 x 0.090 of `met3.1` width, and a 1.560 x 0.035 `capm.11`.
+    #: Nothing draws a 0.035 um shape on purpose; that is two rectangles
+    #: overlapping with a small offset, which is what a route landing on a
+    #: port pad does when their edges do not coincide. They live in
+    #: different cells, so the merge above cannot see them -- they only
+    #: union in the flattened view a DRC deck reads.
+    #:
+    #: Safe because a close cannot bridge two nets that are further apart
+    #: than its diameter, and `_clearance` now holds every pair at 0.405 um
+    #: or more against this 0.10. LVS is what proves it rather than this
+    #: sentence: a bridge would show as a short, and the gate reports them.
+    CLOSE = 0.05
     for al in range(len(LAYERS)):
         merged = db.Region(routes.shapes(lay[al])).merged()
+        grow = int(CLOSE / layout.dbu)
+        merged = merged.sized(grow).sized(-grow).merged()
         routes.shapes(lay[al]).clear()
         routes.shapes(lay[al]).insert(merged)
 
