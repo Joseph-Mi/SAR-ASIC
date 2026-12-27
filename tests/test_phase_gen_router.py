@@ -151,15 +151,21 @@ def test_shorts_calls_a_block_with_nothing_bridged_clean():
 def test_the_built_block_joins_every_net_and_bridges_none():
     """What the generator wrote, read back.
 
-    30 nets is the netlist's: 28 signals, `vdd` and `vss`. Two guard
-    rings means the supplies are still two things.
+    Both figures come from the netlist rather than from this file: the
+    fingers its devices fold into, and the nets they touch. They were
+    written here as 98 and 30, and both went stale in one commit -- the
+    forced-input mode added `force_en` and a third input on `nor_bot`,
+    taking the block to 102 fingers and 33 nets -- with nothing able to
+    disagree, since a literal is not a second measurement. Two guard rings
+    means the supplies are still two things.
     """
     sys.path.insert(0, "tests")
     import test_phase_gen_strap
 
     devices = test_phase_gen_strap.extracted()
-    assert len(devices) == 98
+    assert len(devices) == test_phase_gen_strap.folded_fingers()
     bulk = {line.split()[4] for line in devices}
     nets = {terminal for line in devices for terminal in line.split()[1:5]}
     assert len(bulk) == 2, f"the guard rings are one net: {bulk}"
-    assert len(nets) == 30, f"{len(nets)} nets where the netlist has 30"
+    expected = test_phase_gen_strap.netlist_nets()
+    assert len(nets) == expected, f"{len(nets)} nets where the netlist touches {expected}"

@@ -1,10 +1,17 @@
 """Metal3 crowding, which is what sizes the gap between gate columns.
 
-Every terminal of this block arrives on metal3: 54 gate landings in the
-gaps and 58 rail risers on the rails. They sit 0.02 um apart in y --
+Every terminal of this block arrives on metal3: 58 gate landings in the
+gaps and 64 rail risers on the rails. They sit 0.02 um apart in y --
 the gate strap and the strap rail are at almost the same height -- so
 they share a band and compete for x, and the gap is as wide as that
 competition needs rather than as wide as a spacing rule says.
+
+That split was 54 and 58 -- 112 terminals -- until the forced-input mode
+was built out of transistors and `nor_bot` took a third input. The count
+is read out of the netlist now rather than written down here, because a
+number written down here is a number that goes stale silently: this
+file said 112 through a generator change that made it 122, and the only
+thing that disagreed was the geometry.
 """
 
 from __future__ import annotations
@@ -74,29 +81,47 @@ def crowding() -> tuple:
 
 #: A landing's height, and the hop beside it shares it by construction.
 LANDING_HEIGHT = 0.65
-#: 54 gates and 58 signal rails.
-TERMINALS = 112
+
+
+@functools.cache
+def terminals() -> int:
+    """Non-rail terminals, counted from the netlist that is drawn.
+
+    `phase_gen_route.riser_demand`'s `per_terminal` is the same quantity
+    the router sizes itself against, so this is the netlist's side of the
+    comparison and the geometry below is the layout's -- two different
+    documents, which is what lets the assertion fail. Today it is 122: 58
+    gate terminals and 64 signal rails over 58 device lines.
+    """
+    import analog
+    import devices as device_models
+    import phase_gen_route
+
+    scheme = analog.NonOverlap(devices=device_models.Sky130("tt"))
+    body = [line for line in analog.generator_devices(scheme=scheme) if line.strip()]
+    return phase_gen_route.riser_demand(body)["per_terminal"]
 
 
 @needs_pdk
 def test_every_terminal_of_the_block_is_on_metal3() -> None:
-    """112 pads: 54 gates and 58 signal rails.
+    """A pad and a hop for every non-rail terminal the netlist declares.
 
     Asserted before anything about their spacing, because a check on
     how far apart the pads are is satisfied best by a block with no
     pads at all.
     """
     boxes = pads()
+    count = terminals()
     landings = [box for box in boxes if abs((box[3] - box[2]) - LANDING_HEIGHT) < 1e-6]
     # The router adds a hop per terminal, at the landing's own height, and
     # then as few risers as it can: a terminal may share its net's column.
-    assert len(landings) == 2 * TERMINALS, (
+    assert len(landings) == 2 * count, (
         f"{len(landings)} shapes at the landing height, expected a pad and a "
-        f"hop for each of {TERMINALS} terminals"
+        f"hop for each of {count} terminals"
     )
     risers = len(boxes) - len(landings)
-    assert 0 < risers < TERMINALS, (
-        f"{risers} risers for {TERMINALS} terminals: at one each, the gate gap "
+    assert 0 < risers < count, (
+        f"{risers} risers for {count} terminals: at one each, the gate gap "
         "this block is packed at has no room for them"
     )
 

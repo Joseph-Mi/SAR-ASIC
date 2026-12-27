@@ -226,19 +226,27 @@ def test_the_drawn_block_now_fits_what_the_committed_split_leaves(dac, insw):
     become is a claim that the block fits", because both were densities
     borrowed from the input-switch row.
 
-    The block is drawn now, and the third answer is **+4,869 um2** -- it fits
+    The block is drawn now, and the third answer is **+6,249 um2** -- it fits
     on area, where it did not at -459. What closed it is not a better
     estimate: the pfet switch rows went under one guard ring, which is
     1,260.4 um2, and the pessimistic estimate is still 1.14x too small
     (`tests/test_floorplan_budget.py` holds that ratio).
 
-    **4,869 um2 of 52,161 is 9.3%, and it is area and not a placement.** The
-    band reasoning in CLAUDE.md's open finding still puts the bound at
-    66.510 um against the declared 70, and no legal arrangement of the six
-    blocks has been shown at any split -- a branch-and-bound over the drawn
-    boxes found none at 70 or 65 with overlap forbidden. So this is a
-    necessary condition met, and reading it as a fit is the error this
-    project made once already with the array's per-layer occupancy.
+    **6,249 um2 of 53,835 is 11.6%, and it is area and not a placement.** The
+    band reasoning in CLAUDE.md's open finding puts the bound at 66.510 um,
+    and no legal arrangement of the six blocks has been shown at any split --
+    a branch-and-bound over the drawn boxes found none at 70 or 65 with
+    overlap forbidden. So this is a necessary condition met, and reading it
+    as a fit is the error this project made once already with the array's
+    per-layer occupancy.
+
+    **The figure was +4,869 um2 at the 70 um split and this is the 65 um
+    one.** Two things move it, in opposite directions, and both are
+    arithmetic on the ledger: the strip gains 334.880 x 5.000 = 1,674.4 um2,
+    and the phase generator grew from 103.160 x 22.890 to 112.900 x 23.520
+    when the forced-input mode was built out of transistors, which spends
+    294.1 of it back. 4,869 + 1,674.4 - 294.1 = 6,249.2, against the 6,249.2
+    `floorplan` measures.
 
     So the caution was right twice over: the metrics agreed, they agreed on
     the wrong answer, and the thing that settled it was drawing the block.
@@ -246,15 +254,15 @@ def test_the_drawn_block_now_fits_what_the_committed_split_leaves(dac, insw):
     `test_no_blocks_density_transfers_to_another_blocks_density` below is the
     same claim argued from the two blocks' own figures.
     """
-    assert template.DIGITAL_HEIGHT == 70.0, (
-        "the split moved; the free area below is against the 70 um one"
+    assert template.DIGITAL_HEIGHT == 65.0, (
+        "the split moved; the free area below is against the 65 um one"
     )
 
     free = floorplan.strip_area() - floorplan.drawn_area()
-    assert free == pytest.approx(4869.0, abs=20.0), (
-        f"the strip has {free:.0f} um2 left against a recorded 4,869. Say which "
-        "block moved -- this figure is 1.5% of the strip and a redraw either "
-        "way is worth naming"
+    assert free == pytest.approx(6249.0, abs=20.0), (
+        f"the strip has {free:.0f} um2 left against a recorded 6,249. Say which "
+        f"block moved -- this figure is {100 * free / floorplan.strip_area():.1f}% "
+        "of the strip and a redraw either way is worth naming"
     )
     assert free > 0, (
         "the half is over its strip on area again, which is the weakest of "
