@@ -187,10 +187,33 @@ so the family being blamed on the newest change predated it and was nearly
 three times worse before. Without the control, the next change would have
 "fixed" a class that was already improving and taken the credit.
 
-**Blocks first.** All six analog blocks are DRC clean standalone (Magic
-COUNT 0, four KLayout decks 0). That one cheap run proves every tile
-violation is an INTERACTION, and so is the router's to fix -- which is worth
-knowing before touching placement.
+**Blocks first, then blocks-without-routes.** Two controls, a minute each,
+and between them they localise any tile violation before a line is changed:
+
+| run | result | proves |
+|---|---|---|
+| each block alone | Magic 0, four KLayout decks 0 | nothing is internal to a block |
+| blocks placed, routes deleted | Magic **0** | nothing is placement or abutment |
+| blocks placed + routes | Magic 20 | every violation is route-induced |
+
+Delete the routes instance from the tile GDS and re-run: that is the whole
+control. It was run FOURTH, after three repairs aimed at the wrong half of
+the geometry, and it would have redirected all three.
+
+**A route is not only where it runs; it is also what it JOINS.** The
+`capm.11` metal belongs to `cap_array`, whose own DRC is clean, and it
+becomes a violation only once a route exists. When a route lands on a port
+its metal unions with the block's into one polygon, and that polygon
+inherits the block's proximity to a plate while changing what it is
+connected to -- and `capm.11` is spacing to UNRELATED metal3, so
+connectivity is half the rule. The route need never approach the plate.
+
+Which is why three fixes in a row did nothing: a waiver, a clearance and a
+keep-away all govern where a route may STAND. None of them can see what it
+MERGES WITH. Before fixing a violation on metal, check which cell owns that
+metal -- query the shapes per instance at the reported coordinates -- and if
+the answer is a block whose own DRC is clean, the mechanism is merging or
+connectivity, not clearance.
 
 ---
 

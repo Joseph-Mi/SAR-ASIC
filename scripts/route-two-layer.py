@@ -518,11 +518,27 @@ def rasterise(layout, nx, ny, own=None):
                 # not met3 always -- `top`'s metal is met4 only, so a met3
                 # subtraction removed nothing for the one net that needed
                 # it -- and what is left still owes the keep-away.
-                grown = grown + (
-                    capm_keep
-                    if own is None or is_via
-                    else capm_keep - own.get(name_of, db.Region())
-                )
+                # THE WAIVER IS ERODED BY HALF THE DRAWN WIDTH, because
+                # passability is tested at a cell CENTRE and the wire is
+                # drawn as a WIDTH. A centre sitting just inside the net's
+                # own metal draws 0.15 um of wire past that boundary --
+                # into the keep-away of a plate the net has nothing to do
+                # with, which is `capm.11` ("unrelated metal3 < 1.34um")
+                # and was visible as a route descending at x 186 straight
+                # past the plates it is not connected to.
+                #
+                # The waiver itself is necessary: the bit nets' ports are
+                # met3 under the plates, so without it no net could reach
+                # its own bottom plate at all. Eroded, a net may still
+                # stand on its own metal and may no longer overhang it.
+                #
+                # General form, and this is the third instance tonight: an
+                # exemption stated over a region has to be shrunk by half
+                # of whatever the exempted thing is drawn as.
+                waiver = own.get(name_of, db.Region()) if own else db.Region()
+                if not waiver.is_empty():
+                    waiver = waiver.sized(-int((WIRE / 2) / dbu))
+                grown = grown + (capm_keep if own is None or is_via else capm_keep - waiver)
             grown = grown.merged()
             blocked = bytearray(nx * ny)
             # Rectangles, not each polygon's BOUNDING BOX.
