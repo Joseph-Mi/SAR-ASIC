@@ -475,9 +475,28 @@ def main():
         px, py = port.x + ox, port.y + oy
         gx, gy = int(px / STEP), int(py / STEP)
         cells = []
+        # The port's OWN metal, not a patch at its label.
+        #
+        # A port is a shape. Measured over all 74 here, the median spans 10
+        # grid cells and the largest 59,696, while this used to offer nine
+        # wherever the label happened to sit: `dac_switches.b9` is a 172 um
+        # met4 bar and `vref` 276 um of met2, and a route may legally join
+        # either anywhere along its length. Landing only at the label makes
+        # nets fail for want of access that exists microns away, and makes
+        # the ones that succeed detour to an arbitrary point rather than the
+        # nearest one. `crossing_nets` measures the extent (`Port.reach`);
+        # the 3x3 patch stays as the floor for a port whose metal is smaller
+        # than a cell.
+        spots = set()
+        for rx0, ry0, rx1, ry1 in getattr(port, "reach", ()) or ():
+            for ax in range(int((rx0 + ox) / STEP), int((rx1 + ox) / STEP) + 1):
+                for ay in range(int((ry0 + oy) / STEP), int((ry1 + oy) / STEP) + 1):
+                    spots.add((ax, ay))
         for dx in range(-1, 2):
             for dy in range(-1, 2):
-                ax, ay = gx + dx, gy + dy
+                spots.add((gx + dx, gy + dy))
+        for ax, ay in sorted(spots):
+            if True:
                 if 0 <= ax < nx and 0 <= ay < ny:
                     # Every routing layer, not `[0]` and `[1]`. Those two
                     # indices meant "both layers" when there were two; with

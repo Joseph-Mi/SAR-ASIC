@@ -166,6 +166,19 @@ METALS = {
         ("met4", "METAL4"),
     )
 }
+
+# The order the metals stack in, which is the order a via stack climbs.
+LADDER = tuple(METALS)
+
+# Half the side of a via landing pad. A port that leaves on a layer it has no
+# metal on needs one here, and it has to be clear of other nets on every layer
+# the stack passes through. Taken as the largest cut plus its largest
+# enclosure, so the figure is never optimistic for the cut actually used.
+PAD_HALF = max(
+    sky130.VIA1_SIDE / 2 + sky130.VIA1_METAL2_ENCLOSURE,
+    sky130.VIA2_SIDE / 2 + sky130.VIA2_METAL3_ENCLOSURE,
+    sky130.VIA3_SIDE / 2 + sky130.VIA3_METAL4_ENCLOSURE,
+)
 VIAS = (("met1", "VIA1", "met2"), ("met2", "VIA2", "met3"), ("met3", "VIA3", "met4"))
 FACES = ("left", "right", "bottom", "top")
 
@@ -185,6 +198,17 @@ class Port:
     #: `{face: layers}` on which a straight minimum-width wire runs from the
     #: net's own metal to that face clear of every other shape in the block.
     escapes: dict[str, tuple[str, ...]]
+    #: The port's OWN metal on its own layer, as block-relative rectangles.
+    #:
+    #: A port is a shape, not a point. Several here are long rails -- `b9` on
+    #: the DAC switches is a 172 um met4 bar, `vref` is 276 um of met2 -- and
+    #: a route may legally join one anywhere along its length. Measured over
+    #: all 74 ports, the median spans 10 grid cells and the largest 59,696,
+    #: while a router that lands on the label alone offers 9 wherever it is.
+    #: That costs twice: nets fail for want of access that exists microns
+    #: away, and the ones that succeed detour to an arbitrary point instead
+    #: of the nearest one.
+    reach: tuple[tuple[float, float, float, float], ...] = ()
 
     @property
     def face(self) -> str:
@@ -304,6 +328,7 @@ def ports(block: str, path: pathlib.Path) -> list[Port]:
             if net is None:
                 raise ValueError(f"{block}: label {shape.text.string} is on no {name}")
             own, escapes = {}, {face: [] for face in FACES}
+            mine_by_layer = {}
             for layer, (_, _, width, spacing) in METALS.items():
                 mine = extractor.shapes_of_net(net, regions[layer], True).merged()
                 if mine.is_empty():
@@ -344,6 +369,50 @@ def ports(block: str, path: pathlib.Path) -> list[Port]:
                 for face in FACES:
                     if here and _clear(here, others, box, face, width, spacing):
                         escapes[face].append(layer)
+                mine_by_layer[layer] = (own[layer], others, width, spacing)
+            # A port may also LEAVE ON A LAYER IT HAS NO METAL ON, by
+            # stacking a via at the port and running from there. Certifying
+            # only the layers the net already occupies is what dropped the
+            # router to 5 nets of 16 with "no path": `cap_array`'s bits are
+            # met3 and every consumer is reached on met4, so the one escape
+            # that matters was never offered.
+            #
+            # The wire is then a pad at the port plus a straight run, so that
+            # is what is certified: the pad has to be clear of other nets on
+            # every layer the stack passes through, and the run has to be
+            # clear on the layer it runs on. Both are judged against the same
+            # `others` the direct case uses, from the port's own point.
+            rx, ry = point.x - bbox.left, point.y - bbox.bottom
+            for cand, (_o, others_c, w_c, sp_c) in mine_by_layer.items():
+                if cand == name:
+                    continue
+                lo, hi = sorted((LADDER.index(name), LADDER.index(cand)))
+                pad = (rx - PAD_HALF, ry - PAD_HALF, rx + PAD_HALF, ry + PAD_HALF)
+                # the stack's pad must be clear on every layer it passes
+                blocked = False
+                for mid in LADDER[lo : hi + 1]:
+                    if mid not in mine_by_layer:
+                        continue
+                    _o2, others_m, _w, sp_m = mine_by_layer[mid]
+                    keep = sp_m + PAD_HALF
+                    for bx0, by0, bx1, by1 in others_m:
+                        if (
+                            bx0 - keep < rx + PAD_HALF
+                            and rx - PAD_HALF < bx1 + keep
+                            and by0 - keep < ry + PAD_HALF
+                            and ry - PAD_HALF < by1 + keep
+                        ):
+                            blocked = True
+                            break
+                    if blocked:
+                        break
+                if blocked:
+                    continue
+                for face in FACES:
+                    if cand in escapes[face]:
+                        continue
+                    if _clear([pad], others_c, box, face, w_c, sp_c):
+                        escapes[face].append(cand)
             x, y = point.x - bbox.left, point.y - bbox.bottom
             found.append(
                 Port(
@@ -361,6 +430,7 @@ def ports(block: str, path: pathlib.Path) -> list[Port]:
                         "top": box[3] - y,
                     },
                     {face: tuple(layers) for face, layers in escapes.items()},
+                    tuple(r for r in own.get(name, ()) if _holds(r, rx, ry)),
                 )
             )
     return found
