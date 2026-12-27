@@ -23,9 +23,13 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(REPO / p) for p in ("tech", "reference", "model", "sim", "layout")]
 
 import analog  # noqa: E402
+import comparator_layout  # noqa: E402
 import crossing_nets  # noqa: E402
+import devices  # noqa: E402
+import glue_cells  # noqa: E402
 import glue_place as place  # noqa: E402
 import phase_gen_place as logic  # noqa: E402
+import sky130  # noqa: E402
 from interface import N_BITS  # noqa: E402
 
 GDS = REPO / "build" / "layout" / "glue.gds"
@@ -46,8 +50,8 @@ def test_every_device_of_the_glue_lands_in_a_column_with_both_flavours():
     lines = body()
     held = place.columns(lines)
     assert sum(len(v) for v in held.values()) == len(lines)
-    for gate, devices in held.items():
-        found = {logic.flavour_of(line) for line in devices}
+    for gate, lines_of in held.items():
+        found = {logic.flavour_of(line) for line in lines_of}
         assert found == {"p", "n"}, f"{gate} holds only {sorted(found)}"
 
 
@@ -131,3 +135,23 @@ def test_every_signal_terminal_of_the_glue_can_leave_the_block():
         if p.terminal not in {"vdd", "vss"} and not any(p.escapes.values())
     ]
     assert not stuck, f"these terminals reach no face of the block: {stuck}"
+
+
+def test_drawing_the_glue_as_cells_keeps_every_transistor_width():
+    """Folding a wide device into fingers must not change the circuit.
+
+    Per gate and flavour, the fingers drawn add up to the widths the netlist
+    states, and no finger is narrower than the process draws.
+    """
+    drawn = analog.force_glue_devices(scheme=analog.NonOverlap(devices=devices.Sky130("tt")))
+    netlist = "\n".join(line for line in drawn if line.strip())
+    found = comparator_layout.devices_from(netlist)
+    for name, cell in glue_cells.cells_of(found).items():
+        for kind, fingers in (("n", cell.n), ("p", cell.p)):
+            stated = sum(
+                d.total_width
+                for d in found
+                if d.kind == kind and place.column_of("X" + d.name) == name
+            )
+            assert sum(f.width for f in fingers) == pytest.approx(stated), (name, kind)
+            assert min(f.width for f in fingers) >= sky130.W_MIN - 1e-9, (name, kind)

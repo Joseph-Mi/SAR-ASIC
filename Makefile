@@ -702,6 +702,10 @@ glue-layout:
 drc-glue: glue-layout
 	@sak-drc.sh -b -w $(BUILD_DIR)/glue/drc $(BUILD_DIR)/layout/glue.gds
 
+## lvs-glue: extract the forced-input glue and compare it with its netlist
+lvs-glue: glue-layout
+	@PYTHON=$(PYTHON) scripts/glue-lvs.sh
+
 ## dac-switch-layout: draw the DAC switches -- a binary ladder and the
 ## 	per-branch logic that drives it, in one cell. Two placers, because the
 ## 	ladder abuts and the logic cannot: see layout/dac_switch_place.py
@@ -833,7 +837,7 @@ lvs-top-switch: top-switch-layout
 	@OUT=$(BUILD_DIR)/topsw/lvs GDS=$(BUILD_DIR)/layout/top_switch.gds PYTHON=$(PYTHON) sh scripts/top-switch-lvs.sh
 
 .PHONY: array-layout verify-layout drc-array lvs-array comparator-layout phase-gen-layout drc-phase-gen lvs-phase-gen lvs-input-switch \
-	glue-layout drc-glue
+	glue-layout drc-glue lvs-glue
 .PHONY: drc-comparator lvs-comparator pex-comparator pex-array pex-top-switch pex-phase-gen phase-gen-pex-table pex-tables pex-input-switch
 .PHONY: top-switch-layout drc-top-switch lvs-top-switch
 .PHONY: dac-switch-layout drc-dac-switch lvs-dac-switch
