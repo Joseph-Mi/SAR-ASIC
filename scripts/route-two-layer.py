@@ -456,11 +456,6 @@ def main():
     #: comparator's on met3, so a met3/met4 landing pad over a met2 pad is
     #: two layers of nothing -- which is what the +12 on the merged
     #: conductor count was saying.
-    # Every routing layer is reachable directly now, so no port needs a
-    # stack built for it: met1 and met2 are routing layers rather than
-    # something to climb off. Kept as a map so a port on a layer this router
-    # does not run on is still refused loudly rather than dropped.
-    up = {name: [] for name in LAYER_INDEX}
 
     escape_at: dict[tuple, tuple] = {}
 
@@ -812,17 +807,37 @@ def main():
                         py + PAD_HALF,
                     )
                 )
-            if port.layer not in up:
+            if port.layer not in LAYER_INDEX:
                 raise SystemExit(
                     f"{name} leaves {port.block} on {port.layer}, which this "
                     f"router does not run on -- it runs on {sorted(LAYER_INDEX)}"
                 )
-            for via_spec, metal_spec in up[port.layer] if here else []:
-                routes.shapes(layout.layer(*via_spec)).insert(box(sky130.VIA2_SIDE / 2))
-                routes.shapes(lay[0]).insert(
-                    box(max(sky130.VIA2_SIDE / 2 + sky130.VIA2_METAL3_ENCLOSURE, PAD_HALF))
-                )
-                routes.shapes(layout.layer(*metal_spec)).insert(box(PAD_HALF))
+            # A corridor drawn on a layer the port is not on has to be
+            # STACKED DOWN to the port, or it connects nothing.
+            #
+            # This is the defect that left 11 of 17 nets open. `crossing_nets`
+            # reports that b0 may escape "right:met3; bottom:met2/met3;
+            # top:met2", so the search is free to target a met2 escape and the
+            # corridor is drawn on met2 -- over a port that is on **met3**.
+            # Measured on the routed tile: every one of b0..b9 had route met2
+            # sitting on its port and no cut anywhere near it.
+            #
+            # The old code did build a stack, from a table that only knew
+            # `met2 -> met3`. The four-layer change replaced that table with
+            # an empty one, on the reasoning that every layer is directly
+            # reachable now -- which is true of the SEARCH and false of the
+            # PORT: the port's own metal is on one layer and does not move.
+            # So the stack is derived here from the two layers in hand rather
+            # than looked up, and it spans whatever gap exists in either
+            # direction.
+            own = LAYER_INDEX[port.layer]
+            for al, _spot in spots:
+                lo, hi = min(own, al), max(own, al)
+                for ci in range(lo, hi):
+                    cut, side, enc_lo, enc_hi = CUTS[ci]
+                    routes.shapes(layout.layer(*cut)).insert(box(side / 2))
+                    routes.shapes(lay[ci]).insert(box(max(side / 2 + enc_lo, PAD_HALF)))
+                    routes.shapes(lay[ci + 1]).insert(box(max(side / 2 + enc_hi, PAD_HALF)))
         for path in paths:
             for i in range(len(path) - 1):
                 ax, ay, al = path[i]

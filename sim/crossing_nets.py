@@ -191,6 +191,13 @@ class Port:
         return min(self.to_face, key=self.to_face.get)
 
 
+def _holds(rect, x: float, y: float) -> bool:
+    """Does this rectangle contain the point, within a grid step?"""
+    x0, y0, x1, y1 = rect
+    e = 0.005
+    return x0 - e <= x <= x1 + e and y0 - e <= y <= y1 + e
+
+
 def _clear(own, others, box, face: str, width: float, spacing: float) -> bool:
     """Is there a straight wire from any shape of `own` to `face`?
 
@@ -303,8 +310,39 @@ def ports(block: str, path: pathlib.Path) -> list[Port]:
                     continue
                 own[layer] = rectangles(mine)
                 others = rectangles(regions[layer] - mine)
+                # Certify from the PORT'S OWN POINT, not from any shape of
+                # the net.
+                #
+                # `_clear` returns true if a straight wire from ANY of the
+                # net's rectangles reaches the face -- and the router draws
+                # the corridor from the port's (x, y). So a corridor could be
+                # certified clear on the strength of a shape the wire is
+                # never drawn from, and then drawn through whatever stands in
+                # front of the port. Measured on the routed tile, three of
+                # four escapes were exactly that:
+                #
+                #     top,       right met4   certified yes, clear from port NO
+                #     phi_bot,   bottom met2  certified yes, clear from port NO
+                #     b9,        top met2     certified yes, clear from port NO
+                #     phi_bot_n, bottom met2  certified yes, clear from port yes
+                #
+                # `top`'s corridor then crossed the array's `vss` met4 bar and
+                # welded fourteen nets to the supply -- the one short the tile
+                # LVS gate reports, which no DRC deck can see because
+                # overlapping metal of two nets is a single legal polygon.
+                #
+                # This is the project's own recurring defect at its most
+                # expensive: a guarantee measured about one thing and applied
+                # to another. The certification was sound; it was certifying a
+                # different wire.
+                # `rectangles()` is block-relative and `point` is
+                # absolute -- the `x, y = point.x - bbox.left` below is the
+                # same conversion. Comparing them directly certified NOTHING,
+                # which at least failed loudly rather than quietly.
+                rx, ry = point.x - bbox.left, point.y - bbox.bottom
+                here = [r for r in own[layer] if _holds(r, rx, ry)]
                 for face in FACES:
-                    if _clear(own[layer], others, box, face, width, spacing):
+                    if here and _clear(here, others, box, face, width, spacing):
                         escapes[face].append(layer)
             x, y = point.x - bbox.left, point.y - bbox.bottom
             found.append(
