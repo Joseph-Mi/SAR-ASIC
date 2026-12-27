@@ -743,6 +743,15 @@ lvs-dac-switch: dac-switch-layout
 ## 	which no packing can beat. Writes build/tile/sar_tile_draft.gds.
 tile-draft:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):layout $(PYTHON) scripts/tile-draft.py
+## tile-picture: render the routes so a person can SEE which landed
+##
+## 	Writes build/tile/tile.png and build/tile/routes.png. The second is the
+## 	one to look at: in the whole tile the blocks' own tens of thousands of
+## 	shapes drown out the ~150 the router drew, so the routes are rendered
+## 	alone against block outlines and a net that stops short reads as a gap.
+tile-picture:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):layout $(PYTHON) scripts/tile-picture.py
+
 
 ## tile-stripes: can a supply stripe cross the analog strip?
 ## 	The platform paints vertical met4 stripes spanning the tile and the
