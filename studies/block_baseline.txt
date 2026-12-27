@@ -1,6 +1,6 @@
 # block-interleave sweep: routing DNL from extraction, gradient from mismatch.gradient_dnl_msb
 # s_star_N = widest end-to-end gradient surviving budget N LSB, = (N - |dnl|)/grad; negative means already broken
-# generator c7240686984aa9b5
+# generator a9c65c62ef08c6cc
  block   dnl_lsb  folded   inl_pp  grad_per_s  s_star_1.0  s_star_0.5   load_fF
      1    -1.724       5    2.065       0.999    -0.72459    -1.22533    3067.5
      2    -1.142       1    1.381       1.497    -0.09462    -0.42861    2615.8
