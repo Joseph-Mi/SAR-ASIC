@@ -258,6 +258,7 @@ def rasterise(layout, nx, ny):
     capm = db.Region(tops[0].begin_shapes_rec(layout.layer(*sky130.MIM_GDS_PLATE)))
     capm_keep = capm.sized(int(sky130.MIM_METAL_SPACING / dbu)).merged()
     out = []
+    via_out = []
     for spec, keep, _ in LAYERS:
         region = db.Region(tops[0].begin_shapes_rec(layout.layer(*spec)))
         # Grown by half the WIRE, not by `PAD_HALF`, and that is a
@@ -276,19 +277,38 @@ def rasterise(layout, nx, ny):
         # wall cannot be passed. So `CONTEST` is sized off the pad (where
         # over-charging is free) and this is sized off the wire (where it
         # is not), and the two are deliberately different.
-        clear = keep + WIRE / 2
-        grown = (region.sized(int(clear / dbu)) + capm_keep).merged()
-        blocked = bytearray(nx * ny)
-        for poly in grown.merged().each():
-            bb = poly.bbox().to_dtype(dbu)
-            for gy in range(max(0, int(bb.bottom / STEP)), min(ny, int(bb.top / STEP) + 1)):
-                for gx in range(max(0, int(bb.left / STEP)), min(nx, int(bb.right / STEP) + 1)):
-                    blocked[gy * nx + gx] = 1
-        out.append(blocked)
-    return out
+        # TWO maps, because a wire and a via are not the same width.
+        #
+        # The pad drawn at a via is 0.245 half-width against the wire's
+        # 0.150, so a via placed at the wire's legal distance from block
+        # metal is 0.095 too close -- which is what the remaining spacing
+        # violations are. Growing the ONE map to the pad was measured three
+        # times and lost every time (44 -> 48 KLayout, 257 -> 265 Magic, and
+        # it pushed a route into the array's plates for a `capm.2b_a` that
+        # had been clean), because an obstacle controls REACHABILITY: a
+        # wider wall does not nudge a route aside, it seals the channel and
+        # forces a worse path somewhere else.
+        #
+        # So the wire keeps its own clearance and the VIA gets a larger one,
+        # applied only where a layer change is attempted. A via is refused
+        # near block metal; a wire is not. That is the actual rule, and one
+        # map could not express it.
+        maps = []
+        for clear in (keep + WIRE / 2, keep + PAD_HALF):
+            grown = (region.sized(int(clear / dbu)) + capm_keep).merged()
+            blocked = bytearray(nx * ny)
+            for poly in grown.merged().each():
+                bb = poly.bbox().to_dtype(dbu)
+                for gy in range(max(0, int(bb.bottom / STEP)), min(ny, int(bb.top / STEP) + 1)):
+                    for gx in range(max(0, int(bb.left / STEP)), min(nx, int(bb.right / STEP) + 1)):
+                        blocked[gy * nx + gx] = 1
+            maps.append(blocked)
+        out.append(maps[0])
+        via_out.append(maps[1])
+    return out, via_out
 
 
-def search(blocked, nx, ny, starts, goals, banned, price=None):
+def search(blocked, nx, ny, starts, goals, banned, price=None, via_blocked=None):
     """Cheapest (x, y, layer) path, charging VIA_COST for a layer change.
 
     `price` is the negotiated congestion cost per cell, two lists of floats
@@ -335,8 +355,14 @@ def search(blocked, nx, ny, starts, goals, banned, price=None):
                 continue
             if blocked[al][ay * nx + ax] or (ax, ay) in banned:
                 continue
-            if al != layer and blocked[layer][ay * nx + ax]:
-                continue  # a via needs both of its own layers clear
+            if al != layer:
+                if blocked[layer][ay * nx + ax]:
+                    continue  # a via needs both of its own layers clear
+                # and it needs the PAD's clearance on both, not the wire's
+                if via_blocked is not None and (
+                    via_blocked[al][ay * nx + ax] or via_blocked[layer][ay * nx + ax]
+                ):
+                    continue
             step = cost + (price[al][ay * nx + ax] if price else 0.0)
             if dist.get(nxt, 1e30) > d + step:
                 dist[nxt] = d + step
@@ -349,7 +375,7 @@ def main():
     layout.read(str(ROOT / "build/tile/sar_tile_draft.gds"))
     dbu = layout.dbu
     nx, ny = int((W - EDGE) / STEP), int((H - EDGE) / STEP)
-    blocked = rasterise(layout, nx, ny)
+    blocked, via_blocked = rasterise(layout, nx, ny)
     for i, (_, _, _) in enumerate(LAYERS):
         free = nx * ny - sum(blocked[i])
         print(f"  {'met3' if i == 0 else 'met4'}: {100 * free / (nx * ny):.1f}% free")
@@ -414,8 +440,15 @@ def main():
             for dy in range(-1, 2):
                 ax, ay = gx + dx, gy + dy
                 if 0 <= ax < nx and 0 <= ay < ny:
-                    blocked[0][ay * nx + ax] = 0
-                    blocked[1][ay * nx + ax] = 0
+                    # Every routing layer, not `[0]` and `[1]`. Those two
+                    # indices meant "both layers" when there were two; with
+                    # four they mean met1 and met2, so a port whose escape
+                    # is on met3 or met4 -- which is most of them -- stayed
+                    # walled in by its own block while this read as freeing
+                    # it. A constant that silently changes meaning when the
+                    # thing it indexes grows.
+                    for al in range(len(LAYERS)):
+                        blocked[al][ay * nx + ax] = 0
                     cells.append((ax, ay))
 
         # A patch at the port is not enough, and the array proves it: its
@@ -523,7 +556,7 @@ def main():
                 if not anchor or not goal:
                     ok, why = False, "no free metal near a port"
                     break
-                path = search(blocked, nx, ny, anchor, goal, banned, price)
+                path = search(blocked, nx, ny, anchor, goal, banned, price, via_blocked)
                 if path is None:
                     ok, why = False, f"no path to {other.block}"
                     break
