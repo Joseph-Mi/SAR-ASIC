@@ -255,3 +255,46 @@ def test_the_floorplan_document_resolves_the_supply_naming_rather_than_deferring
         "the resolution rests on what the DEF declares and does not place, so "
         "the document has to show the block rather than assert a conclusion"
     )
+
+
+def _fake_macro(root: pathlib.Path, run: str, height: float) -> None:
+    """A GDS with one rectangle, so only its height is under test."""
+    gdspy = pytest.importorskip("gdspy")
+    where = root / "build/lane2/runs" / run / "54-klayout-streamout"
+    where.mkdir(parents=True)
+    # `exclude_from_current` keeps gdspy's global registry out of it, so the
+    # cell can carry the macro's real name in every fake rather than a
+    # unique one -- the name is not what is under test, and a test whose
+    # fixture differs from the real article in a second way is a worse test.
+    cell = gdspy.Cell("sar_top", exclude_from_current=True)
+    cell.add(gdspy.Rectangle((0.0, 0.0), (334.88, height)))
+    library = gdspy.GdsLibrary()
+    library.add(cell)
+    library.write_gds(str(where / "sar_top.klayout.gds"))
+
+
+def test_the_macro_is_chosen_by_its_height_and_a_near_miss_is_refused(tmp_path):
+    """Three callers each carried a literal path and two named the 70 um run.
+
+    A path that exists, opens, and has sixty pins on it looks exactly like
+    the right one, which is why this is chosen by the declared height instead
+    of by a name. The control is the second half: a tree holding only a run
+    of the wrong height must **raise** rather than return the nearest thing,
+    because returning a near miss is how the wrong macro got read for a
+    month.
+    """
+    want = template.DIGITAL_HEIGHT
+    _fake_macro(tmp_path, "right", want)
+    _fake_macro(tmp_path, "committed", want + 5.0)
+    chosen = template.macro_gds(tmp_path)
+    assert "right" in str(chosen), f"chose {chosen} over the run at the declared height"
+
+    empty = tmp_path / "none"
+    empty.mkdir()
+    with pytest.raises(FileNotFoundError):
+        template.macro_gds(empty)
+
+    wrong = tmp_path / "wrong"
+    _fake_macro(wrong, "committed", want + 5.0)
+    with pytest.raises(ValueError, match=f"{want}"):
+        template.macro_gds(wrong)

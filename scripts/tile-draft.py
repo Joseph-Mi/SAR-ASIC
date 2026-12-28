@@ -109,22 +109,13 @@ def digital() -> pathlib.Path | None:
     run matching the declared split is the only one that belongs in a tile,
     and a mismatch is reported rather than quietly accommodated.
     """
-    import gdspy as _gds
-
-    want = template.DIGITAL_HEIGHT
-    found = []
-    for path in sorted(
-        (ROOT / "build" / "lane2" / "runs").glob("*/54-klayout-streamout/sar_top.klayout.gds")
-    ):
-        (_x0, y0), (_x1, y1) = _gds.GdsLibrary(infile=str(path)).top_level()[0].get_bounding_box()
-        found.append((abs((y1 - y0) - want), str(path), y1 - y0))
-    if not found:
+    try:
+        return template.macro_gds(ROOT)
+    except (FileNotFoundError, ValueError) as why:
+        # A draft without the macro is still worth drawing, so this one
+        # reports and carries on where `template.macro_gds` raises.
+        print(f"  {why}")
         return None
-    found.sort()
-    if found[0][0] > 1e-6:
-        print(f"  no hardened macro at the declared {want:.2f} um; nearest {found[0][2]:.2f}")
-        return None
-    return pathlib.Path(found[0][1])
 
 
 def main() -> int:

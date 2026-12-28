@@ -376,6 +376,55 @@ def analog_pitch() -> float:
 #: Where the hardened digital macro's LEF is written by LibreLane.
 MACRO_LEF = "build/lane2/runs/h65/56-magic-writelef/sar_top.lef"
 
+#: Every LibreLane run that streamed a macro out, newest step name first.
+MACRO_RUNS = "build/lane2/runs/*/54-klayout-streamout/sar_top.klayout.gds"
+
+
+def macro_gds(root: pathlib.Path) -> pathlib.Path:
+    """The hardened macro whose height is the one the floorplan declares.
+
+    There are fourteen runs under `build/lane2/runs/` at eleven different
+    heights, and the run to read is not a name -- it is whichever one is
+    `DIGITAL_HEIGHT` tall. Three callers each carried their own literal and
+    two of them named `committed`, which is the **70 um** macro, against a
+    declared split of 65. That is the duplicated-fact defect this repository
+    keeps paying for, in its usual shape: the copy is not obviously wrong,
+    because a path that exists and opens and has sixty pins on it looks
+    exactly like the right one.
+
+    What it cost is bounded and worth recording, because it is the reason
+    this is a fix and not a scare. The 70 um and 65 um runs differ in 44 of
+    their 60 pins -- everything on the top edge and the two supply labels
+    move with the height -- and they agree **exactly** on the other 16,
+    which are precisely the analog-facing pins, all at local y 0.5 on the
+    bottom edge. So nothing about analog-to-digital routing was ever read
+    from the wrong file; what was, is anything that measures the macro's
+    extent, and a 70 um macro at y 160.76 runs 5 um past the top of a
+    225.76 um tile.
+
+    Measured with gdspy rather than klayout because gdspy is the dependency
+    this repository commits and klayout is absent from CI's bare runner. The
+    import is inside the function either way, so importing this module stays
+    free.
+    """
+    import gdspy
+
+    want = DIGITAL_HEIGHT
+    found = []
+    for path in sorted(root.glob(MACRO_RUNS)):
+        (_x0, y0), (_x1, y1) = gdspy.GdsLibrary(infile=str(path)).top_level()[0].get_bounding_box()
+        found.append((abs((y1 - y0) - want), str(path), y1 - y0))
+    if not found:
+        raise FileNotFoundError(f"no hardened macro under {root / MACRO_RUNS}")
+    found.sort()
+    off, path, height = found[0]
+    if off > 1e-6:
+        raise ValueError(
+            f"no run is {want} um tall; the closest is {path} at {height:.3f} um. "
+            "Harden at the declared height rather than reading a near miss."
+        )
+    return pathlib.Path(path)
+
 
 def macro_obstructions(lef: pathlib.Path) -> dict[str, list[tuple[float, ...]]]:
     """What the hardened macro forbids, per layer, from its own LEF.

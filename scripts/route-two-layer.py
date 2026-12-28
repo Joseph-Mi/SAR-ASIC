@@ -115,7 +115,7 @@ W, H = template.die_area()
 #: not a condition this project is in. The macro's own 63 met4 pins are the
 #: designed way in.
 MACRO_Y = template.analog_strip()[1]
-MACRO_GDS = pathlib.Path("build/lane2/runs/h65/final/klayout_gds/sar_top.klayout.gds")
+MACRO_GDS = template.macro_gds(ROOT)
 MACRO_OPEN = "met4"
 #: The die, which every drawn shape must stay inside.
 DIE_W, DIE_H = template.die_area()
