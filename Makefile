@@ -716,7 +716,7 @@ drc-glue: glue-layout
 
 ## lvs-glue: extract the forced-input glue and compare it with its netlist
 lvs-glue: glue-layout
-	@PYTHON=$(PYTHON) scripts/glue-lvs.sh
+	@PYTHON=$(PYTHON) sh scripts/glue-lvs.sh
 
 ## pex-glue: extract the forced-input glue's parasitics -- PEX_R=1 adds R
 ## 	The block sits between the digital macro's `dac_b` and the DAC

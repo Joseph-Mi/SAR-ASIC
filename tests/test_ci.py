@@ -13,6 +13,7 @@ rule and the corner sections came to be believed here.
 from __future__ import annotations
 
 import pathlib
+import re
 
 import pytest
 
@@ -73,3 +74,33 @@ def test_no_limit_is_above_the_one_the_platform_enforces(path):
                 f"{path.name}: job {name} allows {limit} min, above the "
                 f"{HOSTED_CAP_MINUTES} the runner enforces"
             )
+
+
+def test_every_shell_script_the_makefile_runs_goes_through_sh():
+    """A script run bare needs an exec bit, and this repo cannot see one.
+
+    `core.fileMode` is false in this checkout, so git stores a mode and
+    ignores the working tree's. A script created 755 on disk is committed
+    644, runs for whoever created it, and fails for everyone else -- which
+    is what `lvs-glue` did: it was the one line of twelve that ran its
+    script bare, it passed every local run, and it failed in CI with
+    `Permission denied` on a fresh checkout.
+
+    `git status` cannot catch this here and neither can running the target.
+    So the convention the other eleven already follow is asserted instead:
+    a `scripts/*.sh` in a recipe is invoked through `sh`.
+    """
+    makefile = (REPO / "Makefile").read_text()
+    bare = []
+    for number, line in enumerate(makefile.splitlines(), start=1):
+        if not line.startswith("\t"):
+            continue
+        for match in re.finditer(r"(?<!\w)(\S*scripts/[\w.-]+\.sh)", line):
+            call = match.group(1)
+            before = line[: match.start()].rstrip()
+            if not before.endswith(("sh", "bash")):
+                bare.append(f"{number}: {call}")
+    assert not bare, (
+        "a recipe runs a shell script without `sh`, so it needs an exec bit "
+        "that this checkout's core.fileMode=false cannot keep: " + "; ".join(bare)
+    )
