@@ -166,6 +166,64 @@ def crossing_nets() -> dict[str, Net]:
     }
 
 
+SETTLED = (
+    *(f"b{i}" for i in range(10)),
+    "bd",
+    "top",
+    "vcm",
+    "phi_top",
+    "phi_bot",
+    "phi_bot_n",
+    # `vref` and `vdd` were absent, so two of the five open nets were nets
+    # THE ROUTER NEVER ATTEMPTED rather than nets it failed. `vref` is a pin
+    # across dac_switches and strongarm; `vdd` is the analog supply across
+    # four blocks. An open that was never tried reads identically to an open
+    # that was tried and lost, which is why they sat in the column for weeks.
+    #
+    # `vss` stays out deliberately: it already reads whole, carried by the
+    # blocks' own guard rings, and routing over a net that is already
+    # connected can only add metal that might short it.
+    "vref",
+    "vdd",
+    "vss",
+)
+
+#: Which parties count as something a route can reach.
+_DRAWN = set(INSTANCES) | set(UNSHEETED)
+
+
+def _attemptable(net) -> bool:
+    """Two or more parties that a route can actually land on."""
+    reachable = len([t for t in net.terminals if t[0] in _DRAWN])
+    if DIGITAL in net.elsewhere:
+        reachable += 1
+    return reachable >= 2
+
+
+def crossings() -> tuple[str, ...]:
+    """Everything beyond `SETTLED` with two ends a route can reach: the
+    glue's own nets and the crossings to the hardened macro.
+
+    Derived rather than listed, because a list is the thing that goes stale.
+    `SETTLED` records that inside itself -- two of its nets spent weeks in
+    the open column because they were never in it, and a net that was never
+    attempted reads exactly like one that was tried and lost.
+
+    A function rather than a module constant so that importing this module
+    stays free; it reads the netlist, and every test here imports it.
+    """
+    return tuple(
+        name
+        for name, net in sorted(crossing_nets().items())
+        if name not in SETTLED and _attemptable(net)
+    )
+
+
+def routed() -> tuple[str, ...]:
+    """Every net the tile router is asked to draw."""
+    return SETTLED + crossings()
+
+
 # --- geometry ---------------------------------------------------------------
 
 #: Metal layers a port can be on or leave by: drawing, label, width, spacing.
@@ -353,6 +411,56 @@ def macro_ports(path: pathlib.Path) -> list[Port]:
     if missing:
         raise KeyError(f"{path} carries no pin label for {sorted(missing)}")
     return found
+
+
+def macro_shapes(path: pathlib.Path):
+    """What a route may land on at the macro: its published pin stubs.
+
+    Same contract as `net_shapes` -- a closure from a port to
+    `{layer: [rects]}` in the block's own frame -- and deliberately not the
+    same method. `net_shapes` extracts the whole conductor because for a
+    block this project draws, the whole conductor is what the net is, and
+    landing on the label's rectangle alone was the difference between 3 of
+    19 nets reachable and 19 of 19.
+
+    **For a hardened macro that reasoning inverts.** Its internal net is
+    LibreLane's, routed to its own rules and signed off by its own STA; the
+    stub on the pin layer is the contract it publishes, and landing anywhere
+    else on that net would be drawing inside a finished block. So this
+    returns the met4 drawing interacting with the pin label and nothing
+    further, which is a narrower answer than an extraction would give and
+    the correct one. It also costs milliseconds instead of minutes, which
+    is a consequence and not the reason.
+
+    Measured, every one of these stubs runs down to y = 0 in the macro's own
+    frame -- the boundary it is placed on -- so at `DIGITAL_HEIGHT` each is
+    reachable from the analog strip without entering the macro at all.
+    """
+    import klayout.db as db
+
+    layout = db.Layout()
+    layout.read(str(path))
+    top = layout.top_cell()
+    dbu = layout.dbu
+    drawing = db.Region(top.begin_shapes_rec(layout.layer(*METALS["met4"][0]))).merged()
+    labels = {
+        shape.text.string: shape.text
+        for shape in top.shapes(layout.layer(*METALS["met4"][1])).each()
+        if shape.is_text()
+    }
+
+    def of(port) -> dict[str, list[tuple[float, float, float, float]]]:
+        text = labels.get(port.terminal)
+        if text is None:
+            return {}
+        at = db.Region(db.Box(text.x - 1, text.y - 1, text.x + 1, text.y + 1))
+        found = []
+        for piece in drawing.interacting(at).each():
+            box = piece.bbox().to_dtype(dbu)
+            found.append((box.left, box.bottom, box.right, box.top))
+        return {"met4": found} if found else {}
+
+    return of
 
 
 def ports(block: str, path: pathlib.Path) -> list[Port]:

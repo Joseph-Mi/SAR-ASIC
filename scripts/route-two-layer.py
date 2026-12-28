@@ -229,6 +229,11 @@ HISTORY = 1.0
 #: Keyed by the ledger's names, so the comparator is `comparator` here; its
 #: GDS is `strongarm.gds` and `floorplan.gds_stem` is what knows that.
 PLACE = {name: (x, y) for name, (x, y, _) in floorplan.PLACEMENT.items()}
+#: The hardened macro, placed by the split rather than by the ledger. Without
+#: it every analog-to-digital net has one terminal, and a net with one
+#: terminal is not attempted -- which reads identically to a net that was
+#: attempted and lost. Sixteen crossings sat in that gap.
+PLACE[crossing_nets.MACRO] = (0.0, MACRO_Y)
 
 
 def _array_box():
@@ -252,27 +257,14 @@ ARRAY_BOX = _array_box()
 #: it, because that rule is about what may sit NEAR this node, not about
 #: the node reaching its own comparator.
 TOP_PLATE_NET = "top"
-SETTLED = (
-    *(f"b{i}" for i in range(10)),
-    "bd",
-    "top",
-    "vcm",
-    "phi_top",
-    "phi_bot",
-    "phi_bot_n",
-    # `vref` and `vdd` were absent, so two of the five open nets were nets
-    # THE ROUTER NEVER ATTEMPTED rather than nets it failed. `vref` is a pin
-    # across dac_switches and strongarm; `vdd` is the analog supply across
-    # four blocks. An open that was never tried reads identically to an open
-    # that was tried and lost, which is why they sat in the column for weeks.
-    #
-    # `vss` stays out deliberately: it already reads whole, carried by the
-    # blocks' own guard rings, and routing over a net that is already
-    # connected can only add metal that might short it.
-    "vref",
-    "vdd",
-    "vss",
-)
+#: The nets this run draws, from the module that owns which nets exist.
+#: Three scripts each carried their own copy of this and the third was
+#: grading 16 of the 19 the router drew -- `vref`, `vdd` and `vss` have
+#: never been checked for being one conductor, because the grader did not
+#: know they were routed.
+SETTLED = crossing_nets.SETTLED
+CROSSINGS = crossing_nets.crossings()
+ROUTED = crossing_nets.routed()
 
 
 #: Routing layers, lowest first, with alternating preferred directions.
@@ -961,6 +953,11 @@ def main():
                 else port
             )
 
+    # The macro's pins, read rather than extracted -- see `macro_ports`.
+    if MACRO_GDS.exists():
+        for port in crossing_nets.macro_ports(MACRO_GDS):
+            by_net.setdefault(port.net, []).append(port)
+
     # One extraction per block, reused for every port in it. `net_shapes`
     # runs KLayout's netlist extractor, which is seconds a block, so doing
     # it per port would be minutes of the run.
@@ -971,6 +968,9 @@ def main():
         gds = ROOT / "build/layout" / f"{floorplan.gds_stem(block)}.gds"
         if gds.exists():
             shaped[block.name] = crossing_nets.net_shapes(floorplan.gds_stem(block), gds)
+
+    if MACRO_GDS.exists():
+        shaped[crossing_nets.MACRO] = crossing_nets.macro_shapes(MACRO_GDS)
 
     def SHAPES(port):
         fn = shaped.get(port.block)
@@ -1220,12 +1220,20 @@ def main():
     #: one net on an otherwise empty tile separates them in one run, because
     #: whatever blocks it then is geometry by construction.
     only = {n for n in os.environ.get("ROUTE_ONLY", "").split(",") if n}
-    for name in SETTLED:
+    dropped = []
+    for name in ROUTED:
         if only and name not in only:
             continue
         ports = [p for p in by_net.get(name, []) if p.block in PLACE]
         if len(ports) >= 2:
             jobs.append((name, ports))
+        else:
+            dropped.append((name, len(ports)))
+    # A net asked for and not attempted is reported. Silence here is how a
+    # net comes to sit in the open column having never been tried.
+    if dropped:
+        print(f"  not attempted, fewer than two ports found: {dropped}")
+    print(f"  {len(jobs)} nets to route ({len(SETTLED)} settled + {len(CROSSINGS)} crossings)")
 
     history = [[0.0] * (nx * ny) for _ in LAYERS]
     present = [[0] * (nx * ny) for _ in LAYERS]

@@ -37,7 +37,12 @@ import sky130  # noqa: E402
 #: six blocks.
 _GDS_NAME = {"comparator": "strongarm"}
 PLACE = {_GDS_NAME.get(name, name): (x, y) for name, (x, y, _) in floorplan.PLACEMENT.items()}
-SETTLED = [f"b{i}" for i in range(10)] + ["bd", "top", "vcm", "phi_top", "phi_bot", "phi_bot_n"]
+#: Every net the router draws, from the one definition of that. This was a
+#: third copy and it listed **16**, so `vref`, `vdd` and `vss` were drawn by
+#: the router and graded by nothing -- a net that is drawn and not graded is
+#: a net nobody checked, which is the same shape as the array's linearity
+#: gate: a suite of sound checks that leaves the actual question out.
+SETTLED = list(crossing_nets.routed())
 
 
 def conductors(path):
