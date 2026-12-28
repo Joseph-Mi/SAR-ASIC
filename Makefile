@@ -718,17 +718,80 @@ dac-switch-layout:
 ## 	reached by a command the DRC flow never issues. The control is a layout
 ## 	built to violate, so a clean result means the check ran rather than that
 ## 	nothing was asked.
-antenna:
-	@docker_exec() { :; }; \
-	OUT=$(BUILD_DIR)/antenna/control GDS=$(BUILD_DIR)/antenna/control/antctl.gds \
-	    sh scripts/antenna-check.sh > /dev/null 2>&1 && \
-	    { echo "the antenna control passed, so the check is not checking"; exit 1; } || \
-	    echo "control: violates, as it must"
-	@for b in strongarm top_switch phase_gen input_switches dac_switches cap_array; do \
-	    [ -f $(BUILD_DIR)/layout/$$b.gds ] || continue; \
-	    OUT=$(BUILD_DIR)/antenna GDS=$(BUILD_DIR)/layout/$$b.gds \
-	        sh scripts/antenna-check.sh || true; \
-	done
+antenna: antenna-control
+	@OUT=$(BUILD_DIR)/antenna/control GDS=$(BUILD_DIR)/antenna/control/antctl.gds \
+	    sh scripts/antenna-check.sh > $(BUILD_DIR)/antenna/control/gate.log 2>&1; \
+	case $$? in \
+	    1) echo "control: violates, as it must" ;; \
+	    0) echo "the antenna control passed, so the check is not checking"; exit 1 ;; \
+	    *) echo "the control did not run: $(BUILD_DIR)/antenna/control/gate.log"; exit 1 ;; \
+	esac
+	@bad=0; for b in strongarm top_switch phase_gen input_switches dac_switches \
+	        cap_array glue sar_tile_routed; do \
+	    g=$(BUILD_DIR)/layout/$$b.gds; \
+	    [ "$$b" = sar_tile_routed ] && g=$(BUILD_DIR)/tile/$$b.gds; \
+	    [ -f $$g ] || { echo "$$b: not drawn"; continue; }; \
+	    OUT=$(BUILD_DIR)/antenna GDS=$$g sh scripts/antenna-check.sh || bad=1; \
+	done; \
+	exit $$bad
+
+## erc: Magic's electrical checks on every drawn block, plus its control
+## 	sky130 ships no ERC deck and Magic has no `erc` command, so this is the
+## 	four things its extractor can be asked and that `extract do local;
+## 	extract all` -- every LVS and PEX script here -- does not ask: two nodes
+## 	carrying one name, a badly built fet, an unlabelled subcell node, and a
+## 	connection made by a sticky label instead of by metal.
+erc: erc-control
+	@OUT=$(BUILD_DIR)/erc/control GDS=$(BUILD_DIR)/erc/control/ercctl.gds \
+	    sh scripts/erc-check.sh > $(BUILD_DIR)/erc/control/gate.log 2>&1; \
+	case $$? in \
+	    1) echo "control: two nodes on one name, as it must" ;; \
+	    0) echo "the erc control passed, so the check is not checking"; exit 1 ;; \
+	    *) echo "the control did not run: $(BUILD_DIR)/erc/control/gate.log"; exit 1 ;; \
+	esac
+	@bad=0; for b in strongarm top_switch phase_gen input_switches dac_switches \
+	        cap_array glue sar_tile_routed; do \
+	    g=$(BUILD_DIR)/layout/$$b.gds; \
+	    [ "$$b" = sar_tile_routed ] && g=$(BUILD_DIR)/tile/$$b.gds; \
+	    [ -f $$g ] || { echo "$$b: not drawn"; continue; }; \
+	    OUT=$(BUILD_DIR)/erc/$$b GDS=$$g sh scripts/erc-check.sh || bad=1; \
+	done; \
+	exit $$bad
+
+## erc-control: draw the layout the ERC must fail on
+## 	Two metal1 squares a micrometre apart both labelled `vdd`, and a `vss`
+## 	pair drawn touching as the control's own control. The check must warn
+## 	about the first and not the second, or what it counts is shapes.
+erc-control:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):layout $(PYTHON) \
+	    scripts/erc-control.py $(BUILD_DIR)/erc/control
+
+## density: metal pattern density on the tile, at the DRC level that runs it
+## 	`sak-drc.sh` carries the deck and enables it only at `-l regular`; every
+## 	DRC call in this repository takes the default, `macro`, which sets
+## 	SKY130_DENSITY=0. Right for a block, wrong for the tile, which is the die.
+density:
+	@OUT=$(BUILD_DIR)/tile/density GDS=$(BUILD_DIR)/tile/sar_tile_routed.gds \
+	    sh scripts/density-check.sh
+
+## pex-tile: extract the routed tile's parasitics -- PEX_R=1 adds resistance
+## 	The inter-block wires are the only parasitics in this design that no
+## 	block extraction can see, and two open findings want exactly them: the
+## 	`set_load` on `dac_b_o`, whose gate term is measured and whose wire term
+## 	is not, and DD-18's ordering race, which is two delays separated by
+## 	hundreds of picoseconds with no wire in either figure.
+pex-tile:
+	@BLOCK=sar_tile_routed GDS=$(BUILD_DIR)/tile/sar_tile_routed.gds \
+	 OUT=$(BUILD_DIR)/tile/pex sh scripts/comparator-pex.sh
+
+## antenna-control: draw the layout the antenna check must fail on
+## 	One minimum gate under a 60 um square of metal1 with no via above it.
+## 	It lived in build/ until 2026-12-27, which made `make antenna` pass on
+## 	any tree but the one it was drawn in -- and a missing control exits the
+## 	same way a violating one does, so the gate read it as working.
+antenna-control:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):layout $(PYTHON) \
+	    scripts/antenna-control.py $(BUILD_DIR)/antenna/control
 
 ## drc-dac-switch: all five decks on the DAC switch block
 drc-dac-switch: dac-switch-layout
@@ -841,6 +904,7 @@ lvs-top-switch: top-switch-layout
 .PHONY: drc-comparator lvs-comparator pex-comparator pex-array pex-top-switch pex-phase-gen phase-gen-pex-table pex-tables pex-input-switch
 .PHONY: top-switch-layout drc-top-switch lvs-top-switch
 .PHONY: dac-switch-layout drc-dac-switch lvs-dac-switch
+.PHONY: antenna antenna-control erc erc-control pex-tile density
 
 
 ## harden: place and route the digital macro at the committed die height
