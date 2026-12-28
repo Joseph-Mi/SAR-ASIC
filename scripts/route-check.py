@@ -27,6 +27,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / p) for p in ("tech", "reference", "model", "sim", "layout")]
 
 import crossing_nets  # noqa: E402
+import floorplan  # noqa: E402
 import sky130  # noqa: E402
 
 STEP = 1.0
@@ -78,13 +79,14 @@ def main():
     return nx, ny, blocked, reachable
 
 
+#: Read from the ledger, never copied -- the lesson `route-connected.py`
+#: already records, learned here a second time. This was a literal, and by
+#: the time anyone looked it was wrong for three of its six blocks
+#: (`phase_gen`, `strongarm`, `top_switch` had all moved) and was missing
+#: the glue entirely. A routability proof against a floorplan that no longer
+#: exists reports on a tile nobody is building.
 PLACE = {
-    "cap_array": (0.0, 0.0),
-    "input_switches": (199.385, 0.0),
-    "phase_gen": (199.550, 63.155),
-    "strongarm": (302.880, 63.155),
-    "top_switch": (329.030, 63.155),
-    "dac_switches": (0.0, 94.020),
+    floorplan.gds_stem(block): floorplan.PLACEMENT[block.name][:2] for block in floorplan.drawn()
 }
 
 

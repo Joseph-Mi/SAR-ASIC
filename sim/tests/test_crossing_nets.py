@@ -48,19 +48,39 @@ def test_the_boundary_is_the_sheets_ports(tile):
 
 
 @needs_xschem
-def test_what_the_forced_input_gates_reach_is_undrawn(tile):
-    """`force_hi` reaches nothing drawn, and the line and bus the DAC switches
-    are given are made by nothing drawn -- on the sheet, not only in this
-    module. `vin` reaches the input switches with nothing in series."""
+def test_what_the_forced_input_gates_reach_is_absent_from_the_sheet(tile):
+    """`force_hi` and the DAC's bus reach nothing that is **on the sheet**.
+
+    That is a statement about `xschem/sar_analog.sch`, where the glue has no
+    instance, and it stays true. What it used to say as well -- that those
+    nets reach nothing *drawn* -- stopped being true when the block was
+    drawn, and the module said so by filing them under a party called
+    `forced_input_mux`. The consequence was not cosmetic: the tile router
+    skips a net it cannot give two endpoints, so twelve nets with geometry
+    at both ends were unroutable by construction. They have terminals now,
+    which is the assertion below.
+    """
     header, instances = tile
     on_blocks = {net for nets in instances.values() for net in nets}
     assert set(header) - on_blocks == {"force_hi"} | {f"dac_b[{k}]" for k in range(N_BITS)}
     nets = crossing.crossing_nets()
-    assert {n for n, net in nets.items() if crossing.MUX in net.elsewhere} == set(
-        analog.force_glue_terminals()
-    ) - {"vdd", "vss"}
     assert nets["vin"].blocks == ("input_switches",)
-    assert nets["force_en"].blocks == ("phase_gen",)
+    assert "glue" in nets["force_en"].blocks
+
+
+def test_the_drawn_glue_is_a_terminal_and_not_an_elsewhere():
+    """Every net the glue touches holds a `("glue", terminal)`, and the
+    twelve that are wholly inside the strip hold two drawn terminals."""
+    nets = crossing.crossing_nets()
+    for terminal in analog.force_glue_terminals():
+        assert "glue" in nets[terminal].blocks, f"{terminal} does not reach the drawn glue"
+    inside = [f"bit_dac[{k}]" for k in range(N_BITS)] + ["phi_conv", "phi_dac"]
+    for net in inside:
+        assert len(nets[net].terminals) == 2, (
+            f"{net} has {len(nets[net].terminals)} drawn terminals; the tile "
+            "router skips a net it cannot give two endpoints"
+        )
+        assert not nets[net].elsewhere, f"{net} still has an undrawn party: {nets[net].elsewhere}"
 
 
 def test_the_bottom_plates_join_three_blocks():

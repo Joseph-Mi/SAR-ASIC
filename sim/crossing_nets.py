@@ -29,9 +29,6 @@ from interface import ANALOG_ONLY, N_BITS, TO_ANALOG, TO_DIGITAL
 DIGITAL = "digital"
 PAD = "pad"
 
-#: What the netlist has and no sheet, symbol or GDS does.
-MUX = "forced_input_mux"
-
 SUPPLY, SIGNAL, PIN = "supply", "signal", "pin"
 
 #: Each drawn block, by the stem of its GDS, against its instance on the sheet.
@@ -134,14 +131,34 @@ class Net:
 
 
 def crossing_nets() -> dict[str, Net]:
-    """Every net with more than one party on it."""
+    """Every net with more than one party on it.
+
+    A party is drawn if it has geometry, which is not the same question as
+    whether it is on the sheet. The forced-input glue was counted as
+    `elsewhere` under the name `forced_input_mux` on the grounds that it was
+    "what the netlist has and no sheet, symbol or GDS does" -- true when it
+    was written and false once the block was drawn. The cost was not
+    cosmetic: a net whose only other party is `elsewhere` has one drawn
+    terminal, and the tile router skips a net it cannot give two endpoints.
+    So `bit_dac[9:0]`, `phi_conv` and `phi_dac` -- twelve nets wholly inside
+    the analog strip, with geometry at both ends -- were unroutable by
+    construction, and the router reported them among its "fewer than two
+    drawn terminals" rather than as anything wrong.
+
+    `UNSHEETED` says this is the intent in its own words: putting a block
+    there "is what lets the tile router read its ports the same way it reads
+    every other block's". It now does. Supplies come with it, so the glue's
+    `vdd` and `vss` join those nets too, which is correct -- the block needs
+    them routed like any other.
+    """
     drawn: dict[str, list[tuple[str, str]]] = {}
-    for block, terminals in wiring().items():
-        for terminal, net in terminals.items():
+    for block, terms in wiring().items():
+        for terminal, net in terms.items():
+            drawn.setdefault(net, []).append((block, terminal))
+    for block in UNSHEETED:
+        for terminal, net in terminals(block).items():
             drawn.setdefault(net, []).append((block, terminal))
     other: dict[str, list[str]] = {net: [party] for net, party in boundary().items()}
-    for net in mux_nets():
-        other.setdefault(net, []).append(MUX)
     return {
         net: Net(net, kind(net), tuple(drawn.get(net, ())), tuple(other.get(net, ())))
         for net in sorted(set(drawn) | set(other))
