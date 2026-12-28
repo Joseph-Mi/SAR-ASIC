@@ -23,6 +23,19 @@ import pytest
 REPO = pathlib.Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(REPO / p) for p in ("tech", "reference", "model", "sim", "layout")]
 
+
+def _glue_driver():
+    """`scripts/glue-layout.py` is the driver, and it is a script, not a module."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "glue_layout", REPO / "scripts" / "glue-layout.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 import analog  # noqa: E402
 import comparator_layout  # noqa: E402
 import crossing_nets  # noqa: E402
@@ -208,3 +221,35 @@ def test_the_spacing_between_two_cuts_on_the_grid_is_a_violation_both_ways():
     # and two steps apart clears it, which is what makes the fault escapable
     assert 2 * glue_cells.GRID - sky130.MCON_SIDE > sky130.MCON_SPACING
     assert diagonal > glue_cells.GRID
+
+
+def test_the_block_the_driver_ships_still_routes():
+    """The gate that was missing, and the reason the defect above shipped.
+
+    Every other drawn-block test here is `skipif(not GDS.exists())`, so a
+    generator that converges on nothing writes no file and the suite reads
+    clean -- which is what happened: `make glue-layout` failed 18 of 18
+    (rows, seed) trials on main and no gate disagreed. A skip no other gate
+    covers is not a skip, it is a test that does not exist.
+
+    So this routes the block itself rather than reading a file, at the row
+    count the driver ships rather than at a count named here, and it needs
+    gdspy and no PDK -- the router is arithmetic on a netlist of device
+    names. It costs about a minute, which is what the only question this
+    layout has to answer is worth.
+
+    The other row counts are a measurement and not a gate: 2, 3 and 5 route
+    to 370.3, 360.3 and 385.4 um2 against this one's 368.0, recorded in
+    `docs/glue-layout.md`. Routing all four costs four minutes and would be
+    paid on every pull request to re-establish a figure that only moves when
+    the router does.
+    """
+    gdspy = pytest.importorskip("gdspy")
+    del gdspy
+    driver = _glue_driver()
+    drawn = analog.force_glue_devices(scheme=driver.scheme())
+    found = comparator_layout.devices_from("\n".join(line for line in drawn if line.strip()))
+    built = glue_cells.build(
+        found, analog.force_glue_terminals(), driver.faces(), driver.ROWS, top="glue"
+    )
+    assert (round(built.width, 3), round(built.height, 3)) == (18.180, 20.240)
