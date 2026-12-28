@@ -28,7 +28,6 @@ N 20 490 20 560 {lab=held_n}
 N 20 560 20 630 {lab=held_n}
 N 200 560 200 630 {lab=held_n}
 N 390 560 490 560 {lab=bot_pre}
-N 390 490 390 560 {lab=bot_pre}
 N 390 560 390 630 {lab=bot_pre}
 N 580 560 580 630 {lab=bot_pre}
 N 830 490 830 560 {lab=bbot_s0}
@@ -56,7 +55,6 @@ N 770 1120 770 1190 {lab=sbotnr_s0}
 N 950 1050 950 1120 {lab=botn_on}
 N 950 1120 950 1190 {lab=botn_on}
 N 20 1680 220 1680 {lab=cnv_pre}
-N 20 1610 20 1680 {lab=cnv_pre}
 N 20 1680 20 1750 {lab=cnv_pre}
 N 200 1680 200 1750 {lab=cnv_pre}
 N 380 1680 380 1750 {lab=cnv_pre}
@@ -128,12 +126,12 @@ C {lab_pin.sym} 160 660 0 0 {name=l39 lab=top_on}
 C {lab_pin.sym} 200 690 0 0 {name=l40 lab=vss}
 C {lab_pin.sym} 200 660 2 0 {name=l41 lab=vss}
 C {lab_pin.sym} 390 560 0 0 {name=l42 lab=bot_pre}
-C {sky130_fd_pr/pfet_01v8.sym} 370 360 0 0 {name=nor_botp0 W=2 L=0.15 nf=1 mult=1 m=1}
+C {sky130_fd_pr/pfet_01v8.sym} 370 360 0 0 {name=nor_botp0 W=3 L=0.15 nf=1 mult=1 m=1}
 C {lab_pin.sym} 390 390 0 0 {name=l43 lab=nor_bot_m0}
 C {lab_pin.sym} 350 360 0 0 {name=l44 lab=held_n}
 C {lab_pin.sym} 390 330 0 0 {name=l45 lab=vdd}
 C {lab_pin.sym} 390 360 2 0 {name=l46 lab=vdd}
-C {sky130_fd_pr/pfet_01v8.sym} 370 460 0 0 {name=nor_botp1 W=2 L=0.15 nf=1 mult=1 m=1}
+C {sky130_fd_pr/pfet_01v8.sym} 370 460 0 0 {name=nor_botp1 W=3 L=0.15 nf=1 mult=1 m=1}
 C {lab_pin.sym} 350 460 0 0 {name=l47 lab=cnv_on}
 C {lab_pin.sym} 390 430 0 0 {name=l48 lab=nor_bot_m0}
 C {lab_pin.sym} 390 460 2 0 {name=l49 lab=vdd}
@@ -254,17 +252,17 @@ C {lab_pin.sym} 910 1220 0 0 {name=l137 lab=sbotnr_s0}
 C {lab_pin.sym} 950 1250 0 0 {name=l138 lab=vss}
 C {lab_pin.sym} 950 1220 2 0 {name=l139 lab=vss}
 C {lab_pin.sym} 20 1680 0 0 {name=l140 lab=cnv_pre}
-C {sky130_fd_pr/pfet_01v8.sym} 0 1380 0 0 {name=nor_cnvp0 W=3 L=0.15 nf=1 mult=1 m=1}
+C {sky130_fd_pr/pfet_01v8.sym} 0 1380 0 0 {name=nor_cnvp0 W=4 L=0.15 nf=1 mult=1 m=1}
 C {lab_pin.sym} 20 1410 0 0 {name=l141 lab=nor_cnv_m0}
 C {lab_pin.sym} -20 1380 0 0 {name=l142 lab=sample}
 C {lab_pin.sym} 20 1350 0 0 {name=l143 lab=vdd}
 C {lab_pin.sym} 20 1380 2 0 {name=l144 lab=vdd}
-C {sky130_fd_pr/pfet_01v8.sym} 0 1480 0 0 {name=nor_cnvp1 W=3 L=0.15 nf=1 mult=1 m=1}
+C {sky130_fd_pr/pfet_01v8.sym} 0 1480 0 0 {name=nor_cnvp1 W=4 L=0.15 nf=1 mult=1 m=1}
 C {lab_pin.sym} 20 1510 0 0 {name=l145 lab=nor_cnv_m1}
 C {lab_pin.sym} -20 1480 0 0 {name=l146 lab=bot_on}
 C {lab_pin.sym} 20 1450 0 0 {name=l147 lab=nor_cnv_m0}
 C {lab_pin.sym} 20 1480 2 0 {name=l148 lab=vdd}
-C {sky130_fd_pr/pfet_01v8.sym} 0 1580 0 0 {name=nor_cnvp2 W=3 L=0.15 nf=1 mult=1 m=1}
+C {sky130_fd_pr/pfet_01v8.sym} 0 1580 0 0 {name=nor_cnvp2 W=4 L=0.15 nf=1 mult=1 m=1}
 C {lab_pin.sym} -20 1580 0 0 {name=l149 lab=botn_on}
 C {lab_pin.sym} 20 1550 0 0 {name=l150 lab=nor_cnv_m1}
 C {lab_pin.sym} 20 1580 2 0 {name=l151 lab=vdd}
@@ -319,8 +317,31 @@ C {lab_pin.sym} 1090 1780 2 0 {name=l188 lab=vss}
 C {iopin.sym} -240 -120 0 0 {name=p0 lab=vdd}
 C {iopin.sym} -240 -90 0 0 {name=p1 lab=vss}
 C {ipin.sym} -240 -70 0 0 {name=p2 lab=sample}
+C {ipin.sym} -240 -45 0 0 {name=p7 lab=force_en}
 C {opin.sym} -240 -50 0 0 {name=p3 lab=phi_top}
 C {opin.sym} -240 -20 0 0 {name=p4 lab=phi_bot}
 C {opin.sym} -240 10 0 0 {name=p5 lab=phi_bot_n}
 C {opin.sym} -240 40 0 0 {name=p6 lab=phi_conv}
 C {lab_pin.sym} 530 -100 2 0 {name=l189 lab=vdd}
+C {lab_pin.sym} 390 490 0 0 {name=lf0 lab=nor_bot_m1}
+C {lab_pin.sym} 20 1610 0 0 {name=lf1 lab=nor_cnv_m2}
+C {sky130_fd_pr/pfet_01v8.sym} 560 460 0 0 {name=nor_botp2 W=3 L=0.15 nf=1 mult=1 m=1}
+C {lab_pin.sym} 580 430 0 0 {name=lfa0 lab=nor_bot_m1}
+C {lab_pin.sym} 580 490 0 0 {name=lfa1 lab=bot_pre}
+C {lab_pin.sym} 540 460 0 0 {name=lfa2 lab=force_en}
+C {lab_pin.sym} 580 460 2 0 {name=lfa3 lab=vdd}
+C {sky130_fd_pr/nfet_01v8.sym} 680 660 0 0 {name=nor_botn2 W=0.5 L=0.15 nf=1 mult=1 m=1}
+C {lab_pin.sym} 700 630 0 0 {name=lfb0 lab=bot_pre}
+C {lab_pin.sym} 700 690 0 0 {name=lfb1 lab=vss}
+C {lab_pin.sym} 660 660 0 0 {name=lfb2 lab=force_en}
+C {lab_pin.sym} 700 660 2 0 {name=lfb3 lab=vss}
+C {sky130_fd_pr/pfet_01v8.sym} 180 1580 0 0 {name=nor_cnvp3 W=4 L=0.15 nf=1 mult=1 m=1}
+C {lab_pin.sym} 200 1550 0 0 {name=lfc0 lab=nor_cnv_m2}
+C {lab_pin.sym} 200 1610 0 0 {name=lfc1 lab=cnv_pre}
+C {lab_pin.sym} 160 1580 0 0 {name=lfc2 lab=top_on}
+C {lab_pin.sym} 200 1580 2 0 {name=lfc3 lab=vdd}
+C {sky130_fd_pr/nfet_01v8.sym} 360 1580 0 0 {name=nor_cnvn3 W=0.5 L=0.15 nf=1 mult=1 m=1}
+C {lab_pin.sym} 380 1550 0 0 {name=lfd0 lab=cnv_pre}
+C {lab_pin.sym} 380 1610 0 0 {name=lfd1 lab=vss}
+C {lab_pin.sym} 340 1580 0 0 {name=lfd2 lab=top_on}
+C {lab_pin.sym} 380 1580 2 0 {name=lfd3 lab=vss}

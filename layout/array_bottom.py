@@ -8,7 +8,14 @@ from __future__ import annotations
 
 import plates
 import sky130
-from array_geometry import bottom_offset, metal1_width, metal2_width, track_pitch
+from array_geometry import (
+    PORT_PITCH,
+    bottom_offset,
+    metal1_width,
+    metal2_width,
+    port_side,
+    track_pitch,
+)
 from array_place import Placement, lane_ranks
 
 
@@ -99,6 +106,76 @@ def add_dummy_short(cell, side: float) -> None:
     rectangle(cell, (strap, y - half), (side / 2, y + half), sky130.MIM_GDS_UPPER)
 
 
+def _far_edge(drawn: Placement) -> float:
+    return max(u.x for u in drawn.units) + drawn.side
+
+
+def _branch_trunk_x(drawn: Placement, branch: int) -> float:
+    return _far_edge(drawn) + sky130.MIM_METAL_SPACING + (branch + 1) * track_pitch()
+
+
+def tie_terminal(drawn: Placement) -> tuple[float, float]:
+    """The foot of the dummy tie's trunk, on the bottom all-dummy row's lane."""
+    x = _far_edge(drawn) + sky130.MIM_METAL_SPACING + (drawn.n_bits + 2) * track_pitch()
+    return x, min(u.y for u in drawn.units) + drawn.side / 2
+
+
+def port_heights(drawn: Placement) -> dict[str, float]:
+    """The y each right-face port leaves at, by terminal name.
+
+    Weighted branches climb from the LSB's own lane at `PORT_PITCH`, the dummy
+    tie sits one step under them, and the terminating unit keeps its own lane
+    unless that would crowd the branch below it.
+    """
+    ranks = lane_ranks(drawn)
+    lanes = {
+        u.branch: u.y
+        + drawn.side / 2
+        + (ranks[(u.row, u.branch)] - (drawn.lanes - 1) / 2) * track_pitch()
+        for u in drawn.units
+        if u.branch in (0, drawn.n_bits)
+    }
+    heights = {plates.DUMMY_TIE: lanes[0] - PORT_PITCH}
+    for branch in range(drawn.n_bits):
+        heights[branch_label(branch, drawn.n_bits)] = lanes[0] + branch * PORT_PITCH
+    heights[branch_label(drawn.n_bits, drawn.n_bits)] = max(
+        lanes[drawn.n_bits], lanes[0] + drawn.n_bits * PORT_PITCH
+    )
+    if max(heights.values()) > max(u.y for u in drawn.units) + drawn.side:
+        raise ValueError("the array is too short to fan its ports out at PORT_PITCH")
+    return {name: round(y / sky130.LAYOUT_GRID) * sky130.LAYOUT_GRID for name, y in heights.items()}
+
+
+def route_ports(top, drawn: Placement) -> None:
+    """Carry every trunk to the right face on metal3, one port per height.
+
+    Called after the guard ring, because the face is the ring's outer edge and
+    a stub ending there adds nothing to the footprint. The stubs cross the
+    other trunks a layer above them and stay right of every bottom plate.
+    """
+    import gdspy
+
+    edge = top.get_bounding_box()[1][0]
+    trunks = {
+        branch_label(k, drawn.n_bits): _branch_trunk_x(drawn, k) for k in range(drawn.n_bits + 1)
+    }
+    trunks[plates.DUMMY_TIE] = tie_terminal(drawn)[0]
+    half = port_side() / 2
+    for name, y in port_heights(drawn).items():
+        x = trunks[name]
+        square(top, x, y, sky130.VIA2_SIDE, sky130.VIA2_GDS)
+        rectangle(top, (x - half, y - half), (edge, y + half), sky130.METAL3_GDS)
+        square(top, edge - half, y, port_side(), sky130.METAL3_PIN_GDS)
+        top.add(
+            gdspy.Label(
+                name,
+                (edge - half, y),
+                layer=sky130.METAL3_LABEL_GDS[0],
+                texttype=sky130.METAL3_LABEL_GDS[1],
+            )
+        )
+
+
 def route_dummy_tie(top, drawn: Placement) -> None:
     """Bring every edge and filler dummy to one net, as a ring.
 
@@ -116,21 +193,18 @@ def route_dummy_tie(top, drawn: Placement) -> None:
     width at one y merge rather than violate a spacing. It was built and
     extracted before it was believed.
 
-    So the tie borrows a free *reserved* lane: the branches take ranks
-    0..k-1, leaving lane k. Nothing about the pitch guarantees that lane
+    So the tie borrows a free *reserved* lane: the lowest one `lane_ranks`
+    gave to no branch of that row. Nothing about the pitch guarantees that lane
     exists, so it is checked rather than assumed: `lane_ranks` refuses the
     placement and this function refuses the row.
     """
-    import gdspy
-
     side = drawn.side
     half1, half2 = metal1_width() / 2, metal2_width() / 2
     rows, columns = {}, {}
     for unit in drawn.units:
         rows.setdefault(unit.row, []).append(unit)
         columns.setdefault(unit.column, []).append(unit)
-    far_edge = max(u.x for u in drawn.units) + side
-    trunk = far_edge + sky130.MIM_METAL_SPACING + (drawn.n_bits + 2) * track_pitch()
+    trunk = tie_terminal(drawn)[0]
 
     # The two dummy columns, as metal2 spines over the contacts already there.
     for column in (0, drawn.columns - 1):
@@ -177,18 +251,16 @@ def route_dummy_tie(top, drawn: Placement) -> None:
         and 0 < unit.column < drawn.columns - 1
         and 0 < unit.row < drawn.rows - 1
     ]
+    ranks = lane_ranks(drawn)
     by_row: dict[int, list] = {}
     for unit in interior:
         by_row.setdefault(unit.row, []).append(unit)
     for row, filler in by_row.items():
         edge = next(u for u in rows[row] if u.column == drawn.columns - 1)
         used = {u.branch for u in rows[row] if u.slot is not None}
-        # The branches take ranks 0..len(used)-1, so the first free lane is
-        # exactly len(used). `next` over a range used to supply this and would
-        # fall through to StopIteration -- or worse, with the old global
-        # indexing, silently pick a lane the row's own pitch does not reserve.
-        free = len(used)
-        if free >= drawn.lanes:
+        taken = {ranks[(row, branch)] for branch in used}
+        free = next((n for n in range(drawn.lanes) if n not in taken), None)
+        if free is None:
             raise ValueError(
                 f"row {row} holds {len(used)} branches and has no free lane "
                 f"for its dummy tie among the {drawn.lanes} reserved; a tie on "
@@ -213,43 +285,31 @@ def route_dummy_tie(top, drawn: Placement) -> None:
             sky130.METAL1_GDS,
         )
 
-    # The trunk, and the terminal that makes it a port rather than a label.
+    # The trunk. `route_ports` makes it a port.
     rectangle(
         top,
         (trunk - half2, min(lanes) - half2),
         (trunk + half2, max(lanes) + half2),
         sky130.METAL2_GDS,
     )
-    square(top, trunk, min(lanes), metal2_width(), sky130.METAL2_PIN_GDS)
-    top.add(
-        gdspy.Label(
-            plates.DUMMY_TIE,
-            (trunk, min(lanes)),
-            layer=sky130.METAL2_LABEL_GDS[0],
-            texttype=sky130.METAL2_LABEL_GDS[1],
-        )
-    )
 
 
 def route_bottom(top, drawn: Placement) -> None:
     """Collect branch tracks on metal1 and join rows through metal2 trunks."""
-    import gdspy
-
     channels = {}
     for unit in drawn.units:
         if unit.slot is not None:
             channels.setdefault((unit.row, unit.branch), []).append(unit)
-    far_edge = max(u.x for u in drawn.units) + drawn.side
     trunks = {}
     ranks = lane_ranks(drawn)
     for (row, branch), units in channels.items():
-        # The lane is the branch's rank within this row, so a row draws only
+        # The lane follows the branch's rank within this row, so a row draws only
         # as many tracks as it holds branches. The trunk below is still indexed
         # by the branch number, because a trunk is per branch for the whole
         # array and every branch needs one of its own.
         rank = ranks[(row, branch)]
         lane = units[0].y + drawn.side / 2 + (rank - (drawn.lanes - 1) / 2) * track_pitch()
-        trunk = far_edge + sky130.MIM_METAL_SPACING + (branch + 1) * track_pitch()
+        trunk = _branch_trunk_x(drawn, branch)
         trunks.setdefault(branch, []).append(lane)
         half = metal2_width() / 2
         for unit in units:
@@ -266,18 +326,12 @@ def route_bottom(top, drawn: Placement) -> None:
         left = min(u.x for u in units) - bottom_offset()
         rectangle(top, (left - half, lane - half), (trunk + half, lane + half), sky130.METAL1_GDS)
         square(top, trunk, lane, sky130.VIA1_SIDE, sky130.VIA1_GDS)
+    heights = port_heights(drawn)
     for branch, lanes in trunks.items():
-        x = far_edge + sky130.MIM_METAL_SPACING + (branch + 1) * track_pitch()
+        x = _branch_trunk_x(drawn, branch)
         half = metal2_width() / 2
+        # A light branch's trunk is shorter than the fan-out: it reaches its port.
+        reach = [*lanes, heights[branch_label(branch, drawn.n_bits)]]
         rectangle(
-            top, (x - half, min(lanes) - half), (x + half, max(lanes) + half), sky130.METAL2_GDS
-        )
-        square(top, x, min(lanes), metal2_width(), sky130.METAL2_PIN_GDS)
-        top.add(
-            gdspy.Label(
-                branch_label(branch, drawn.n_bits),
-                (x, min(lanes)),
-                layer=sky130.METAL2_LABEL_GDS[0],
-                texttype=sky130.METAL2_LABEL_GDS[1],
-            )
+            top, (x - half, min(reach) - half), (x + half, max(reach) + half), sky130.METAL2_GDS
         )

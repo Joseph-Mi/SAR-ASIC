@@ -61,9 +61,37 @@ POWER_STRIPE_WIDTH_MIN = 1.2
 #: How far from the tile's top and bottom edge a stripe may stop,
 #: micrometres -- it has to start within this of the bottom and reach within
 #: this of the top, so that the tile above and below can join it. The
-#: specification's bound again: the script insets 5.0 from a 225.76 um tile,
-#: which is inside it twice over.
+#: specification's bound.
 POWER_STRIPE_INSET_MAX = 10.0
+
+#: What the platform's own script actually draws, read from it rather than
+#: from the specification: `magic_init_project.tcl` on the `tt10` branch of
+#: `tt-support-tools` (the file 404s on `main`). It runs every stripe from
+#: y = 5 um to y = 220.76 um, hard-coded, for every template -- so a project
+#: clearing only the specification's 10 um leaves the bottom and top 5 um
+#: unchecked, and the stripe is painted there regardless.
+POWER_STRIPE_INSET_DRAWN = 5.0
+
+#: Width that script sets, micrometres. Its own comment beside the value
+#: records the 1.2 minimum above, so the platform draws comfortably over it.
+POWER_STRIPE_WIDTH_DRAWN = 2.0
+
+#: **The x positions are the project's to choose, not the platform's.** The
+#: script's `POWER_STRIPES { VDPWR 1um  VGND 4um }` is a list of *net name and
+#: x position* -- the 1 and 4 are coordinates, and the width is the separate
+#: value above -- with the comment "You can add additional power stripes for
+#: each net, as needed". So the defaults are an example's placement and not a
+#: platform requirement, and a project may put its stripes wherever its own
+#: routing leaves room, as many as it likes, subject only to the rules above.
+#:
+#: Worth stating here because the local record of it was one second-hand
+#: comment quoting `{ VDPWR 1um  VGND 4um }` beside a note that the script
+#: "draws 2.0", which read as a contradiction and is not one: they are
+#: different parameters. Reading 1 um as a width would have had this project
+#: clearing a lane too narrow for the stripe the platform paints, and reading
+#: the positions as fixed would have had it opening lanes at the tile's left
+#: edge instead of where its own blocks make a lane cheap.
+POWER_STRIPES_ARE_THE_PROJECTS_TO_PLACE = True
 
 #: Series resistance between an analog pad and the project's pin, ohms: the
 #: analog switch, the bond wire and the trace. The specification gives an

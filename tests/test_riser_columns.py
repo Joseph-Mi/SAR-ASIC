@@ -99,3 +99,64 @@ def test_the_constant_and_its_docstring_disagree() -> None:
         "docstring argues for, or the docstring was corrected to 4, delete this test "
         "and record which was right in the commit."
     )
+
+
+def test_the_constant_is_held_against_the_dac_as_well_as_the_generator() -> None:
+    """`GATE_GAP` has two consumers and was validated against one.
+
+    `RISER_COLUMNS` sets `phase_gen_place.GATE_GAP`, which
+    `dac_switch_place` imports and spends on 94 gate gaps -- and the test
+    above asks only the phase generator, whose demand is the smaller of the
+    two. So the constant that decides the DAC's logic width has been graded
+    by a block that is not the DAC.
+
+    Measured, per gate gap:
+
+        phase generator    64 over 26 gaps = 2.462
+        DAC switches      287 over 94 gaps = 3.053
+
+    **Which settles a lever CLAUDE.md's open finding proposes and this test
+    refuses.** That finding says collapsing the logic into one row-pair
+    needs `GATE_GAP` at 2.600 -- `RISER_COLUMNS` of 3, since the constant is
+    `METAL3_CROWDING` 0.800 plus 0.600 a column -- and that 3 "still holds
+    three riser columns against a measured demand of 2.65". 2.65 is neither
+    block's number. At 3 columns the DAC gets 282 against 287 wanted, so the
+    lever is short by five risers and the finding's arithmetic rests on a
+    demand nobody measured.
+
+    So 4 is not over-provisioning, it is what the DAC needs, and the
+    docstring's own argument for fewer was made about the wrong block. The
+    slack is +89 on the DAC and +40 on the generator, which is why this
+    asserts the binding one.
+    """
+    import analog
+    import dac_switch_place  # noqa: F401  -- the second consumer of GATE_GAP
+    import devices
+    import phase_gen_place as place
+    import phase_gen_route as route
+
+    scheme = analog.NonOverlap(devices=devices.Sky130("tt"))
+    body = list(analog.dac_switch_devices(scheme=scheme))
+    demand = route.riser_demand(body)["per_net_and_gate"]
+    gaps = len(place.gates(body))
+    available = place.RISER_COLUMNS * gaps
+
+    assert available >= demand, (
+        f"{available} columns reserved ({place.RISER_COLUMNS} x {gaps} gaps) against "
+        f"{demand} wanted by the DAC's logic: the channel does not carry the nets"
+    )
+    # The DAC is the binding consumer, which is the whole point of this test
+    # existing beside the one above.
+    generator = route.riser_demand(_phase_gen_body())["per_net_and_gate"]
+    assert demand / gaps > generator / len(place.gates(_phase_gen_body())), (
+        "the generator now wants more per gap than the DAC, so the test above "
+        "is the binding one and this one has stopped being the control"
+    )
+    # And the lever the open finding proposes does not fit, which is the
+    # result worth having: one column fewer is 2.600 um of gate gap and five
+    # risers short.
+    assert (place.RISER_COLUMNS - 1) * gaps < demand, (
+        "three riser columns now carry the DAC, so GATE_GAP can come down to "
+        "2.600 um and the open finding's one-row-pair lever is available -- "
+        "say what changed, because this is a floorplan lever"
+    )

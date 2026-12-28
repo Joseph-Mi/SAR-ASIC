@@ -113,6 +113,20 @@ def _netlist_lines():
     return [line for line in analog.generator_devices(scheme=scheme) if line.strip()]
 
 
+def netlist_nets() -> int:
+    """How many nets the generator's device lines touch, supplies included.
+
+    Lives beside `folded_fingers` because it is the same kind of thing: a
+    population read out of the netlist for the extraction to be graded
+    against. Two files wrote it down as **30** instead -- 28 signals plus
+    `vdd` and `vss` -- and both went stale in the one commit that built the
+    forced-input mode out of transistors, which added `force_en` and a third
+    input on `nor_bot`: 31 signals, so 33. A literal is not a second
+    measurement, so nothing could disagree.
+    """
+    return len({terminal for line in _netlist_lines() for terminal in line.split()[1:5]})
+
+
 @needs_pdk
 def test_the_block_extracts_as_many_fingers_as_it_folds_into() -> None:
     """The count first, because every claim below is about these lines.

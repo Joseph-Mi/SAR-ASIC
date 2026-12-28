@@ -104,7 +104,19 @@ def imports(path: str) -> set[str]:
 #:
 #: `gdsfactory` is here although nothing imports it yet: the toolchain lists
 #: it for array generation, so it is the next one someone would reach for.
-CALLED_BUT_NOT_IMPORTED = ("gdspy", "gdsfactory", "matplotlib", "yaml")
+#:
+#: `klayout` was NOT here, and CI found that the expensive way: a
+#: module-level `import klayout.db` in `tests/test_connectivity_grader.py`
+#: interrupted collection and took `lint-py` down whole, which is the exact
+#: failure this list exists to prevent, one package short. A list of banned
+#: packages is only as good as its membership, so the control below is what
+#: keeps it honest and the membership is what keeps it relevant.
+#:
+#: And the scan used to EXEMPT every test file, which is backwards. A module
+#: under test importing at module level defeats a caller's `importorskip`; a
+#: TEST file doing it is a collection error outright, with no caller left to
+#: degrade gracefully. The exempt case was the severe one.
+CALLED_BUT_NOT_IMPORTED = ("gdspy", "gdsfactory", "klayout", "matplotlib", "yaml")
 
 
 def top_level_imports(path: str) -> set[str]:
@@ -137,8 +149,13 @@ def test_a_layout_module_imports_without_the_geometry_packages():
     only works when the module they are testing imports without it.
     """
     offenders = {}
-    for path in tracked_sources():
-        if layer_of(path) != "layout" or "/tests/" in path:
+    for path in all_sources():
+        # `tracked_sources` keeps only files that sit in a LAYER, and `tests/`
+        # is not one -- so scanning it skipped every top-level test file
+        # silently. A test file is the severe case, so the enumerator is
+        # `all_sources` here and the predicate names both populations.
+        is_test = pathlib.PurePath(path).name.startswith("test_")
+        if layer_of(path) != "layout" and not is_test:
             continue
         banned = top_level_imports(path) & set(CALLED_BUT_NOT_IMPORTED)
         if banned:

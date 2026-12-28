@@ -23,10 +23,9 @@ number bigger; it has to be satisfied by the shape of the loop.
 
 from __future__ import annotations
 
-import plates
 import rings
 import sky130
-from array_bottom import metal2_width, rectangle, square
+from array_bottom import metal2_width, rectangle, square, tie_terminal
 from array_place import Placement
 
 #: How far the ring's inner edge sits from the outermost geometry the array
@@ -57,10 +56,10 @@ def add_guard_ring(top, drawn: Placement) -> None:
 
     rings.draw(top, centre, rings.PSUB)
 
-    _join_to_tie(top, centre)
+    _join_to_tie(top, centre, drawn)
 
 
-def _join_to_tie(top, centre) -> None:
+def _join_to_tie(top, centre, drawn: Placement) -> None:
     """Bring the ring onto the net the dummy tie already carries.
 
     The ring must not be a *second* ground. Two shapes both labelled `vss` and
@@ -78,13 +77,7 @@ def _join_to_tie(top, centre) -> None:
     claim to keep true.
     """
     (_, y0), _ = centre
-    label = next(
-        (lab for lab in top.labels if lab.text == plates.DUMMY_TIE),
-        None,
-    )
-    if label is None:  # pragma: no cover - the tie always labels its trunk
-        raise ValueError(f"no {plates.DUMMY_TIE} terminal to join the ring to")
-    x, y = float(label.position[0]), float(label.position[1])
+    x, y = tie_terminal(drawn)
     half = metal2_width() / 2
     # Past the via and not up to it: a stub ending on the via's centre covers
     # half of it, which is `met2.5`.

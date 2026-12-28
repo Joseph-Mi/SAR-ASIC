@@ -48,6 +48,19 @@ def extracted():
     return test_phase_gen_strap.extracted()
 
 
+def netlist_nets() -> int:
+    """How many nets the netlist touches, read rather than written down.
+
+    Defined in `test_phase_gen_strap` beside `folded_fingers`, which is the
+    same kind of population, so the two files that grade a drawing against
+    it cannot drift apart -- and this one did, at 30, for as long as the
+    forced-input mode has existed.
+    """
+    import test_phase_gen_strap
+
+    return test_phase_gen_strap.netlist_nets()
+
+
 def netlist_supply_fingers() -> int:
     """Fingers the netlist puts a supply on, counted the netlist's way."""
     body = [
@@ -127,17 +140,22 @@ def test_the_signal_terminals_are_still_separate() -> None:
     still isolated and wanted a large number, which was right while
     nothing joined them: 96 of them. Joining them is the router's whole
     job, so that count is 0 now and the check had to be re-aimed rather
-    than relaxed. The surviving form is the net count: the netlist has
-    28 signal nets plus `vdd` and `vss`, and a tie laid across a signal
-    rail merges one into a supply and takes the count below 30. The two
-    guard rings staying two nets is the same statement for the
-    supplies themselves.
+    than relaxed. The surviving form is the net count: the extraction must
+    find as many nets as the netlist touches -- 31 signals plus `vdd` and
+    `vss`, 33 today -- and a tie laid across a signal rail merges one into
+    a supply and takes the count below that. The two guard rings staying
+    two nets is the same statement for the supplies themselves.
+
+    **The figure was 30 and is read from the netlist now.** It went stale
+    the moment the forced-input mode was built out of transistors, and
+    nothing could say so, because both sides of the comparison were not
+    being compared: one was a literal.
     """
     lines = extracted()
     nets = {terminal for line in lines for terminal in line.split()[1:5]}
     bulk = {line.split()[4] for line in lines}
-    assert len(nets) == 30, (
-        f"{len(nets)} nets where the netlist has 28 signals, vdd and vss -- "
+    assert len(nets) == netlist_nets(), (
+        f"{len(nets)} nets where the netlist touches {netlist_nets()} -- "
         "something has been swallowed, which is a short and which no deck "
         "reports"
     )

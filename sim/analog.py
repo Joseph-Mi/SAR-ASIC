@@ -105,6 +105,25 @@ class MosSwitches:
     #: an NMOS to ground and a PMOS to the reference, always both.
     w_dac_n: float = 0.5
     w_dac_p: float = 1.0
+    #: Divide each branch's DAC switch unit count by this, flooring at one
+    #: unit. 1 leaves the binary sizing alone and is what every committed
+    #: measurement was taken at.
+    #:
+    #: The knob exists because the two flavours are nowhere near matched:
+    #: measured per unit at the plate's final value, the NMOS is 2,330 ohm
+    #: at tt against the PMOS's 25,161, and 2,455 against 173,689 at
+    #: ss/-40 -- 4x to 70x. A switch sized for a settling budget the other
+    #: flavour misses by seventy times is not sized for anything, and the
+    #: widths are `MosSwitches` defaults with no derivation from a clock
+    #: anywhere in the tree.
+    #:
+    #: Dividing the count rather than the width keeps each device a whole
+    #: number of drawn units and lets the per-branch taper re-derive itself.
+    #: The floor breaks the binary ratio at the light end -- branch 0 is one
+    #: unit and stays one -- which is the safe direction, since a relatively
+    #: wider switch settles faster.
+    dac_divisor_n: int = 1
+    dac_divisor_p: int = 1
 
 
 @dataclass(frozen=True)
@@ -313,8 +332,9 @@ def _still_on_p(dev, name: str, line: str, out: str, g: GateSizes) -> list[str]:
 def generator_terminals() -> list[str]:
     """The phase generator's boundary, in the order its symbol declares it.
 
-    Supplies first, then the one wire it is given, then the phases it makes,
-    each named after the switches it drives. Frozen in this order for the
+    Supplies first, then the one wire it times everything from and the
+    forced-input enable that holds the input switches off, then the phases it
+    makes, each named after the switches it drives. Frozen in this order for the
     reason every other boundary here is: a symbol's port order is the order
     of its pin records and a SPICE instance wires by position, so a symbol
     whose pins were ordered by where they looked best would hand the input
@@ -324,7 +344,7 @@ def generator_terminals() -> list[str]:
     each one waits on the last: the top switch lets go, then the input
     switches, then the conversion switches take hold.
     """
-    return ["vdd", "vss", "sample", "phi_top", "phi_bot", "phi_bot_n", "phi_conv"]
+    return ["vdd", "vss", "sample", "force_en", "phi_top", "phi_bot", "phi_bot_n", "phi_conv"]
 
 
 def generator_devices(scheme: NonOverlap | None = None) -> list[str]:
@@ -398,7 +418,9 @@ def input_switch_terminals(n_bits: int = N_BITS) -> list[str]:
     ]
 
 
-def _input_switch(sampling: Gapped | NonOverlap, tag: str, bottom: str, units: int) -> list[str]:
+def _input_switch(
+    sampling: Gapped | NonOverlap, tag: str, bottom: str, units: int, source: str = "vs"
+) -> list[str]:
     """One branch's input switch: a transmission gate, or an NMOS alone.
 
     Each device is `units` copies of one unit-width device rather than one
@@ -412,13 +434,13 @@ def _input_switch(sampling: Gapped | NonOverlap, tag: str, bottom: str, units: i
     sw = sampling.switches
     lines = [
         sampling.devices.nmos(
-            f"in{tag}", bottom, "phi_bot", "vs", "vss", sw.w_unit, sw.length, units
+            f"in{tag}", bottom, "phi_bot", source, "vss", sw.w_unit, sw.length, units
         )
     ]
     if sw.w_unit_p:
         lines.append(
             sampling.devices.pmos(
-                f"inp{tag}", bottom, "phi_bot_n", "vs", "vdd", sw.w_unit_p, sw.length, units
+                f"inp{tag}", bottom, "phi_bot_n", source, "vdd", sw.w_unit_p, sw.length, units
             )
         )
     return lines
@@ -458,6 +480,12 @@ def _generator(scheme: NonOverlap) -> list[str]:
     before the input switches have let go on both sides. phi_bot and phi_conv,
     each gated by the other, are the cross-coupled pair.
 
+    `force_en` holds both input lines off, at `bot_pre` and so ahead of their
+    buffers: in forced-input mode the array samples a rail through the DAC
+    switches and the pin must stay disconnected. With the input lines never
+    moving, waiting on them orders nothing, so phi_conv also waits on the top
+    line directly. In normal mode that input is redundant.
+
     Every "has fallen" is read by an off-detector on the line the switches'
     gates hang on, so a phase waits for the line itself -- its wire, its load,
     its corner -- to reach the level where its switch is off, not for a
@@ -481,11 +509,8 @@ def _generator(scheme: NonOverlap) -> list[str]:
             *_still_on_p(dev, "sbotn", "phi_bot_n", "botn_on", g),
         ]
     )
-    conversion = (
-        _nor(dev, "nor_cnv", ["sample", "bot_on", "botn_on"], "cnv_pre", g)
-        if scheme.switches.w_unit_p
-        else _nor(dev, "nor_cnv", ["sample", "bot_on"], "cnv_pre", g)
-    )
+    lines_off = ["bot_on", "botn_on"] if scheme.switches.w_unit_p else ["bot_on"]
+    conversion = _nor(dev, "nor_cnv", ["sample", *lines_off, "top_on"], "cnv_pre", g)
     return [
         *_buffer(dev, "btop", "sample", "phi_top", TOP_BUFFER_STAGES, g),
         *[f"C{line}_line {line} vss {c:.6e}" for line, c in loads],
@@ -493,7 +518,7 @@ def _generator(scheme: NonOverlap) -> list[str]:
         *_still_on(dev, "sbot", "phi_bot", "bot_on", g),
         *_still_on(dev, "scnv", "phi_conv", "cnv_on", g),
         *_nor(dev, "nor_held", ["sample", "top_on"], "held_n", g),
-        *_nor(dev, "nor_bot", ["held_n", "cnv_on"], "bot_pre", g),
+        *_nor(dev, "nor_bot", ["held_n", "cnv_on", "force_en"], "bot_pre", g),
         *_buffer(dev, "bbot", "bot_pre", "phi_bot", BOTTOM_BUFFER_STAGES, g),
         *complement,
         *conversion,
@@ -514,8 +539,15 @@ def conversion_fan_in(n_bits: int = N_BITS, scheme: NonOverlap | None = None) ->
     return n_bits * 2 * _nor_input_width(2, g) + (g.w_n + g.w_p)
 
 
-def dac_bit_load(scheme: NonOverlap | None = None) -> float:
+def bus_bit_load(scheme: NonOverlap | None = None) -> float:
     """What one bit of `dac_b` charges inside the analog block, micrometres of
+    gate: the forced-input gates' own inverter, the same for every bit."""
+    g = (NonOverlap() if scheme is None else scheme).gates
+    return g.w_n + g.w_p
+
+
+def dac_bit_load(scheme: NonOverlap | None = None) -> float:
+    """What one bit charges at the DAC switches' own input, micrometres of
     gate -- the same for every bit.
 
     One input of the NOR that makes the switch to ground, and the inverter
@@ -555,7 +587,9 @@ def _dac_switches(scheme: NonOverlap, tag: str, bottom: str, bit: str | None, un
     """
     sw, dev, g = scheme.switches, scheme.devices, scheme.gates
     gate_n, gate_p = f"gate_n{tag}", f"gate_p{tag}"
-    n_load = sw.w_dac_n * units
+    units_n = max(1, units // sw.dac_divisor_n)
+    units_p = max(1, units // sw.dac_divisor_p)
+    n_load = sw.w_dac_n * units_n
 
     if bit is None:
         lines = _taper(dev, f"tn{tag}", "cnv_n", gate_n, n_load, g, odd=True)
@@ -565,7 +599,7 @@ def _dac_switches(scheme: NonOverlap, tag: str, bottom: str, bit: str | None, un
             *_nor(dev, f"gn{tag}", ["cnv_n", bit], pre_n, g),
             *_taper(dev, f"tn{tag}", pre_n, gate_n, n_load, g, odd=False),
         ]
-    lines.append(dev.nmos(f"dn{tag}", bottom, gate_n, "vss", "vss", sw.w_dac_n, sw.length, units))
+    lines.append(dev.nmos(f"dn{tag}", bottom, gate_n, "vss", "vss", sw.w_dac_n, sw.length, units_n))
     if bit is None:
         return lines
 
@@ -573,8 +607,8 @@ def _dac_switches(scheme: NonOverlap, tag: str, bottom: str, bit: str | None, un
     return lines + [
         *_inverter(dev, f"bn{tag}", bit, bit_n, g),
         *_nor(dev, f"gp{tag}", ["cnv_n", bit_n], f"gp_pre{tag}", g),
-        *_taper(dev, f"tp{tag}", f"gp_pre{tag}", gate_p, sw.w_dac_p * units, g, odd=True),
-        dev.pmos(f"dp{tag}", bottom, gate_p, "vref", "vdd", sw.w_dac_p, sw.length, units),
+        *_taper(dev, f"tp{tag}", f"gp_pre{tag}", gate_p, sw.w_dac_p * units_p, g, odd=True),
+        dev.pmos(f"dp{tag}", bottom, gate_p, "vref", "vdd", sw.w_dac_p, sw.length, units_p),
     ]
 
 
@@ -657,6 +691,80 @@ def dac_switch_devices(n_bits: int = N_BITS, scheme: NonOverlap | None = None) -
         bit = None if k == n_bits else f"dac_b[{k}]"
         lines += _dac_switches(sampling, tag, plates.branch_label(k, n_bits), bit, count)
     return lines
+
+
+def _bus(name: str, n_bits: int) -> list[str]:
+    return [f"{name}[{k}]" for k in range(n_bits)]
+
+
+def force_glue_terminals(n_bits: int = N_BITS) -> list[str]:
+    """The forced-input glue's boundary: the controls, the generator's
+    conversion line and the digital bus in, the line and bus the DAC switches
+    are given out."""
+    return (
+        ["force_en", "force_hi", "phi_conv", "vdd", "vss"]
+        + _bus("dac_b", n_bits)
+        + ["phi_dac"]
+        + _bus("bit_dac", n_bits)
+    )
+
+
+def force_glue_devices(n_bits: int = N_BITS, scheme: NonOverlap | None = None) -> list[str]:
+    """Forced-input mode in gates, in front of the DAC switches:
+
+        phi_dac    = phi_conv OR force_en
+        bit_dac[k] = (force_en AND NOT phi_conv) ? force_hi : dac_b[k]
+
+    So the array samples a rail through the switches that already exist, and
+    nothing is added in series with `vin`. The dummy has no switch to the
+    reference, so `force_hi` samples VREF less one LSB.
+
+    With `force_en` low the select is low whatever `phi_conv` does, so the bus
+    cannot be disturbed as the conversion line moves. The `sel_hi` term is
+    made from `sel` and therefore lags it: as conversion starts, `dac_b` has
+    taken over before `force_hi` lets go, and a bit that is high in both does
+    not dip.
+    """
+    sampling = NonOverlap() if scheme is None else scheme
+    dev, g = sampling.devices, sampling.gates
+    shared = n_bits * _nor_input_width(2, g)
+
+    def fanned(name: str, a: list[str], y: str) -> list[str]:
+        """A NOR whose output every bit reads, buffered for that load."""
+        pre = y if _taper_stages(shared, g, odd=False) == 0 else f"{y}_pre"
+        return [*_nor(dev, name, a, pre, g), *_taper(dev, f"{name}t", pre, y, shared, g, False)]
+
+    lines = [
+        *_nor(dev, "for_or", ["phi_conv", "force_en"], "phi_dac_n", g),
+        *_inverter(dev, "for_ori", "phi_dac_n", "phi_dac", g),
+        *_inverter(dev, "for_en", "force_en", "force_en_n", g),
+        *fanned("for_sel", ["force_en_n", "phi_conv"], "sel"),
+        *_inverter(dev, "for_seli", "sel", "sel_n", g),
+        *_inverter(dev, "for_hi", "force_hi", "force_hi_n", g),
+        *fanned("for_selhi", ["sel_n", "force_hi_n"], "sel_hi"),
+    ]
+    for k in range(n_bits):
+        lines += [
+            *_inverter(dev, f"for_b{k}", f"dac_b[{k}]", f"for_bn{k}", g),
+            *_nor(dev, f"for_a{k}", ["sel", f"for_bn{k}"], f"for_a{k}", g),
+            *_nor(dev, f"for_o{k}", [f"for_a{k}", "sel_hi"], f"for_y{k}", g),
+            *_inverter(dev, f"for_q{k}", f"for_y{k}", f"bit_dac[{k}]", g),
+        ]
+    return lines
+
+
+def input_switch_nets(n_bits: int = N_BITS) -> dict[str, str]:
+    """The tile net on each terminal of the input switches: what they sample is
+    the pin itself, there being nothing in series with it."""
+    return {t: "vin" if t == "vs" else t for t in input_switch_terminals(n_bits)}
+
+
+def dac_switch_nets(n_bits: int = N_BITS) -> dict[str, str]:
+    """The tile net on each terminal of the DAC switches: the conversion line
+    and the bus reach them through the forced-input glue."""
+    glued = {"phi_conv": "phi_dac"}
+    glued.update(zip(_bus("dac_b", n_bits), _bus("bit_dac", n_bits), strict=True))
+    return {t: glued.get(t, t) for t in dac_switch_terminals(n_bits)}
 
 
 #: Ideal capacitors of a round size: with ideal switches only the ratios reach
@@ -956,14 +1064,18 @@ def subckt(
         f".subckt {NAME} {' '.join(ports)}",
         f".model sw_ideal sw vt={SWITCH_VT} vh={SWITCH_VH} ron={IDEAL_RON} roff={IDEAL_ROFF}",
         f".model sw_top sw vt={SWITCH_VT} vh={SWITCH_VH} ron={ron_top} roff={IDEAL_ROFF}",
-        # Forced-input mode chooses what the array samples: the pin, or a rail.
-        f"Bc_vin c_vin vss V = {low('force_en')}",
-        f"Bc_fhi c_fhi vss V = {high('force_en')}*{high('force_hi')}",
-        f"Bc_flo c_flo vss V = {high('force_en')}*{low('force_hi')}",
-        "S_vin vs vin c_vin vss sw_ideal",
-        "S_fhi vs vref c_fhi vss sw_ideal",
-        "S_flo vs vss c_flo vss sw_ideal",
     ]
+    if not isinstance(sampling, NonOverlap):
+        # Forced-input mode chooses what the array samples: the pin, or a
+        # rail. Ideal here; the designed block does it in gates, below.
+        lines += [
+            f"Bc_vin c_vin vss V = {low('force_en')}",
+            f"Bc_fhi c_fhi vss V = {high('force_en')}*{high('force_hi')}",
+            f"Bc_flo c_flo vss V = {high('force_en')}*{low('force_hi')}",
+            "S_vin vs vin c_vin vss sw_ideal",
+            "S_fhi vs vref c_fhi vss sw_ideal",
+            "S_flo vs vss c_flo vss sw_ideal",
+        ]
     if sampling is None:
         converting = low("sample")
         lines += [
@@ -992,10 +1104,11 @@ def subckt(
         # which is a NOR of the complement with the bit. One copy serves the
         # whole array, so it carries the array's whole fan-in and is tapered
         # for it like any other line here.
+        lines += force_glue_devices(n_bits, sampling)
         lines += _taper(
             sampling.devices,
             "bcnvn",
-            "phi_conv",
+            "phi_dac",
             "cnv_n",
             conversion_fan_in(n_bits, sampling),
             sampling.gates,
@@ -1018,10 +1131,11 @@ def subckt(
         if sampling is None:
             lines.append(f"S_in{tag} {bottom} vs c_smp vss {model}")
         else:
-            lines += _input_switch(sampling, tag, bottom, units)
+            source = "vin" if isinstance(sampling, NonOverlap) else "vs"
+            lines += _input_switch(sampling, tag, bottom, units, source)
         if isinstance(sampling, NonOverlap):
             lines += _dac_switches(
-                sampling, tag, bottom, None if is_dummy else f"dac_b[{k}]", units
+                sampling, tag, bottom, None if is_dummy else f"bit_dac[{k}]", units
             )
             continue
         if is_dummy:

@@ -303,10 +303,23 @@ def analog_group() -> Group:
 #: `floor((H - 12) / 2.72)` rows of sky130_fd_sc_hd's site, so 60.96 is the
 #: smallest die holding 18 rows; 70 holds 21 and leaves three rows for the
 #: RTL to grow into. M2's rule is to over-budget this half deliberately, and
-#: at 70 the analog half has room it does not need -- 61.9% of its strip with
-#: every drawn block in it. Going lower buys the analog half area it has no
-#: use for and spends the digital half's only margin to do it.
-DIGITAL_HEIGHT = 70.0
+#: 70 was chosen on the grounds that the analog half had room it did not need.
+#: It does need it, and the figure in that argument was stale: with every
+#: drawn block placed the analog half is at **91.2%** of its strip, not the
+#: 61.9% once recorded here.
+#:
+#: What forces 65 is not area but a channel. The DAC switches end at
+#: y 153.855, so a 70 um digital half leaves **1.905 um** between them and the
+#: macro -- and a met4 wire plus its clearance is about 0.9 um, so the
+#: sixteen nets that cross to the digital half cannot physically fit. At 65
+#: the band is 6.905 um. The run at this height is already hardened and
+#: verified clean: all 72 steps, Magic DRC 0, KLayout DRC 0, netgen circuits
+#: match, which is why this costs no schedule.
+#:
+#: What it does NOT buy is room for the forced-input glue. Seven blocks are
+#: 99.0% of the strip at 65 and 96.6% at 61, and area that fits at 99% does
+#: not pack. The glue is distributed into the DAC block instead.
+DIGITAL_HEIGHT = 65.0
 
 
 #: How much of the analog strip's height the capacitor array is budgeted,
@@ -358,3 +371,49 @@ def analog_pitch() -> float:
     if len(gaps) != 1:
         raise ValueError(f"the analog pins are not evenly spaced: {sorted(gaps)}")
     return gaps.pop()
+
+
+#: Where the hardened digital macro's LEF is written by LibreLane.
+MACRO_LEF = "build/lane2/runs/h65/56-magic-writelef/sar_top.lef"
+
+
+def macro_obstructions(lef: pathlib.Path) -> dict[str, list[tuple[float, ...]]]:
+    """What the hardened macro forbids, per layer, from its own LEF.
+
+    A macro is not a solid block, and treating it as one is what kept the
+    tile router inside the analog strip. This macro's `OBS` says so itself:
+    met1, met2 and met3 carry ONE rectangle each -- a blanket, LibreLane's
+    territory and correctly off limits -- while **met4 carries ninety**,
+    which is the routed shapes and the pin surrounds rather than the area.
+    Its own pins agree: 63 of them are on met4 against one each on the lower
+    metals. The macro is built to be reached from above on met4, with the
+    rest of that layer free for over-the-macro routing, which is the
+    ordinary arrangement.
+
+    Measured on the h65 run, met4 is 2.8% occupied over 334.88 x 65.00 um,
+    so about 21,100 um2 of it is free -- against an analog strip of 53,834
+    um2, a routing area this project had excluded by construction.
+
+    Returns `{layer: [(x0, y0, x1, y1), ...]}` in the macro's own
+    coordinates. A layer absent from the result is unobstructed; a caller
+    that cannot find the LEF should block the whole macro on every layer
+    instead, which is what the strip-only grid did and is always safe.
+    """
+    found: dict[str, list[tuple[float, ...]]] = {}
+    inside, layer = False, None
+    for line in lef.read_text().splitlines():
+        s = line.strip()
+        if s.startswith("OBS"):
+            inside = True
+            continue
+        if inside and s.startswith("END"):
+            inside = False
+            continue
+        if not inside:
+            continue
+        if s.startswith("LAYER"):
+            layer = s.split()[1].rstrip(";")
+        elif s.startswith("RECT") and layer:
+            nums = [float(v) for v in s.replace(";", "").split()[1:5]]
+            found.setdefault(layer, []).append(tuple(nums))
+    return found

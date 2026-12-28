@@ -61,12 +61,14 @@ def test_the_order_beats_the_three_it_was_measured_against() -> None:
 
     Two things this records that the module's prose cannot prove on its
     own. **Signal order loses** -- walking out from `sample` so a gate
-    sits beside the gate it listens to is the obvious heuristic and it is
-    the worst of the candidates, which is why the order is annealed
-    rather than sorted. And **the margin is real**: a bounded search
-    reporting a small improvement over its start is indistinguishable
-    from a search that did nothing, so the bar here is a factor and not
-    an epsilon.
+    sits beside the gate it listens to is the obvious heuristic, and the
+    anneal beats it, which is why the order is annealed rather than
+    sorted. Which control is the *worst* is not a fixed fact: it moved
+    when the phase generator grew its `force_en` port, so the test pins
+    the current ranking and says so when it changes. And **the margin is
+    real**: a bounded search reporting a small improvement over its start
+    is indistinguishable from a search that did nothing, so the bar here
+    is a factor and not an epsilon.
     """
     found = phase_gen_place.gates(devices())
     widths = phase_gen_place.finger_widths(devices())
@@ -88,9 +90,17 @@ def test_the_order_beats_the_three_it_was_measured_against() -> None:
             f"({score:.1f} against {cost:.1f}); a search that barely beats "
             "its own starting point has not been shown to be searching"
         )
-    assert scores["signal"] > scores["netlist"], (
-        "signal order is recorded as the heuristic that loses; if it has "
-        "started winning, the finding in the module docstring is stale"
+    assert scores["signal"] < scores["netlist"], (
+        "the netlist order is no longer the worse of the two: the finding in "
+        "the module docstring ranks signal order as the worst candidate, and "
+        "that is stale"
+    )
+    assert max(scores, key=scores.get) == "netlist", (
+        f"the worst control is now {max(scores, key=scores.get)!r} "
+        f"({scores}); the module docstring's ranking needs updating"
+    )
+    assert cost < min(scores.values()) / 1.5, (
+        "the anneal no longer beats every control by the margin the docstring states"
     )
 
 

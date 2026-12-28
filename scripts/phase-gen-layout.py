@@ -46,6 +46,10 @@ WORK = pathlib.Path("build/phasegen")
 #: Joins each cell's finger gates. See the module docstring.
 GENCELL_OPTIONS = "conn_gates 1"
 
+#: This block's gate gap. Narrower than `phase_gen_place.GATE_GAP`, which the
+#: DAC switches also place by, so it is passed in and the constant is left alone.
+PHASE_GAP = 1.4
+
 
 def netlist() -> str:
     """The block as the benches build it, not a second statement of it."""
@@ -176,7 +180,7 @@ def main() -> int:
     # the finger count that stood in for it while no cells existed. That
     # swap is the point of taking the width as a parameter.
     proxy = phase_gen_place.finger_widths(body)
-    real = phase_gen_place.measured_widths(body, sizes)
+    real = phase_gen_place.measured_widths(body, sizes, PHASE_GAP)
     order, cost = phase_gen_place.annealed_order(body, real)
     touching = phase_gen_place.nets(body)
     print(
@@ -190,7 +194,7 @@ def main() -> int:
         f" of {len(order)} gates against the finger-count proxy"
     )
 
-    placed, baselines = phase_gen_place.pack_columns(body, order, sizes)
+    placed, baselines = phase_gen_place.pack_columns(body, order, sizes, PHASE_GAP)
     width = max(x + w for _, x, w, _, _ in placed.values())
     height = baselines["p"] + max(h for r, _, _, h, _ in placed.values() if r == "p")
     strip_w, strip_h = template.analog_strip()
@@ -304,7 +308,7 @@ def main() -> int:
         sizes,
         library,
         strapped,
-        phase_gen_place.GATE_GAP,
+        PHASE_GAP,
         array_bottom.rectangle,
         # Where each row's guard ring starts, so a landing at the end
         # of a row is bounded by the ring instead of by empty space the
@@ -339,6 +343,7 @@ def main() -> int:
         boxes,
         array_bottom.rectangle,
         ceiling=written.get_bounding_box()[1][1],
+        ports=set(analog.generator_terminals()),
     )
     print(
         f"  nets: {len(joined)} joined on metal4, "

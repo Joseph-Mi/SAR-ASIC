@@ -198,11 +198,11 @@ def check_layout(path: pathlib.Path, n_bits: int = N_BITS) -> dict:
             matches = [
                 label
                 for label in labels
-                if label.text == name and (label.layer, label.texttype) == sky130.METAL2_LABEL_GDS
+                if label.text == name and (label.layer, label.texttype) == sky130.METAL3_LABEL_GDS
             ]
             if len(matches) != 1:
-                raise LayoutError(f"bottom terminal {name} must have exactly one metal2 label")
-            nets[branch] = probe("m2", *matches[0].position)
+                raise LayoutError(f"bottom terminal {name} must have exactly one metal3 label")
+            nets[branch] = probe("m3", *matches[0].position)
         if len(set(nets.values())) != n_bits + 1:
             raise LayoutError("bottom branch outputs are shorted")
         members = {branch: set() for branch in nets}

@@ -13,7 +13,13 @@ import pathlib
 
 import plates
 import sky130
-from array_bottom import add_bottom_contact, add_dummy_short, route_bottom, route_dummy_tie
+from array_bottom import (
+    add_bottom_contact,
+    add_dummy_short,
+    route_bottom,
+    route_dummy_tie,
+    route_ports,
+)
 from array_guard import add_guard_ring
 from array_place import Placement, Unit, placement
 
@@ -143,6 +149,7 @@ def write_gds(drawn: Placement, path: pathlib.Path) -> None:
     route_bottom(top, drawn)
     route_dummy_tie(top, drawn)
     add_guard_ring(top, drawn)
+    route_ports(top, drawn)
     path.parent.mkdir(parents=True, exist_ok=True)
     library.write_gds(str(path))
 

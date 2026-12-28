@@ -15,19 +15,24 @@ non-rail net, the distance between the leftmost and rightmost gate
 carrying it, in gate pitches. A net joining neighbours costs 1; one
 spanning the block costs 25.
 
-**Signal order is not what the measurement picks, and the way it lost is
-worth more than the order is.** The obvious heuristic -- walk out from
-`sample` so a gate sits beside the gate it listens to -- is the *worst*
-of the candidates. An anneal over the same objective beats the netlist's
-own order by 2.58x and it beats signal order by 2.62x.
+**Signal order is not what the measurement picks.** The obvious heuristic
+-- walk out from `sample` so a gate sits beside the gate it listens to --
+loses to the anneal, which is the reason the order is searched rather than
+walked. Measured in micrometres (`span_of`, the wire's own unit) at the
+committed generator, the anneal scores 178.0 against 364.0 for the netlist's
+order, 339.0 for signal order and 329.0 for a plain alphabetical sort: a
+factor of at least 1.85x over every control. The anneal starts from the
+alphabetical order, so its 1.85x is an improvement over its own start, not
+over a strawman.
 
-**And the objective's unit reversed the ranking.** Scored in gate
-pitches, the netlist's order looked best of the three at 108 against
-signal order's 136. Scored in micrometres it is the worst at 974.8
-against 766.5 for a plain alphabetical sort. A pitch metric calls a 64 um
-buffer and a 0.42 um detector leg one unit each, and this block spans
-150x in width, so the two scores are not the same measurement taken
-differently -- they are measurements of different blocks. The
+**The ranking of the controls is not stable, and the test pins it rather
+than the prose.** Before the forced-input mode added `force_en`, signal
+order was the worst of the candidates in micrometres, at 974.8 against
+766.5 for alphabetical. The generator's gate set and net adjacency have
+since changed, and the netlist's order is now the worst control. Scored in gate
+pitches the ranking differs again: a pitch metric calls a 64 um buffer and
+a 0.42 um detector leg one unit each, and this block spans 150x in width, so
+pitch and micrometre scores are measurements of different blocks. The
 micrometre one is the one wire is billed in.
 
 So the order is annealed, deterministically, and the three candidates it
@@ -90,13 +95,13 @@ def flavour_of(line: str) -> str:
     raise ValueError(f"neither flavour is named in: {line[:60]}")
 
 
-def gates(devices) -> dict:
+def gates(devices, key=gate_of) -> dict:
     """The devices of each gate, in the order the netlist gives them."""
     found: dict[str, list] = collections.defaultdict(list)
     for line in devices:
         if not line.strip():
             continue
-        found[gate_of(line.split()[0])].append(line)
+        found[key(line.split()[0])].append(line)
     return dict(found)
 
 
@@ -106,13 +111,20 @@ def terminals_of(line: str) -> tuple[str, str, str]:
     return field[1], field[2], field[3]
 
 
-def nets(devices) -> dict:
-    """Which gates touch each non-rail net."""
+def nets(devices, key=gate_of) -> dict:
+    """Which gates touch each non-rail net.
+
+    `key` is how a device name becomes a column, the same parameter
+    `gates` and `pack_columns` already take: a block whose NOR halves
+    are named `p0`/`n0` needs the two merged into one column, and a net
+    map built with a different rule from the placement would order a
+    different block from the one it draws.
+    """
     touching: dict[str, set] = collections.defaultdict(set)
     for line in devices:
         if not line.strip():
             continue
-        owner = gate_of(line.split()[0])
+        owner = key(line.split()[0])
         for net in terminals_of(line):
             if net not in RAILS:
                 touching[net].add(owner)
@@ -238,7 +250,9 @@ ANNEAL_STEPS = 60_000
 ANNEAL_SEED = 7
 
 
-def annealed_order(devices, widths, steps: int = ANNEAL_STEPS, seed: int = ANNEAL_SEED):
+def annealed_order(
+    devices, widths, steps: int = ANNEAL_STEPS, seed: int = ANNEAL_SEED, key=gate_of
+):
     """The gate order that minimises `span_of`, by simulated annealing.
 
     Twenty-six gates is 26! orders, which is not searched exhaustively,
@@ -250,8 +264,8 @@ def annealed_order(devices, widths, steps: int = ANNEAL_STEPS, seed: int = ANNEA
     import random
 
     rng = random.Random(seed)
-    touching = nets(devices)
-    current = sorted(gates(devices))
+    touching = nets(devices, key)
+    current = sorted(gates(devices, key))
     cost = span_of(current, widths, touching)
     best, best_cost = list(current), cost
     temperature = max(cost, 1e-9) / 10
@@ -371,7 +385,7 @@ GATE_GAP = max(
 )
 
 
-def pack_columns(devices, order, sizes, gap: float = GATE_GAP) -> tuple[dict, dict]:
+def pack_columns(devices, order, sizes, gap: float = GATE_GAP, key=gate_of) -> tuple[dict, dict]:
     """Place each gate as a column: its nfets in one row, its pfets above.
 
     Two rows and not one per device, because a gate's two halves share
@@ -383,7 +397,7 @@ def pack_columns(devices, order, sizes, gap: float = GATE_GAP) -> tuple[dict, di
     Returns the placement, keyed by device name, and the two rows'
     baselines.
     """
-    found = gates(devices)
+    found = gates(devices, key)
     placed, x = {}, 0.0
     for gate in order:
         if gate not in found:
@@ -424,7 +438,7 @@ def pack_columns(devices, order, sizes, gap: float = GATE_GAP) -> tuple[dict, di
     return placed, {"n": 0.0, "p": lift}
 
 
-def measured_widths(devices, sizes, gap: float = GATE_GAP) -> dict:
+def measured_widths(devices, sizes, gap: float = GATE_GAP, key=gate_of) -> dict:
     """Each gate's real width, from what Magic reports for its cells.
 
     This is what replaces `finger_widths` once the gencells exist, and
@@ -432,7 +446,7 @@ def measured_widths(devices, sizes, gap: float = GATE_GAP) -> dict:
     block will actually have, not against a proxy for it.
     """
     widest = {}
-    for gate, lines in gates(devices).items():
+    for gate, lines in gates(devices, key).items():
         rows = {"n": 0.0, "p": 0.0}
         for line in lines:
             rows[flavour_of(line)] += sizes[device_name(line)][0] + gap

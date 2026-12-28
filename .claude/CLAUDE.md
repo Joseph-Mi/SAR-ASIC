@@ -396,10 +396,43 @@ survives:
 
 its numerator measured from an extraction of that exact placement, its
 denominator the exact arithmetic above. `studies/block_study.py` extracts
-all ten powers of two and **16 is the maximum on both budgets** -- 8.64%
-where a code is lost, 2.74% inside the half-LSB budget, against 0.31% and
-0.12% for grouped and *nothing at all* for the full interleave, which is
-already broken before any gradient is applied.
+all ten powers of two. When this was written 16 was the maximum on both
+budgets, against 0.31% and 0.12% for grouped and *nothing at all* for the
+full interleave, which is already broken before any gradient is applied.
+
+**It is no longer the maximum on either, and the fourth amendment below is
+why.** `FIRST_LANE` = 3 improved the routing term at every chunk size, and
+it did not improve it uniformly, so the optimum moved:
+
+```
+  block   dnl_lsb  folded   inl_pp   s*_1.0    s*_0.5
+      4    -0.449       0    0.581   0.22104   0.02057
+      8    -0.153       0    0.303   0.18869   0.07729   <- max at 0.5 LSB
+     16    -0.101       0    0.178   0.10600   0.04701   <- committed
+   1024    -0.235       0    0.285   0.00299   0.00104
+```
+
+The figure of merit now names **4** at the whole-LSB budget and **8** at the
+half-LSB one; 16 is second on one and fourth on the other. **16 is kept
+anyway, and that is a decision rather than an oversight**, because `s*` is
+not the only axis and the three disagree: 16 has the best DNL of any chunk
+size measured (-0.101 against 8's -0.153 and 4's -0.449), the best INL
+(0.178 against 0.303 and 0.581), and the lightest load (1413 fF against 1751
+and 2166), which is settling the DAC drivers do not have to pay for. What 8
+buys is 1.64x the gradient margin at the half-LSB budget.
+
+So the trade is a real one -- measured linearity today against unmeasurable
+process gradient tomorrow -- and it is Joseph's, not a number's. What makes
+it safe to defer is that **no chunk size from 4 to 1024 folds a code**, which
+is the failure this decision exists to prevent; the choice between them is
+margin, not correctness.
+
+A caution for whoever takes it: the first time this sweep disagreed with the
+committed value it was because the instance was broken, and acting on it
+would have been wrong (the amendment below). This time the instance is the
+best the array has measured, so the disagreement is informative -- but the
+rule stands that `s*` recomputed after any routing change is a new
+measurement and not a confirmation of the old one.
 
 What it costs is gradient suppression, 256x down to 30x, and what it costs
 in area is **nothing**: the footprint is 199.17 x 93.64 um at every `B`,
@@ -408,8 +441,45 @@ load the DAC drivers charge halves, 3298 fF to 1722 fF, so settling
 improves rather than paying. Drawn and extracted, the array reads DNL
 -0.268 / +0.227 LSB and INL -0.315 / +0.328, with no code missing.
 
-**The lesson is about the order the two terms became knowable, not about
-either answer.** The gradient is closed-form, so it could be settled at M1
+**A third term was invisible to both, and it folded a code.** Everything
+above weighs the gradient and the trunk routing, and both are about *which
+plate* a branch owns. Neither can see **which metal1 lane inside a row** a
+branch's trunk is drawn on -- and that is a linearity term too, because a
+row's eight lanes span +-1.785 um about the plate centre while the bottom
+plate's own metal3 covers only +-1.14. The outer lanes are therefore
+unshielded from the top plate and the inner ones are not: a b9 row segment
+reads 187.06 fF on lane 3 and 187.55 on lane 7, and a one-unit b4 segment
+goes 6.346 fF to 6.667.
+
+Lanes were packed from lane 0 upward by rank within the row, which puts the
+light branches on the exposed outer lanes and keeps the MSB -- which ranks
+last -- under the plate. `p_k / 2^k` then ran 0.365 fF/unit at b9 against
+0.399 at b7, the MSB step came out 0.701 LSB short while b0..b8 were 0.715
+LSB over in total, and **the array folded a code**: DNL -1.416 with
+`PLACEMENT_BLOCK` = 16, where the same placement had measured -0.268.
+
+`FIRST_LANE` = 3 is the fix, and it is a one-line change that starts each
+row's block of ranks under the bottom plate instead of at the row's edge.
+Measured by extraction, worst DNL against first lane: 0 gives -1.416, 1
+gives -0.907, 2 gives -0.307, **3 gives -0.101 with INL 0.178 p-p and no
+code folded**. Lanes 4 and 5 reach a similar worst DNL with large positive
+error instead. So the array is now better than it has ever measured --
+-0.101 against the -0.112 of the routing this replaced and the -0.268 of
+the figure this file carried for a month -- at an unchanged 199.170 x
+93.640 um footprint.
+
+**And the chunk size was nearly changed instead, which would have worked
+and been wrong.** On the broken routing, `s*` recomputed over the whole
+sweep put its maximum at B=64, which folds no code -- so DD-17's own figure
+of merit, applied correctly to the layout as drawn, selected a different
+answer. It would have bought monotonicity by giving up three quarters of
+the gradient margin the decision exists to buy (`s*` 0.0255 against 0.106),
+to compensate for a defect one lane index away. **A figure of merit
+evaluated on a broken instance recommends working around the breakage**,
+and it reads exactly like a measurement.
+
+**The lesson is about the order the three terms became knowable, not about
+any of the answers.** The gradient is closed-form, so it could be settled at M1
 from arithmetic alone, and it was. Routing is geometry, so it could not be
 settled until M6 drew it -- and sky130 ships **no spatial model whatever**
 (zero files in `libs.tech/` mention a gradient, a systematic or an
@@ -587,6 +657,59 @@ origin is solved for rather than nudged (`band_origin_x`), and `connect`
 refuses to draw a jog rather than drawing a short. Mutation-checked:
 bridging two risers gives 13 nets against 14 and fails pin matching.
 
+**DD-20 - A tile candidate is accepted by DRC AND LVS together, never by
+one, and a repair that adds metal is collision-checked before it is
+drawn.**
+Both halves of this were paid for in one session, three times each.
+
+**DRC cannot see a short, because a short is legal geometry.** Two wires of
+different nets that overlap merge into a single polygon, and a single
+polygon breaks no width or spacing rule. Chasing the tile's last DRC
+violations produced three repairs that each read **Magic COUNT 0 on five
+decks** -- a perfect score -- while LVS reported b0 b1 b2 b4 b6 b8 b9 and
+phi_bot welded into one net and phi_bot_n welded to vdd. Rendered, the
+added metal was a bar lying straight across the ends of ten bit lines that
+the router had deliberately stopped short of a trunk. The danger is
+specific and worth naming: **the moment you are chasing a DRC number is the
+moment DRC alone feels like the gate**, and it is exactly then that it
+cannot see what you are breaking. M7 learned the same thing on the
+comparator, where three defects passed every deck and only the
+extraction's net count disagreed; this is that lesson at tile scale.
+
+**So neither number is a result on its own.** The tile's gate is the pair,
+and the artifact to compare against is the last one that passed BOTH. A
+candidate that improves one and regresses the other is a worse tile, and
+`build/tile/v13` -- 19 of 19 whole, 0 shorts, one met3.1 sliver -- is
+better than any of the three DRC-perfect ones.
+
+**A repair that adds metal must be bounded and checked, and all three
+failures were unbounded and unchecked.** They computed a fill and inserted
+it blind. Two rules follow, and both are arithmetic rather than judgement:
+
+* **Bound the fill by the feature, not by the shape it is attached to.**
+  Squaring off a ledge wants a right angle one minimum width deep. Running
+  it to the route shape's far end instead gives a bar, because that shape
+  is a trunk tens of micrometres long: 52 um, then 47, then 182, against
+  the 0.126 um2 a corner needs. Measure what a repair ADDED against the
+  clean artifact -- `(after - before)` as a region, largest piece first --
+  because the total hides one long bar among many small patches.
+* **Test every candidate against every other net's metal, grown by that
+  layer's spacing, before drawing it.** Then the worst case is a surviving
+  violation, which is a known state, rather than a short, which is a
+  broken chip that reports as clean.
+
+**And a repair says what it did.** A fix that silently did not run reports
+exactly the count of a run without it, which reads as "it did not help".
+That happened twice here -- once because a close had already turned the
+cell's boxes into polygons and `sh.box` is None for a polygon, so a later
+loop skipped every shape. So the pass prints `N drawn, M refused`. This is
+the file's own rule about measurements, applied to fixes: **a no-op and an
+ineffective fix are indistinguishable unless the fix can report itself.**
+
+When a route, a deck or a search refuses, `docs/routing-lessons.md` is the
+symptom-to-cause table; this decision is why the tile is graded the way it
+is.
+
 ---
 
 ## Environment
@@ -760,6 +883,38 @@ Two things that are easy to get wrong:
   the real latch on a floating top plate -- never run against it. Anything
   that touches `strongarm.py` wants `verify-integration` at least. Consider
   mirroring the tag to GHCR if pull times get annoying -- the image is ~20 GB.
+
+### When a route, a DRC deck or a search refuses, read `docs/routing-lessons.md` first
+
+It is a symptom-to-cause table, not prose, and every row was paid for.
+Its index, so the common ones need no second file open: a net that cannot
+leave its own port was an obstacle to itself; a net sealed in with no
+router setting helping was a keep-out applied to the net it protects; a
+region impassable on every layer was an obstacle tested without a layer;
+a block that looks free but refuses routes had its BOX banned where only
+its PLATES are forbidden (met1/met2 UNDER the array are legal and
+shielded, met3/met4 over the plates are not, and surfacing through a via
+beside a plate is a third thing again); `capm.*` beside the array is a
+via owing the MiM its spacing WHATEVER net it is on, because a rule
+between a shape and a DEVICE is not waived by connectivity while a rule
+between two WIRES is; spacing violations that move between layers when
+fixed mean "spacing" is three relationships (route-to-block,
+route-to-route, cut-to-device) and only one was changed -- a
+redistribution is invisible if you watch only the total; scattered
+non-systematic violations mean the clearance EQUALLED the rule, which is
+not a margin against it; and sub-minimum-width slivers of 0.03-0.09 um
+are route metal and port metal meeting with unaligned edges in different
+cells, not a routing decision.
+
+Two that generalise past layout. **A\* is complete, so "no path" is an
+accusation against the obstacle model, not the search** -- and a refusal
+must say WHICH refusal it is, since no-start, no-goal and a genuine wall
+have different fixes. And **a diagnostic has to model every refusal path
+or it reports the ones it knows and calls the rest geometry**: three
+wrong diagnoses in a row came of flooding a graph without `via_blocked`
+and then probing neighbours without `banned`. The rule below is that a
+measurement has to be able to fail; the corollary is that a confident
+wrong diagnosis reads exactly like a finding.
 
 ### A measurement has to be able to fail
 
@@ -1621,94 +1776,186 @@ make shell first, then:
 
 Delete each one when it is fixed.
 
-- **The analog half does not close at a 70 um digital split, and the two
-  levers available move the bound to 66.5 um rather than past it.** The DAC
-  block is *inside* the strip's area budget -- 19,112.9 um2 placed against
-  19,894.1 free -- and that is the wrong budget. What binds is **height in
-  the array's y-complement**, and four measured premises put every piece of
-  the DAC and the phase generator there:
+- **Two extractions cannot run at once, and the failure is silent.** Magic
+  writes its `.mag` and `.ext` files into the working directory, which for
+  every LVS and PEX script here is the repository root, and eight of them
+  open with `rm -f ./*.mag ./*.ext` to stop a stale cell winning over the
+  GDS (`array-lvs`, `array-pex`, `comparator-lvs`, `comparator-pex`,
+  `dac-switch-lvs`, `input-switch-lvs`, `phase-gen-lvs`, `top-switch-lvs`).
+  So two concurrent runs delete each other's intermediates and each reads
+  whatever the other left.
+
+  Found by it happening: a batch of parallel extractions failed this way
+  while a `verify-layout` / `drc-array` / `lvs-array` chain was running, and
+  the chain's own result had to be discarded and re-run. Nothing reported a
+  conflict -- an extraction that reads a half-deleted `.ext` produces a
+  netlist, and a netlist is what the next stage expects.
+
+  No tracked file is at risk: the three committed `.mag` files are under
+  `sandbox/inv-example/` and the glob only reaches the root. The cost is
+  silently wrong verification, which is worse.
+
+  The fix is one shared helper that runs Magic with a private scratch
+  directory as its working directory, rather than eight scripts each
+  clearing a shared one -- a per-run directory makes the `rm` unnecessary as
+  well as the collision impossible. Deferred rather than done because it
+  touches every LVS and PEX gate at once and each would want re-running to
+  confirm it still reports what it did; serialise extraction runs until then.
+
+
+- ~~**The committed array folds a code, and every gate it has is green.**~~
+  Fixed -- `FIRST_LANE` = 3, DD-17's third amendment: DNL -0.101 with none
+  folded, better than the array has ever measured, at an unchanged
+  footprint. Kept because the reason no gate caught it is worth more than
+  the defect was.
+  Measured three ways, with the same grader throughout
+  (`studies/block_study.py`, `make blocks`):
 
   ```
-    array 93.640 + input switches 80.320 = 173.960 > 155.76
-        -> x-disjoint, leaving 23.775 um contiguous
-    narrowest DAC row 255.680 > 23.775 + 111.935 = 135.710
-        -> every DAC row overlaps the array in x, so it is y-disjoint
-    255.680 + phase_gen 162.560 = 418.240 > 334.88
-        -> no DAC row sits beside the generator either; they stack
-    => the DAC has 155.76 - 93.640 - 22.890 = 39.230 um
+    pre-#104 routing, same grader     dnl -0.112   folded 0   inl 0.599
+    committed baseline (#97)          dnl -0.268   folded 0   inl 0.643
+    HEAD                              dnl -1.416   folded 1   inl 1.422
   ```
 
-  **Against that, the block as drawn needs 63.260 um** -- 55.600 of
-  guard-ringed rows plus 7.660 of ring-to-ring spacing, best ordering. Over
-  by 24.030.
+  A folded code is not a degradation. It is a converter that skips an
+  output -- DD-17's lost 510 and 511 returning through the routing term,
+  which is the half of that decision with no closed form and the half only
+  an extraction can see.
 
-  **Two levers, measured, and neither is enough alone.** Splitting the block
-  into separately ringed rows recovers area and not height; an independent
-  constructive packer bisected at three keep-outs finds no reshape that
-  closes it at any chunking. Collapsing the logic into one row-pair removes
-  `nl1` and `pl1`: `GATE_GAP` is 3.200 um and the logic overflows
-  `LOGIC_ROW_WIDTH` by a hair at that value, where **2.600** wraps it once
-  (widest row 311.80) and still holds three riser columns against a measured
-  demand of 2.65. Together they take the requirement to **42.720** -- still
-  over by 3.490, so `DIGITAL_HEIGHT` must be **<= 66.510 um** against the
-  59.551 the block as drawn allows. That 6.959 um is what the pair buys.
+  **What did it.** PR #104, titled for the floorplan ledger, also replaced
+  the array's row-bus routing: the old scheme gave each electrical owner its
+  own metal1 track, the new one reserves `ROW_LANES` tracks per row and sets
+  **a branch's lane index to its rank within its own row**. The purpose was
+  area -- 274.170 um of width down to 199.170 -- and it was mutation-checked
+  for routing *sufficiency*: six lanes fails four tests, seven fails one.
+  Nothing graded linearity, so nothing could disagree.
 
-  **The expensive term is `nwell.2a`, and it is the same rule in both axes.**
-  `input_switch_guard.row_gap` is the clearance between one row's ring and
-  the next's: 0.380 for an nfet row, **1.630** for a pfet one, which owes
-  `nwell.2a` plus the well reaching past its ring at each side. Three of the
-  six rows are pfet rows, so three expensive boundaries are unavoidable and
-  **ordering is worth only 2.500 um** -- 5.650 best against 8.150 worst. The
-  same rule is what a hand-packed 12%-narrower version of the block hits in
-  *width*: four `nwell.2a` slivers, with everything else in the metal clean.
+  **The lane count is not the variable**, which is worth knowing before
+  anyone tries tuning it. At B=16, editing the constant in the file: 8 lanes
+  -1.416 folding 1, 9 lanes -1.568 folding 1, 10 lanes -2.112 folding 3, 11
+  lanes -1.571 folding 1. Eleven is the pre-#104 count and reproduces the
+  pre-#104 *load* to 0.6% -- 1712.5 fF against 1722.0 -- while its DNL is
+  nowhere near. Near-identical geometry, completely different linearity: it
+  is the assignment rule and not its size.
 
-  **An earlier reading of this said the band closes with 2.160 um to spare,
-  and the way it was wrong is the reusable part.** It charged
-  `IMPLANT_SPACING`'s 0.38 um at every boundary. That constant is one *term*
-  of `row_gap` and the maximum is what applies -- so a figure read out of the
-  module that happened to be a component of the governing rule was mistaken
-  for the rule. Held now by `tests/test_dac_floorplan.py` and
-  `tests/test_dac_logic_gap.py`, both of which fail if the band ever closes,
-  and the heights use `ring_allowance`'s **reserved** 3.380 um per row
-  against a drawn ring of about 2.640, so the real bound is looser than this.
+  **The mechanism follows from DD-17 and was predicted before it was
+  measured.** A branch's weight is `C_k = 2^k u + p_k` and the array is
+  linear only if `p_k` scales with `2^k`. Ranking lanes within a row makes a
+  branch's trunk length depend on its rank in whatever row it happened to
+  land in, which has nothing to do with its weight, so `p_k / 2^k` varies
+  and that spread is the DNL. DD-17 chose `PLACEMENT_BLOCK` by exactly this
+  argument for the *plates*; the lane assignment is the same quantity one
+  layer up and was never chosen at all.
 
-  **And the free region is an L, whose notch closes it without touching the
-  digital half.** Measured: with the array bottom-left and the input switches
-  bottom-right, the free area is a full-width band 334.88 x 62.120 above the
-  array *plus* a notch 135.710 x 13.320 above the input switches -- 1,807.7
-  um2 of real silicon that nothing in this design is shaped to use, because
-  the narrowest DAC row is 255.680 um and misses the notch's width by 119.970.
+  **Why no gate caught it is the reusable part, and it is the sharpest
+  instance of this file's own rule yet.** `make verify-array` runs
+  format-check, lint, the layout check, the model, DRC on five decks, LVS
+  and PEX -- and grades no linearity. Each of those asks a real question:
+  whether the shapes are legal, whether the netlist matches, what the
+  capacitances are. None of them asks whether the converter still emits
+  every code. **A suite of sound gates can leave the design's actual
+  specification ungated**, and the more rigorous each individual gate looks
+  the less likely anyone is to notice which question is missing.
+  `tests/test_array_linearity.py` is that gate now, with the digest guard
+  below as the thing that makes a cheap gate honest, and the full interleave
+  kept as a labelled control so a grader that stops seeing the failure fails
+  rather than passing.
 
-  It is usable by *pieces*. Row `p1` is 259.85 um long and 5.390 drawn, so cut
-  in two it stacks inside the notch -- 2 x 5.390 + 1.630 = 12.410 against
-  13.320 -- and the whole row leaves the band, taking its height and one of
-  the three expensive pfet boundaries with it. **Five bands, 36.950 um against
-  39.230: closes with 2.280 to spare.** Swept over every row, `p1` is the best
-  and `n0`/`n1` also close, by 0.440; the two tall logic rows do not fit the
-  notch twice and change nothing.
+  **And the committed artifact could not have told anyone.** It read
+  `folded 0` throughout, because it was measured at #97 and the routing
+  changed at #104 with the table untouched -- so the gate above, reading the
+  table, *passed* while the array folded. `block_baseline.txt` now carries a
+  digest of every source that decides the drawn array and a test recomputes
+  it, which is the committed-artifact rule this file already states applied
+  to a second artifact: a number expensive to measure has to say what it was
+  measured from, or it becomes a memory of a layout that no longer exists.
 
-  **A bigger lever sits beside it and is untested: the rings need not be
-  rectangles.** `rings.draw` takes one bounding box and draws four rectangles,
-  so every row pays `2 * ring_allowance` = 3.380 um of its own. Nothing in the
-  process requires that shape -- `nwell.4`, `LU.2`/`LU.3` and the implant
-  rules are satisfied by any rectilinear closed loop -- and two stacked
-  same-flavour rows under one ring would pay it once: `n0 + n1` at 6.60 um
-  against 9.98. At three pairs that is about 10 um, several times the notch.
-  `input_switch_guard` gives a reason for one ring per row -- "a group ring
-  ... leaves a mid-row device 50 um from the nearest tap against LU.2" -- and
-  that reason does not obviously transfer to rows stacked rather than spread,
-  where the shared ring's long edges run within about 1.6 um of every device.
-  It is a measurement nobody has taken, not a rule.
+  **What it turned out to be is one lane index**, and the full account is
+  in DD-17's third amendment. The row's eight lanes reach past the bottom
+  plate's shielding, so the outer ones couple to the top plate and the
+  inner ones do not; packing from lane 0 put the light branches outside and
+  the MSB under cover. Starting the block of ranks at lane 3 fixes it
+  outright. No revert, no rewrite, and the area #104 bought is kept.
 
-  **What is open is which way to spend it, and it is Joseph's call.** The L
-  closes it with no change to the digital half, so the options below are no
-  longer forced. Either
-  the digital half comes down to 66.5 um -- it hardened at 80 with ~50 um of
-  tile height in reserve, so this is not obviously dear -- or DAC rows go
-  under the array, where 98.7% of the silicon is FEOL-free (239 um2 of union,
-  the guard ring) against the DAC's 9,575.7 um2 of need, and the contention
-  is met3 at 33% occupancy. Whether that is what DD-13 forbids is a reading
-  of DD-13 and not a measurement.
+
+- ~~**The analog half does not close at a 70 um digital split.**~~ Closed, and
+  not by any of the levers this finding weighed. Kept because what it got
+  wrong about its own subject is worth more than the arithmetic was.
+
+  **It closes at the declared split, with 2.285 um of height to spare.** A
+  corner-point search over all 46,080 arrangements of the six drawn blocks --
+  every permutation, each with and without a quarter turn -- places them
+  legally at 70, 65 and 61 um, and fails at 75 and 80. Corner-point placement
+  is exact for rectangle packing, since any packing slides down and left until
+  it touches, so this is a search space rather than a heuristic.
+
+  ```
+    cap_array        (  0.000,   0.000)   199.170 x  93.640
+    dac_switches     (  0.000,  93.855)   281.565 x  59.835
+    input_switches   (199.385,   0.000)   135.495 x  62.940
+    phase_gen        (199.385,  63.155)   103.160 x  22.890
+    comparator       (302.760,  63.155)    25.770 x  33.595
+    top_switch       (328.745,  63.155)     3.440 x  11.380
+  ```
+
+  **What closed it was three blocks getting smaller, and the finding's levers
+  were all about packing them as they were.** It priced split rings, a
+  collapsed logic row-pair, the L-notch, row cuts and rectilinear rings -- and
+  the answer was that two of the three blocks were wider than they needed to
+  be for reasons nobody had looked at, and the third had never been measured
+  on the axis that bound:
+
+  ```
+    input switches   111.935 x 80.320  ->  135.495 x 62.940
+    DAC switches     319.070 x 59.835  ->  281.565 x 59.835
+    phase generator  162.560 x 22.890  ->  103.160 x 22.890
+  ```
+
+  Each is a claim nobody needed. The input switches' rows were capped at
+  `ROW_WIDTH` 120 while their column is 135.710 wide. The DAC's
+  `phase_gen_place.gate_of` is `name[1:-1]`, so `Xgn0n0` and `Xgn0p0` became
+  two separate gates with one row empty in each -- the NORs the placer is
+  built around were never aligned, and merging them took 37.5 um off the
+  width. The generator's `join_on_lanes` gave all 112 pads a full-height
+  metal3 column where its own docstring says one per (net, gate), 64.
+
+  **The axis that bound was one nobody had measured.** Everything written here
+  -- the finding, the cost model, every lever -- was about *height*, and
+  treated the band above the comparator as though its width were the strip's.
+  It is 309.110 um, because the comparator sits in the same band, and the DAC
+  at 319.070 missed by 9.960 in a dimension no lever in this document touches.
+  That is the free-rectangle error for the fourth time, and the first time it
+  was the *width* half of it.
+
+  **And the whole thing came down to 0.165 um at the end.** With the three new
+  sizes the strip closes only if the array and the input switches may sit
+  0.215 um apart; at 0.38, the figure that applies between two p-ringed cells,
+  nothing closes at any height. That is measured, not reasoned: the two blocks
+  abutted at 0.215 are clean on Magic and all four KLayout decks, and a 1.5 um
+  **overlap** of the same pair fires 617 FEOL and 429 BEOL errors and fails
+  Magic.
+
+  That control was needed twice. The first version of it merged the blocks
+  with gdspy, referencing cells read into two other libraries -- the
+  references are written out, the cells are not -- so the merged file held
+  **zero shapes**, and six DRC runs including a 1.5 um overlap all came back
+  clean on nothing. The tell was free and unread: the written bounding box was
+  negative. Third instrument to fail that way in one session, all three the
+  same way -- the quantity swept had no path to the quantity reported.
+
+  **Area and packing are now kept apart on purpose.** By area the blocks fit
+  even the 80 um split the digital half hardened at, with 1,520 um2 to spare,
+  and they do not pack there: the packing wants 14.5 um more height than the
+  area does. An area figure that fits is exactly when that distinction is
+  cheapest to lose, and this project has lost it three times.
+
+  **What is still open is the placement above being first fit.** Nothing in
+  the search weighs signal flow, and the DAC and the input switches drive the
+  *same ten nets* -- the array's bottom plates, one owning them while sampling
+  and the other while converting -- while sitting on opposite sides of the
+  array, so those nets cross two faces of it. Choosing the arrangement for
+  that, rather than for whatever the search found first, is the live question,
+  and it may cost some of the 2.285 um just won.
 
 - **Sampling error with the designed block is offset + gain.** Settled
   first-trial error, TG input switches: -0.90 LSB at 0.05 V to -0.45 at
@@ -2681,14 +2928,53 @@ Delete each one when it is fixed.
   42 via3 cuts to bring 20 mA down off met4, at 0.48 mA a cut, which is the
   usual way a compliant width still fails.
 
-  What is open is only the drawing: three stripes at the minimum or one at
-  2.94 um, where they sit, and whether the analog half wants its own pair --
-  M9's, with the numbers now in hand rather than to be derived under
-  deadline. The laws are `model/pdn.py`, their four feed factors checked
+  The laws are `model/pdn.py`, their four feed factors checked
   against a solved ladder rather than asserted, and the process figures are
   read by `sky130.conductor()` from the LEF, whose unit is established rather
   than assumed: it says `RPERSQ 0.056` where Magic says `resist
   (allm4)/metal4 56`, and the two agree across all three corners.
+
+  **Where they sit is decided now, and asking that question found a blocker
+  this finding had not reached.** The stripes run *through* the analog strip,
+  because the platform's script paints them from y 5 to 220.76 over a tile
+  225.76 tall -- and the strip had **no met4 corridor at all** at the 2.0 um
+  that script draws, in any candidate placement. A stripe painted over
+  existing met4 merges with it into one legal polygon, a short to a supply,
+  and all five decks call that clean. So this finding was pricing the width
+  of a wire that could not have been drawn.
+
+  Opened at x 190.80 .. 198.14, which holds both stripes at 2.94 um, by
+  cutting the DAC's met4 lanes and carrying them underneath
+  (`layout/stripe_lanes.py`; stripes at x 191.0 and 195.0). Unchanged block
+  size, DRC clean on five decks, LVS matching uniquely, +0.23% on the DAC's
+  parasitics. `make tile-stripes` measures it and
+  `tests/test_stripe_lane.py` gates it.
+
+  **Three readings that were wrong, and all three were of the same kind --
+  a figure correct for the layer it came from and wrong for the one it was
+  read into**, which is this file's most repeated error shape:
+
+  * `POWER_STRIPES { VDPWR 1um  VGND 4um }` is net name and **x position**.
+    The width is a separate `POWER_STRIPE_WIDTH`, set to 2um. Read as a
+    width, 1 um says a lane narrower than the stripe the platform paints;
+    read as fixed positions, it sends a project to clear the tile's left
+    edge, where this one has both the array and the DAC. The positions are
+    the project's to choose and the comment says so.
+  * The specification's inset is 10 um; the script hard-codes **5**. Every
+    corridor measured against the bound was optimistic at both ends.
+  * The array's met4 was read as a 182 x 82 um **plane** and is a **comb** --
+    a spine plus one bar per row, about 12% of that box, stopping at x 189.97
+    inside a block 199.170 wide. So the expensive option this created, a slot
+    through the top plate with a supply over the array against DD-13, was
+    never necessary: the window was already free. Measured anyway, for the
+    record -- a slot costs DNL -0.129 against -0.101 and folds nothing, and
+    its real price is 3.62 fF of supply coupling onto the floating node that
+    no linearity gate would see. The lane costs 0.00 fF by the same
+    extraction, which is what makes that zero a measurement.
+
+  What is still open is whether the analog half wants its own pair, and how
+  the digital macro's straps join these two -- its own are at x about 22 and
+  175, so its grid needs re-pitching or bridging. M9's.
 
 - **The clock the board is asked for is undecided**, and `info.yaml` carries
   the platform's zero placeholder until it is. The settling law fixes how

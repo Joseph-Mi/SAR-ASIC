@@ -23,6 +23,7 @@ unallocated block read as a satisfied one.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 import template
@@ -75,25 +76,36 @@ class Block:
 #: therefore understates the half, and understates it unevenly.
 BLOCKS: tuple[Block, ...] = (
     Block("cap_array", (199.170, 93.640), "build/layout/cap_array.gds bounding box"),
-    Block("input_switches", (111.935, 80.320), "build/layout/input_switches.gds bounding box"),
-    Block("phase_gen", (162.560, 22.890), "build/layout/phase_gen.gds bounding box"),
+    Block("input_switches", (135.495, 62.940), "build/layout/input_switches.gds bounding box"),
+    Block("phase_gen", (112.900, 23.520), "build/layout/phase_gen.gds bounding box"),
     Block("comparator", (25.770, 33.595), "build/layout/strongarm.gds bounding box"),
     Block("top_switch", (3.440, 11.380), "build/layout/top_switch.gds bounding box"),
-    # `drawn` stays None because the measured box does not fit what it would
-    # be budgeted against: the written GDS bounds 315.175 x 63.785 um, which
-    # is 20,103.4 um2 against the 19,894.1 um2 the strip has left, or 1.01x.
-    # DAC_ESTIMATE_UM2 below is a density extrapolation whose upper bound
-    # (16,717.7 um2) that placement exceeds. Recording the box as a footprint
-    # would assert a fit the strip does not have, so the figure is carried
-    # here and the budget decision is left open.
+    # Routed, DRC clean on all five decks, LVS clean at 205 devices and 117
+    # nets matching uniquely, and extracted.
     #
-    # It is the bounding box of the written GDS and not the generator's own
-    # reported extent, which is the substitution that leaves a ledger line
-    # reading generator output and going stale.
+    # `drawn` was held at None on the grounds that recording the box would
+    # assert a fit the strip does not have. The concern is right and the
+    # remedy inverted it: a row kept out of the total makes `utilisation()`
+    # under-report, which is the absent-against-zero confusion this ledger
+    # exists to prevent. What asserts the fit is the gate, so the gate is
+    # where it is denied -- `tests/test_floorplan_budget.py` now measures
+    # 100.9% and fails if the half ever closes without someone saying which
+    # block shrank.
+    #
+    # Leaving it None also left the figure unchecked, because the test that
+    # reads a footprint back out of the GDS skips a row without one. It had
+    # gone stale at 315.175 um against a block that measures 319.070.
+    #
+    # 63.785 until the pfet switch rows were put under one guard ring: the
+    # allowance a shared pair stops paying twice, less the 1.060 um their
+    # rails still need between them, is 3.950 um off the height. The nfet
+    # pair could share too and does not -- the gap a ring gives back is also
+    # a metal4 routing channel, and sharing both takes the ladder's three
+    # channels from 6, 6, 8 tracks to 2, 6, 2 where 13 nets want one.
     Block(
         "dac_switches",
-        None,
-        "build/layout/dac_switches.gds bounding box, 315.175 x 63.785 um",
+        (281.565, 59.835),
+        "build/layout/dac_switches.gds bounding box; make dac-switch-layout",
     ),
 )
 
@@ -116,7 +128,14 @@ BLOCKS: tuple[Block, ...] = (
 #: this quantity. An estimate built by borrowing one describes the lender. So
 #: the honest reading is "somewhere in here, and nothing says it fits until
 #: it is drawn" -- not the midpoint, and not the lower figure.
-DAC_ESTIMATE_UM2: tuple[float, float] = (10698.788, 16717.682)
+#:
+#: It moved from (10698.788, 16717.682) when the input switches were rebuilt
+#: at a wider row -- 111.935 x 80.320 becoming 135.495 x 62.940, which is 462
+#: um2 less drawn area for the same devices, so the density it lends fell with
+#: it. That the estimate for one block moves when a *different* block is
+#: redrawn is the clearest statement of why it is a borrowed figure and not a
+#: measurement.
+DAC_ESTIMATE_UM2: tuple[float, float] = (10147.886, 15856.856)
 
 
 def strip_area() -> float:
@@ -152,3 +171,81 @@ def strip_area_at(digital_height: float) -> float:
         raise ValueError(f"a {digital_height} um digital half does not divide a {height} um die")
     width, _ = template.die_area()
     return width * (height - digital_height)
+
+
+#: Where each drawn block sits in the analog strip: lower-left of the turned
+#: block, and its orientation, so a coordinate means the same thing at any
+#: orientation.
+#:
+#: This lives here rather than in `scripts/tile-draft.py` because it is a
+#: *result* that more than one thing has to agree with, and a script is not
+#: importable. It was stated once in the script and the figure's own packer
+#: was asserted against the strip instead -- a shelf packer, which cannot
+#: find this arrangement and said the blocks did not fit when they do.
+#:
+#: Produced by a corner-point search over all 46,080 arrangements of the six
+#: blocks, every permutation with and without a quarter turn. Corner-point
+#: placement is exact for rectangle packing, since any packing slides down
+#: and left until it touches, so that is a search space and not a heuristic.
+#: Measured output: do not nudge a coordinate by hand.
+PLACEMENT: dict[str, tuple[float, float, str]] = {
+    # Chosen for wirelength over every crossing net **including the sixteen
+    # that cross to the digital macro**, which the first search left out
+    # entirely -- and that omission is what matters here. Weighed on the
+    # analog nets alone, the best arrangement puts the DAC switches at the
+    # bottom of the strip, some 126 um from the half that drives them, with
+    # the array between: DD-13 forbids routing over the array, so `dac_b` --
+    # ten of the sixteen -- would have had to go round it. Weighed with the
+    # macro, the DAC sits against the strip's top edge, 1.9 um from the pins
+    # that feed it, and the half-perimeter wirelength falls from 6850.7 to
+    # 5503.8 um at the same height and the same width.
+    #
+    # The corner-point search cannot reach this arrangement, which is worth
+    # knowing before trusting it again: it places each block at the lowest
+    # free corner, so a block can only sit high if everything else is placed
+    # below it first, and "DAC on top" is outside the class it enumerates.
+    # Exact for the packing it explores is not exact for the problem.
+    #
+    # Clearances are per-pair and measured. The array-to-input-switches
+    # 0.215 is a measured figure and is the gap, not a floor to raise: forced
+    # to the 0.380 implant rule the strip does not close at all, which the
+    # search twice reported as "nothing fits".
+    "cap_array": (0.0, 0.0, "R0"),
+    "input_switches": (199.385, 0.0, "R0"),  # 0.215; measured clean abutted
+    "phase_gen": (199.845, 64.315, "R0"),  # clears the array by 0.380 in x
+    "dac_switches": (0.0, 94.020, "R0"),  # top edge 1.9 um from the macro
+    "comparator": (281.945, 94.020, "R0"),
+    "top_switch": (308.095, 94.020, "R0"),
+}
+
+
+def gds_stem(block: Block) -> str:
+    """The file a block's footprint was measured from, from its own `source`.
+
+    The ledger calls the comparator `comparator` and its layout lives in
+    `strongarm.gds`, so a placement keyed by one and a file named by the
+    other is two names for one block -- which is how the witness test first
+    failed with `KeyError: 'comparator'`. The ledger already records the
+    path it measured, so the stem is read from there rather than mapped in a
+    second table that can disagree.
+    """
+    match = re.search(r"([\w.]+)\.gds", block.source or "")
+    if not match:
+        raise ValueError(f"{block.name} has no .gds in its source: {block.source!r}")
+    return match.group(1)
+
+
+def placed() -> list[tuple[str, float, float, float, float]]:
+    """Each drawn block as (name, x0, y0, x1, y1) in strip coordinates.
+
+    A quarter turn swaps the footprint, which is why this is derived rather
+    than written down a second time.
+    """
+    out = []
+    for block in drawn():
+        x, y, orientation = PLACEMENT[block.name]
+        w, h = block.drawn
+        if orientation in ("R90", "R270"):
+            w, h = h, w
+        out.append((block.name, x, y, x + w, y + h))
+    return out

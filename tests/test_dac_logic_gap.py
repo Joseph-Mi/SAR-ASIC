@@ -37,11 +37,24 @@ needs_pdk = pytest.mark.skipif(
     reason="the measured cell sizes come from a Magic run",
 )
 
-#: The value `phase_gen_place.GATE_GAP` has, and the value at which the DAC's
-#: logic wraps into one row-pair. Kept apart because the second is this
-#: block's and the first is shared with a block that is drawn and extracted.
+#: The value `phase_gen_place.GATE_GAP` has, and the value this file was
+#: written to argue for. Kept apart because the second is this block's and the
+#: first is shared with a block that is drawn and extracted.
+#:
+#: **The lever has been spent, and not by narrowing the gap.** The saving this
+#: file exists to describe -- one logic row-pair instead of two, 18.530 um of
+#: block height -- arrived from `column_of` instead: each NOR's two halves now
+#: share a column, where `gate_of`'s `name[1:-1]` made `Xgn0n0` and `Xgn0p0`
+#: two separate gates with one row empty in each. So the column count roughly
+#: halved and the wrap came down at the gap it already had.
+#:
+#: What that leaves is headroom rather than a saving to take: the wrap
+#: threshold moved from 3.800 to between 3.800 and 4.400, so today's 3.200 has
+#: a whole gap step of margin where it used to sit one boundary from
+#: overflowing. `WAS_ONE_PAIR` is kept as what the lever was worth before
+#: something else delivered it.
 TODAY = 3.200
-ONE_PAIR = 2.600
+WAS_ONE_PAIR = 2.600
 
 
 def _parts():
@@ -68,53 +81,79 @@ def _parts():
 
 
 def _wraps_at(gap: float) -> tuple[int, float]:
-    """Rows the gate order wraps into at `gap`, and the widest one."""
+    """Row-pairs the logic wraps into at `gap`, and the widest row, from the
+    **real placer** rather than a re-derivation of it.
+
+    This was hand-derived, because `dac_switch_place.wrap` takes its gap from
+    the module constant and could not be asked about another value. The
+    workaround needed a control -- that the derivation agreed with `wrap` at
+    the default -- and when `measured_widths` gained the key that decides
+    which devices share a column, the control earned its keep: with the key
+    the placer actually uses, the derivation returns **1** row-pair where
+    `wrap` returns 2.
+
+    Rather than tune it back into agreement, it is gone. Patching the
+    constant and calling the real function answers the same question with
+    nothing left to drift, which is what `test_dac_floorplan.py` had been
+    doing for the same constant all along.
+    """
     import dac_switch_place
     import phase_gen_place
 
     found, sizes = _parts()
-    body = dac_switch_place.logic_lines(found)
-    widths = phase_gen_place.measured_widths(body, sizes, gap=gap)
-    order = dac_switch_place.slice_order(widths)
-    rows, used, widest = 1, 0.0, 0.0
-    for gate in order:
-        if used + widths[gate] > dac_switch_place.LOGIC_ROW_WIDTH:
-            widest, rows, used = max(widest, used), rows + 1, 0.0
-        used += widths[gate]
-    return rows, max(widest, used)
+    original = phase_gen_place.GATE_GAP
+    try:
+        phase_gen_place.GATE_GAP = gap
+        placed, baseline = dac_switch_place.place(found, sizes)
+    finally:
+        phase_gen_place.GATE_GAP = original
 
-
-@needs_pdk
-def test_the_hand_wrap_agrees_with_the_real_one_at_the_gap_it_uses():
-    """The control. Without it the rows below are arithmetic about itself."""
-    import dac_switch_place
-    import phase_gen_place
-
-    assert phase_gen_place.GATE_GAP == pytest.approx(TODAY, abs=1e-9)
-    found, sizes = _parts()
-    body = dac_switch_place.logic_lines(found)
-    order = dac_switch_place.slice_order(phase_gen_place.measured_widths(body, sizes))
-    real = len(dac_switch_place.wrap(body, order, sizes))
-    assert _wraps_at(TODAY)[0] == real, (
-        f"the re-derivation gives {_wraps_at(TODAY)[0]} rows where "
-        f"dac_switch_place.wrap gives {real}, so it is not modelling wrap"
+    rows = [row for row in baseline if row.startswith(("nl", "pl"))]
+    widest = max(
+        (max((x + w for x, _y, w, _h in placed.get(row, [])), default=0.0) for row in rows),
+        default=0.0,
     )
+    return len(rows) // 2, widest
 
 
 @needs_pdk
-def test_the_logic_is_one_boundary_from_fitting_in_a_single_row_pair():
+def test_the_narrower_gap_is_no_longer_worth_anything():
+    """What the 0.600 um was for, and why nothing needs it now.
+
+    This file's claim was that the logic sat one gate boundary from fitting
+    in one row-pair rather than two, and that 3.200 -> 2.600 was what bought
+    it. Both halves were true when measured. The saving has since arrived by
+    another route -- each NOR's halves sharing a column -- so the gap buys
+    nothing, and the right thing to assert is that the two values now agree
+    rather than to relax the figure until they do.
+
+    Kept rather than deleted because the gap is shared with the phase
+    generator, which is drawn and extracted: if anything widens it, the
+    headroom this records is what says how much there is to give.
+    """
     today_rows, today_widest = _wraps_at(TODAY)
-    pair_rows, pair_widest = _wraps_at(ONE_PAIR)
-    assert today_rows == 2, f"the logic wraps into {today_rows} pairs at {TODAY}"
-    assert pair_rows == 1, (
-        f"the logic still wraps into {pair_rows} pairs at {ONE_PAIR} um, so the "
-        "0.600 um this decision rests on no longer collapses the block"
+    narrow_rows, _narrow_widest = _wraps_at(WAS_ONE_PAIR)
+
+    assert today_rows == narrow_rows == 2, (
+        f"the gap changes the wrap again: {today_rows} pairs at {TODAY} against "
+        f"{narrow_rows} at {WAS_ONE_PAIR}. If the narrower value buys a row-pair "
+        "once more, this file's lever is live and the reason it was spent has "
+        "been undone"
     )
-    # And it is close, which is the point: a knife edge, not a comfortable win.
+
     import dac_switch_place
 
     assert today_widest <= dac_switch_place.LOGIC_ROW_WIDTH
-    assert pair_widest <= dac_switch_place.LOGIC_ROW_WIDTH
+
+    # The headroom, which is what replaced the saving. Both bounds matter: the
+    # lower says today's value is not on a knife edge, the upper that the
+    # instrument can still see the lever at all.
+    assert _wraps_at(3.800)[0] == 2
+    assert _wraps_at(4.400)[0] == 3, (
+        "a wider gap no longer costs a row-pair anywhere in the sweep, so this "
+        "test cannot tell headroom from an instrument that has stopped reading "
+        "the gap"
+    )
 
 
 @needs_pdk
@@ -127,8 +166,8 @@ def test_the_narrower_gap_still_holds_more_than_one_riser_column():
         usable = gap - 2 * input_switch_route.RISER_REACH - sky130.METAL3_SPACING
         return int(usable / input_switch_route.RISER_PITCH) + 1
 
-    assert columns(ONE_PAIR) >= 3, (
-        f"a {ONE_PAIR} um gap holds {columns(ONE_PAIR)} riser columns, which is "
+    assert columns(WAS_ONE_PAIR) >= 3, (
+        f"a {WAS_ONE_PAIR} um gap holds {columns(WAS_ONE_PAIR)} riser columns, which is "
         "fewer than the three the measured demand of 2.65 per gap needs"
     )
     # The control: a gap that is genuinely too narrow must report so.

@@ -94,7 +94,10 @@ def main() -> int:
     rows_hi = comparator_guard.row_extent(
         report["arranged"], report["placed"], report["sizes"], "p"
     )[3]
-    plan = comparator_route.trunk_plan(vias, nets, report["arranged"], (rows_lo, rows_hi), channel)
+    signal_ports = tuple(t for t in strongarm.TERMINALS if t not in ("vdd", "vss"))
+    plan = comparator_route.trunk_plan(
+        vias, nets, report["arranged"], (rows_lo, rows_hi), channel, signal_ports
+    )
     columns = comparator_route.assign_columns(plan, vias, nets)
     clashes = comparator_route.stub_conflicts(columns)
     if clashes:
@@ -106,9 +109,7 @@ def main() -> int:
                 f" gap {clash['gap']}, y overlap {clash['y_overlap']}"
             )
         raise SystemExit(f"{len(clashes)} stub conflicts")
-    signal_ports = tuple(t for t in strongarm.TERMINALS if t not in ("vdd", "vss"))
     laid, trunks = comparator_route.route_trunks(top, plan, columns)
-    comparator_route.label_block_ports(top, trunks, signal_ports)
     print(f"  channel {channel[0]:.2f}..{channel[1]:.2f} um ({channel[1] - channel[0]:.2f} wide)")
     print(
         f"  access vias {len(vias)}, pads grown to m1.6 {grown}, "
@@ -161,6 +162,10 @@ def main() -> int:
         f"  band {plan['width']:.2f} x {plan['height']:.2f} um at "
         f"({origin[0]:.2f}, {origin[1]:.2f}), {len(joined)} met4 straps, {ties} bottom-plate ties"
     )
+
+    # Last, so the edges a port may be fanned out to are the finished block's.
+    at = comparator_route.fan_channel_ports(top, trunks, signal_ports, channel)
+    comparator_route.label_block_ports(top, trunks, signal_ports, at)
 
     library.write_gds(str(comparator_layout.OUT))
     (lo, hi) = top.get_bounding_box()

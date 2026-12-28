@@ -1,0 +1,525 @@
+"""Every net of the analog tile that has to be routed between blocks.
+
+Contract: nothing here lists a net. Each drawn block's wiring is its own
+terminal list from `analog` (the comparator's through `COMPARATOR_NETS`), the
+tile's boundary is `interface.PORTS`, and the crossing nets are what more than
+one of those reaches. `tests/test_crossing_nets.py` netlists
+`xschem/sar_analog.sch` and holds the wiring to it instance by instance, so a
+block added to the sheet and not here fails.
+
+It sits in `sim/` and not `layout/` because it is derived from `analog`, which
+`layout/` may not import.
+
+Port positions are read from each block's own GDS and are relative to that
+block's bounding box, so they do not move when the tile's placement does.
+"""
+
+from __future__ import annotations
+
+import pathlib
+from dataclasses import dataclass
+
+import analog
+import pins
+import sky130
+import strongarm
+from interface import ANALOG_ONLY, N_BITS, TO_ANALOG, TO_DIGITAL
+
+#: The two parties to a net that are not blocks of the tile's sheet.
+DIGITAL = "digital"
+PAD = "pad"
+
+#: What the netlist has and no sheet, symbol or GDS does.
+MUX = "forced_input_mux"
+
+SUPPLY, SIGNAL, PIN = "supply", "signal", "pin"
+
+#: Each drawn block, by the stem of its GDS, against its instance on the sheet.
+INSTANCES = {
+    "cap_array": analog.ARRAY,
+    "strongarm": analog.COMPARATOR,
+    "phase_gen": analog.GENERATOR,
+    "top_switch": analog.TOP_SWITCH,
+    "input_switches": analog.INPUT_SWITCHES,
+    "dac_switches": analog.DAC_SWITCHES,
+}
+
+
+#: Blocks that are drawn but are not yet instances on the tile's sheet.
+#:
+#: `INSTANCES` is the sheet's, so a block cannot join it before an instance
+#: of it exists there -- and the forced-input glue has a verified netlist, a
+#: layout and no sheet. Keeping it out of `INSTANCES` is what stops
+#: `test_every_block_on_the_sheet_is_wired_as_declared` from asserting a
+#: drawing that does not exist; putting it here is what lets the tile router
+#: read its ports the same way it reads every other block's. Each terminal
+#: of the glue is named after the tile net it carries, so the wiring is the
+#: identity and there is no table to disagree with.
+UNSHEETED: dict[str, object] = {"glue": analog.force_glue_terminals}
+
+
+def terminals(block: str, n_bits: int = N_BITS) -> dict[str, str]:
+    """`{terminal: tile net}` for any drawn block, on the sheet or not."""
+    found = wiring(n_bits)
+    if block in found:
+        return found[block]
+    if block in UNSHEETED:
+        return {t: t for t in UNSHEETED[block]()}
+    raise KeyError(f"{block} is neither on the sheet nor drawn ahead of it")
+
+
+def wiring(n_bits: int = N_BITS) -> dict[str, dict[str, str]]:
+    """`{block: {its terminal: the tile net}}`, in instance order.
+
+    The comparator is wired through a table, as are the two blocks the
+    forced-input mode reaches; every other terminal is named after its net.
+    """
+    named = {
+        "cap_array": analog.array_terminals(n_bits),
+        "phase_gen": analog.generator_terminals(),
+        "top_switch": analog.top_switch_terminals(),
+    }
+    found = {block: {t: t for t in terminals} for block, terminals in named.items()}
+    found["strongarm"] = {t: analog.COMPARATOR_NETS[t] for t in strongarm.TERMINALS}
+    found["input_switches"] = analog.input_switch_nets(n_bits)
+    found["dac_switches"] = analog.dac_switch_nets(n_bits)
+    return {block: found[block] for block in INSTANCES}
+
+
+def mux_nets() -> set[str]:
+    """What the forced-input gates touch: their own boundary, less supplies.
+
+    They are devices in the netlist and on no sheet and in no GDS.
+    """
+    return set(analog.force_glue_terminals()) - {"vdd", "vss"}
+
+
+def boundary() -> dict[str, str]:
+    """`{net: party}` for the tile's own ports, the bus split into bits.
+
+    The supplies have no party: the platform paints stripes for them.
+    """
+    found = {}
+    for port in TO_ANALOG + TO_DIGITAL:
+        names = [port.name] if port.width == 1 else [f"{port.name}[{k}]" for k in range(port.width)]
+        found.update(dict.fromkeys(names, DIGITAL))
+    found.update({port.name: PAD for port in ANALOG_ONLY if port.direction == "in"})
+    return found
+
+
+def kind(net: str) -> str:
+    for port in ANALOG_ONLY:
+        if port.name == net:
+            return SUPPLY if port.direction == "inout" else PIN
+    return SIGNAL
+
+
+def analog_pin(net: str) -> int | None:
+    """The `ua` index of a pin net, provisional as `pins.UA` says."""
+    return pins.UA.index(net) if net in pins.UA else None
+
+
+@dataclass(frozen=True)
+class Net:
+    name: str
+    kind: str
+    #: `(block, terminal)` on drawn blocks.
+    terminals: tuple[tuple[str, str], ...]
+    #: Parties with no drawn terminal: the digital half, a pad, the mux.
+    elsewhere: tuple[str, ...]
+
+    @property
+    def blocks(self) -> tuple[str, ...]:
+        return tuple(block for block, _ in self.terminals)
+
+
+def crossing_nets() -> dict[str, Net]:
+    """Every net with more than one party on it."""
+    drawn: dict[str, list[tuple[str, str]]] = {}
+    for block, terminals in wiring().items():
+        for terminal, net in terminals.items():
+            drawn.setdefault(net, []).append((block, terminal))
+    other: dict[str, list[str]] = {net: [party] for net, party in boundary().items()}
+    for net in mux_nets():
+        other.setdefault(net, []).append(MUX)
+    return {
+        net: Net(net, kind(net), tuple(drawn.get(net, ())), tuple(other.get(net, ())))
+        for net in sorted(set(drawn) | set(other))
+        if len(drawn.get(net, ())) + len(other.get(net, ())) > 1
+    }
+
+
+# --- geometry ---------------------------------------------------------------
+
+#: Metal layers a port can be on or leave by: drawing, label, width, spacing.
+METALS = {
+    name: (
+        getattr(sky130, f"{long}_GDS"),
+        getattr(sky130, f"{long}_LABEL_GDS"),
+        getattr(sky130, f"{long}_WIDTH_MIN"),
+        getattr(sky130, f"{long}_SPACING"),
+    )
+    for name, long in (
+        ("met1", "METAL1"),
+        ("met2", "METAL2"),
+        ("met3", "METAL3"),
+        ("met4", "METAL4"),
+    )
+}
+
+# The order the metals stack in, which is the order a via stack climbs.
+LADDER = tuple(METALS)
+
+# Half the side of a via landing pad. A port that leaves on a layer it has no
+# metal on needs one here, and it has to be clear of other nets on every layer
+# the stack passes through. Taken as the largest cut plus its largest
+# enclosure, so the figure is never optimistic for the cut actually used.
+PAD_HALF = max(
+    sky130.VIA1_SIDE / 2 + sky130.VIA1_METAL2_ENCLOSURE,
+    sky130.VIA2_SIDE / 2 + sky130.VIA2_METAL3_ENCLOSURE,
+    sky130.VIA3_SIDE / 2 + sky130.VIA3_METAL4_ENCLOSURE,
+)
+VIAS = (("met1", "VIA1", "met2"), ("met2", "VIA2", "met3"), ("met3", "VIA3", "met4"))
+FACES = ("left", "right", "bottom", "top")
+
+
+@dataclass(frozen=True)
+class Port:
+    block: str
+    terminal: str
+    net: str
+    layer: str
+    #: From the lower-left corner of the block's bounding box, micrometres.
+    x: float
+    y: float
+    size: tuple[float, float]
+    #: Distance from the label point to each face.
+    to_face: dict[str, float]
+    #: `{face: layers}` on which a straight minimum-width wire runs from the
+    #: net's own metal to that face clear of every other shape in the block.
+    escapes: dict[str, tuple[str, ...]]
+    #: The port's OWN metal on its own layer, as block-relative rectangles.
+    #:
+    #: A port is a shape, not a point. Several here are long rails -- `b9` on
+    #: the DAC switches is a 172 um met4 bar, `vref` is 276 um of met2 -- and
+    #: a route may legally join one anywhere along its length. Measured over
+    #: all 74 ports, the median spans 10 grid cells and the largest 59,696,
+    #: while a router that lands on the label alone offers 9 wherever it is.
+    #: That costs twice: nets fail for want of access that exists microns
+    #: away, and the ones that succeed detour to an arbitrary point instead
+    #: of the nearest one.
+    reach: tuple[tuple[float, float, float, float], ...] = ()
+
+    @property
+    def face(self) -> str:
+        return min(self.to_face, key=self.to_face.get)
+
+
+def _holds(rect, x: float, y: float) -> bool:
+    """Does this rectangle contain the point, within a grid step?"""
+    x0, y0, x1, y1 = rect
+    e = 0.005
+    return x0 - e <= x <= x1 + e and y0 - e <= y <= y1 + e
+
+
+def _clear(own, others, box, face: str, width: float, spacing: float) -> bool:
+    """Is there a straight wire from any shape of `own` to `face`?
+
+    Same-layer spacing only: MiM keep-away, via landing and DD-13's ban on
+    routing over the array are not judged here.
+
+    `own` and `others` are rectangles `(x0, y0, x1, y1)`. Each face is turned
+    into "left" so one interval subtraction serves all four.
+    """
+
+    def turn(r):
+        x0, y0, x1, y1 = r
+        if face == "left":
+            return x0, y0, x1, y1
+        if face == "right":
+            return -x1, y0, -x0, y1
+        if face == "bottom":
+            return y0, x0, y1, x1
+        return -y1, x0, -y0, x1
+
+    edge = turn(box)[0]
+    reach = spacing + width / 2
+    blockers = [turn(r) for r in others]
+    for x0, y0, _, y1 in (turn(r) for r in own):
+        # Centrelines the wire may take while staying on this shape.
+        lo, hi = y0 + width / 2, y1 - width / 2
+        if lo > hi:
+            lo = hi = (y0 + y1) / 2
+        spans = sorted(
+            (by0 - reach, by1 + reach)
+            for bx0, by0, bx1, by1 in blockers
+            if bx0 < x0 and bx1 > edge and by1 + reach > lo and by0 - reach < hi
+        )
+        at = lo
+        for start, stop in spans:
+            if start >= at:
+                break
+            at = max(at, stop)
+        if at <= hi:
+            return True
+    return False
+
+
+def ports(block: str, path: pathlib.Path) -> list[Port]:
+    """One block's ports, from its labels and the metal under them."""
+    import klayout.db as db
+
+    layout = db.Layout()
+    layout.read(str(path))
+    top, dbu = layout.top_cell(), layout.dbu
+    extractor = db.LayoutToNetlist(top.name, dbu)
+    regions = {}
+    for name, (drawing, _, _, _) in METALS.items():
+        regions[name] = db.Region(top.begin_shapes_rec(layout.layer(*drawing))).merged()
+        extractor.register(regions[name], name)
+        extractor.connect(regions[name])
+    # A via3 that lands on a MiM plate is the capacitor's own top-plate
+    # contact, NOT a met3-to-met4 cut, and it has to come out of the stack
+    # before the extraction runs.
+    #
+    # In the drawn array 1173 of 1322 via3 shapes are of that kind. Left in,
+    # they weld all 1024 plates into one conductor, and this module then
+    # reports that **every face of the array is open to every bit** --
+    # including `left`, which is straight through the middle of the array.
+    # That is not a wrong decimal, because the router aims at what this
+    # declares: an audit of the routed tile found 68.7 um2 of met4 over the
+    # array, 22% of all route met4, invited there by this. DD-13 forbids it,
+    # and the violation had a cause rather than being a router that wandered.
+    plate = db.Region(top.begin_shapes_rec(layout.layer(*sky130.MIM_GDS_PLATE)))
+    for low, via, high in VIAS:
+        cut = db.Region(top.begin_shapes_rec(layout.layer(*getattr(sky130, f"{via}_GDS"))))
+        if via == "VIA3" and not plate.is_empty():
+            cut = cut - cut.interacting(plate)
+        extractor.register(cut, via)
+        extractor.connect(cut)
+        extractor.connect(regions[low], cut)
+        extractor.connect(cut, regions[high])
+    extractor.extract_netlist()
+    bbox = top.dbbox()
+    box = (0.0, 0.0, bbox.width(), bbox.height())
+
+    def rectangles(region):
+        found = []
+        for piece in region.decompose_trapezoids_to_region().each():
+            b = piece.bbox().to_dtype(dbu)
+            found.append(
+                (
+                    b.left - bbox.left,
+                    b.bottom - bbox.bottom,
+                    b.right - bbox.left,
+                    b.top - bbox.bottom,
+                )
+            )
+        return found
+
+    nets = terminals(block)
+    found = []
+    for name, (_, label, _, _) in METALS.items():
+        for shape in top.shapes(layout.layer(*label)).each():
+            if not shape.is_text() or shape.text.string not in nets:
+                continue
+            point = db.DPoint(shape.text.x * dbu, shape.text.y * dbu)
+            net = extractor.probe_net(regions[name], point)
+            if net is None:
+                raise ValueError(f"{block}: label {shape.text.string} is on no {name}")
+            own, escapes = {}, {face: [] for face in FACES}
+            mine_by_layer = {}
+            for layer, (_, _, width, spacing) in METALS.items():
+                mine = extractor.shapes_of_net(net, regions[layer], True).merged()
+                if mine.is_empty():
+                    continue
+                own[layer] = rectangles(mine)
+                others = rectangles(regions[layer] - mine)
+                # Certify from the PORT'S OWN POINT, not from any shape of
+                # the net.
+                #
+                # `_clear` returns true if a straight wire from ANY of the
+                # net's rectangles reaches the face -- and the router draws
+                # the corridor from the port's (x, y). So a corridor could be
+                # certified clear on the strength of a shape the wire is
+                # never drawn from, and then drawn through whatever stands in
+                # front of the port. Measured on the routed tile, three of
+                # four escapes were exactly that:
+                #
+                #     top,       right met4   certified yes, clear from port NO
+                #     phi_bot,   bottom met2  certified yes, clear from port NO
+                #     b9,        top met2     certified yes, clear from port NO
+                #     phi_bot_n, bottom met2  certified yes, clear from port yes
+                #
+                # `top`'s corridor then crossed the array's `vss` met4 bar and
+                # welded fourteen nets to the supply -- the one short the tile
+                # LVS gate reports, which no DRC deck can see because
+                # overlapping metal of two nets is a single legal polygon.
+                #
+                # This is the project's own recurring defect at its most
+                # expensive: a guarantee measured about one thing and applied
+                # to another. The certification was sound; it was certifying a
+                # different wire.
+                # `rectangles()` is block-relative and `point` is
+                # absolute -- the `x, y = point.x - bbox.left` below is the
+                # same conversion. Comparing them directly certified NOTHING,
+                # which at least failed loudly rather than quietly.
+                rx, ry = point.x - bbox.left, point.y - bbox.bottom
+                here = [r for r in own[layer] if _holds(r, rx, ry)]
+                for face in FACES:
+                    if here and _clear(here, others, box, face, width, spacing):
+                        escapes[face].append(layer)
+                mine_by_layer[layer] = (own[layer], others, width, spacing)
+            # A port may also LEAVE ON A LAYER IT HAS NO METAL ON, by
+            # stacking a via at the port and running from there. Certifying
+            # only the layers the net already occupies is what dropped the
+            # router to 5 nets of 16 with "no path": `cap_array`'s bits are
+            # met3 and every consumer is reached on met4, so the one escape
+            # that matters was never offered.
+            #
+            # The wire is then a pad at the port plus a straight run, so that
+            # is what is certified: the pad has to be clear of other nets on
+            # every layer the stack passes through, and the run has to be
+            # clear on the layer it runs on. Both are judged against the same
+            # `others` the direct case uses, from the port's own point.
+            rx, ry = point.x - bbox.left, point.y - bbox.bottom
+            for cand, (_o, others_c, w_c, sp_c) in mine_by_layer.items():
+                if cand == name:
+                    continue
+                lo, hi = sorted((LADDER.index(name), LADDER.index(cand)))
+                pad = (rx - PAD_HALF, ry - PAD_HALF, rx + PAD_HALF, ry + PAD_HALF)
+                # the stack's pad must be clear on every layer it passes
+                blocked = False
+                for mid in LADDER[lo : hi + 1]:
+                    if mid not in mine_by_layer:
+                        continue
+                    _o2, others_m, _w, sp_m = mine_by_layer[mid]
+                    keep = sp_m + PAD_HALF
+                    for bx0, by0, bx1, by1 in others_m:
+                        if (
+                            bx0 - keep < rx + PAD_HALF
+                            and rx - PAD_HALF < bx1 + keep
+                            and by0 - keep < ry + PAD_HALF
+                            and ry - PAD_HALF < by1 + keep
+                        ):
+                            blocked = True
+                            break
+                    if blocked:
+                        break
+                if blocked:
+                    continue
+                for face in FACES:
+                    if cand in escapes[face]:
+                        continue
+                    if _clear([pad], others_c, box, face, w_c, sp_c):
+                        escapes[face].append(cand)
+            x, y = point.x - bbox.left, point.y - bbox.bottom
+            found.append(
+                Port(
+                    block,
+                    shape.text.string,
+                    nets[shape.text.string],
+                    name,
+                    round(x, 3),
+                    round(y, 3),
+                    (round(box[2], 3), round(box[3], 3)),
+                    {
+                        "left": x,
+                        "right": box[2] - x,
+                        "bottom": y,
+                        "top": box[3] - y,
+                    },
+                    {face: tuple(layers) for face, layers in escapes.items()},
+                    tuple(r for r in own.get(name, ()) if _holds(r, rx, ry)),
+                )
+            )
+    return found
+
+
+def main() -> int:
+    root = pathlib.Path(__file__).resolve().parent.parent
+    for net in crossing_nets().values():
+        parties = ", ".join(net.blocks + net.elsewhere)
+        print(f"{net.name:10} {net.kind:7} {parties}")
+    for block in list(INSTANCES) + list(UNSHEETED):
+        path = root / "build" / "layout" / f"{block}.gds"
+        if not path.exists():
+            continue
+        print()
+        drawn = ports(block, path)
+        print(f"{block}  {drawn[0].size[0]} x {drawn[0].size[1]}")
+        for p in sorted(drawn, key=lambda p: list(terminals(block)).index(p.terminal)):
+            out = "; ".join(f"{f}:{'/'.join(v)}" for f, v in p.escapes.items() if v) or "NONE"
+            gap = p.to_face[p.face]
+            print(f"  {p.net:10} {p.layer} ({p.x:8.3f},{p.y:7.3f}) {p.face:6} {gap:6.2f}  {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+
+def net_shapes(block: str, path: pathlib.Path):
+    """Every metal rectangle of a port's whole net, by layer, block-relative.
+
+    A port is not a point and it is not one rectangle: it is whatever
+    conductor the block has drawn for that net, on every layer the net
+    reaches. Landing a route on the label's own rectangle -- or on a patch
+    around the label -- throws the rest of that conductor away, and
+    measured over the placed blocks it is the difference between 3 of 19
+    nets being reachable and 19 of 19.
+
+    Extracted rather than assumed, with the same connectivity the LVS gate
+    uses, so what the router may land on is what the block actually joins.
+    """
+    import klayout.db as db
+
+    layout = db.Layout()
+    layout.read(str(path))
+    top = layout.top_cell()
+    dbu = layout.dbu
+    extractor = db.LayoutToNetlist(top.name, dbu)
+    regions: dict[str, db.Region] = {}
+    for name, (gds, _, _, _) in METALS.items():
+        regions[name] = db.Region(top.begin_shapes_rec(layout.layer(*gds))).merged()
+        extractor.register(regions[name], name)
+        extractor.connect(regions[name])
+    plate = db.Region(top.begin_shapes_rec(layout.layer(*sky130.MIM_GDS_PLATE)))
+    for lo, via, hi in VIAS:
+        cut = db.Region(top.begin_shapes_rec(layout.layer(*getattr(sky130, f"{via}_GDS"))))
+        # A via3 landing on a MiM plate is the capacitor's own contact, not a
+        # route's, and joining through it merges the plate into the net.
+        if via == "VIA3" and not plate.is_empty():
+            cut = cut - cut.interacting(plate)
+        extractor.register(cut, via)
+        extractor.connect(cut)
+        extractor.connect(regions[lo], cut)
+        extractor.connect(cut, regions[hi])
+    extractor.extract_netlist()
+    bbox = top.dbbox()
+
+    def of(port) -> dict[str, list[tuple[float, float, float, float]]]:
+        net = extractor.probe_net(
+            regions[port.layer],
+            db.DPoint(port.x + bbox.left, port.y + bbox.bottom),
+        )
+        out: dict[str, list[tuple[float, float, float, float]]] = {}
+        for name in regions:
+            if net is None:
+                out[name] = []
+                continue
+            region = extractor.shapes_of_net(net, regions[name], True).merged()
+            out[name] = [
+                (
+                    b.left - bbox.left,
+                    b.bottom - bbox.bottom,
+                    b.right - bbox.left,
+                    b.top - bbox.bottom,
+                )
+                for b in (
+                    q.bbox().to_dtype(dbu) for q in region.decompose_trapezoids_to_region().each()
+                )
+            ]
+        return out
+
+    return of

@@ -233,7 +233,7 @@ def main() -> int:
     nets = {name: input_switch_route.branch_of(name) for name in placed}
     spans = input_switch_route.drain_spans(placed, strapped, nets)
     spans.update(input_switch_route.gate_spans(placed, tied))
-    spans.update(input_switch_route.bulk_spans(placed, tied))
+    spans.update(input_switch_route.bulk_spans(placed, tied, stacked=True))
     columns = input_switch_route.assign_columns(spans)
     lanes = input_switch_route.bus_heights(
         set(nets.values())
@@ -254,20 +254,60 @@ def main() -> int:
     print(f"  phases: {', '.join(f'{k} x{len(v)}' for k, v in sorted(phases.items()))}")
 
     # The twelve rings, which are the bodies, up to their two rails.
-    bulk = input_switch_route.tie_bulk(written, placed, tied, columns, lanes)
+    bulk = input_switch_route.tie_bulk(written, placed, tied, columns, lanes, stacked=True)
     print(f"  bulk: {', '.join(f'{k} x{len(v)}' for k, v in sorted(bulk.items()))}")
 
     # The ports, in the order the netlist declares them. Every net but
     # `vs` ends on a metal4 lane, so that is where it is labelled; `vs`
     # is the metal2 spine and is labelled on it.
     import analog
+    import port_fan
 
     met4 = (sky130.METAL4_PIN_GDS, sky130.METAL4_LABEL_GDS)
-    places = {
-        net: (min(xs), lanes[net], *met4)
-        for group in (runs, phases, bulk)
-        for net, xs in group.items()
+    half = input_switch_route.BUS_WIDTH / 2
+    climbs = {net: xs for group in (runs, phases, bulk) for net, xs in group.items()}
+    spans = {
+        net: input_switch_route.grown_span(min(climbs[net]) - half, max(climbs[net]) + half)
+        for net in sorted(climbs, key=lanes.get)
     }
+    # A landing inside the block's present edges, so nothing can grow it.
+    landing = port_fan.landing(sky130.METAL4_MIN_AREA)
+    (x0, _), (x1, _) = written.get_bounding_box()
+    # A router leaves a port up or down on metal3 as readily as along its
+    # lane, and the risers are metal3. So a port also keeps a landing's
+    # spacing from every other net's column, over the block's whole height.
+    keep = landing / 2 + sky130.METAL3_SPACING
+    metal3 = [
+        (q[:, 0].min(), q[:, 0].max())
+        for q in written.get_polygons(by_spec=True)[sky130.METAL3_GDS]
+    ]
+    blocked = {
+        net: [
+            (a - keep, b + keep)
+            for a, b in metal3
+            if not any(a - sky130.LAYOUT_GRID < x < b + sky130.LAYOUT_GRID for x in xs)
+        ]
+        for net, xs in climbs.items()
+    }
+    at = port_fan.fan(
+        spans,
+        {net: min(xs) for net, xs in climbs.items()},
+        (x0 + landing / 2, x1 - landing / 2),
+        half,
+        landing / 2 + sky130.METAL4_SPACING,
+        blocked,
+    )
+    added = 0.0
+    for net, x in at.items():
+        lo, hi = spans[net]
+        for a, b in ((x - half, lo), (hi, x + half)):
+            if b - a > sky130.LAYOUT_GRID / 2:
+                array_bottom.rectangle(
+                    written, (a, lanes[net] - half), (b, lanes[net] + half), sky130.METAL4_GDS
+                )
+                added += b - a
+    print(f"  ports fanned along their lanes: {added:.2f} um of metal4 added")
+    places = {net: (x, lanes[net], *met4) for net, x in at.items()}
     places["vs"] = (
         vs["spine_x"],
         vs["rows"][min(vs["rows"])][2],

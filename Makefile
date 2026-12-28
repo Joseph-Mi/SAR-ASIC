@@ -478,13 +478,23 @@ SHEET_TESTS = $(SIM_DIR)/tests/test_schematic.py $(SIM_DIR)/tests/test_cap_array
 verify-schematic:
 	@$(PYTHON) -m pytest $(SHEET_TESTS) $(PYTEST_LOUD) $(PYTEST_REPORT) $(PYTEST_ARGS)
 
+LEDGER_TEST = $(TECH_DIR)/tests/test_floorplan.py
+
 ## verify-rules: the declared process rules against the PDK's own decks
 ## 	seconds, like the sheets, and for the same reason: it reads text. It runs
 ## 	where the process tree is mounted, which is the only place it can -- the
 ## 	tests skip without one, so `make model` runs them on a bare machine and
 ## 	checks the arithmetic while this checks the numbers
 verify-rules:
-	@$(PYTHON) -m pytest $(TECH_DIR) $(PYTEST_LOUD) $(PYTEST_REPORT) $(PYTEST_ARGS)
+	@$(PYTHON) -m pytest $(TECH_DIR) --ignore=$(LEDGER_TEST) $(PYTEST_LOUD) $(PYTEST_REPORT) $(PYTEST_ARGS)
+
+## verify-ledger: the floorplan ledger's footprints against the built GDS
+## 	its own target because it reads build products where verify-rules reads
+## 	only the process: run it after the *-layout targets. It checks whichever
+## 	blocks are built, and skips with none -- a failure under
+## 	SAR_REQUIRE_TOOLS. `make model` still runs it on a developer's checkout
+verify-ledger:
+	@$(PYTHON) -m pytest $(LEDGER_TEST) $(PYTEST_LOUD) $(PYTEST_REPORT) $(PYTEST_ARGS)
 
 ## verify-analog: ngspice harness -- tests needing ngspice skip without it
 verify-analog:
@@ -555,7 +565,7 @@ clean:
 	rm -rf $(BUILD_DIR) .pytest_cache .ruff_cache
 	find . -name '__pycache__' -type d -prune -exec rm -rf {} +
 
-.PHONY: show-loop offset corners thresholds measured phases noise unit placement blocks trunk-physics schematic help doctor designinit osic-tools image image-name container shell tool-versions tool-manifest check-tools format format-check lint lint-rtl lint-py model regmap study plots verify-rules verify-schematic verify-analog verify-unit verify-formal verify-integration verify-system verify verify-array coverage coverage-rtl coverage-py figures diagrams clean
+.PHONY: show-loop offset corners thresholds measured phases noise unit placement blocks trunk-physics schematic help doctor designinit osic-tools image image-name container shell tool-versions tool-manifest check-tools format format-check lint lint-rtl lint-py model regmap study plots verify-rules verify-ledger verify-schematic verify-analog verify-unit verify-formal verify-integration verify-system verify verify-array coverage coverage-rtl coverage-py figures diagrams clean
 
 ## array-layout: stream the interleaved MiM placement and dummy ring
 array-layout:
@@ -682,11 +692,43 @@ lvs-phase-gen: phase-gen-layout
 drc-phase-gen: phase-gen-layout
 	@sak-drc.sh -b -w $(BUILD_DIR)/phasegen/drc $(BUILD_DIR)/layout/phase_gen.gds
 
+## glue-layout: draw the forced-input glue -- the fifty-one gates that stand
+## 	between `dac_b` and `bit_dac`. Without it ten of the sixteen
+## 	digital-to-analog nets have no analog-side port to be routed to
+glue-layout:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/glue-layout.py
+
+## drc-glue: all five decks on the forced-input glue layout
+drc-glue: glue-layout
+	@sak-drc.sh -b -w $(BUILD_DIR)/glue/drc $(BUILD_DIR)/layout/glue.gds
+
+## lvs-glue: extract the forced-input glue and compare it with its netlist
+lvs-glue: glue-layout
+	@PYTHON=$(PYTHON) scripts/glue-lvs.sh
+
 ## dac-switch-layout: draw the DAC switches -- a binary ladder and the
 ## 	per-branch logic that drives it, in one cell. Two placers, because the
 ## 	ladder abuts and the logic cannot: see layout/dac_switch_place.py
 dac-switch-layout:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/dac-switch-layout.py
+
+## antenna: Magic's antenna check on every drawn block, plus its control
+## 	Never run on this project before 2026-12-26, and not by sak-drc.sh: the
+## 	running KLayout decks carry no antenna rule at all and Magic's ten are
+## 	reached by a command the DRC flow never issues. The control is a layout
+## 	built to violate, so a clean result means the check ran rather than that
+## 	nothing was asked.
+antenna:
+	@docker_exec() { :; }; \
+	OUT=$(BUILD_DIR)/antenna/control GDS=$(BUILD_DIR)/antenna/control/antctl.gds \
+	    sh scripts/antenna-check.sh > /dev/null 2>&1 && \
+	    { echo "the antenna control passed, so the check is not checking"; exit 1; } || \
+	    echo "control: violates, as it must"
+	@for b in strongarm top_switch phase_gen input_switches dac_switches cap_array; do \
+	    [ -f $(BUILD_DIR)/layout/$$b.gds ] || continue; \
+	    OUT=$(BUILD_DIR)/antenna GDS=$(BUILD_DIR)/layout/$$b.gds \
+	        sh scripts/antenna-check.sh || true; \
+	done
 
 ## drc-dac-switch: all five decks on the DAC switch block
 drc-dac-switch: dac-switch-layout
@@ -695,6 +737,73 @@ drc-dac-switch: dac-switch-layout
 ## lvs-dac-switch: device LVS -- Magic extracts, xschem netlists, netgen compares
 lvs-dac-switch: dac-switch-layout
 	@OUT=$(BUILD_DIR)/dacsw/lvs GDS=$(BUILD_DIR)/layout/dac_switches.gds PYTHON=$(PYTHON) sh scripts/dac-switch-lvs.sh
+
+## tile-draft: assemble every drawn block into one tile and measure the fit
+## 	Placement only, no inter-block routing: the question is whether the
+## 	pieces can coexist, which geometry settles. Built before the DAC's
+## 	reshape rather than after it because every floorplan figure so far is
+## 	arithmetic on bounding boxes and nothing had ever been placed -- and the
+## 	first thing it found is that the six blocks are 100.9% of the strip,
+## 	which no packing can beat. Writes build/tile/sar_tile_draft.gds.
+tile-draft:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):layout $(PYTHON) scripts/tile-draft.py
+## tile-lvs: LVS on the routed analog half against xschem/sar_analog.sch --
+## 	opens and shorts, which no DRC deck sees. The digital macro is left out.
+## 	Run in the container after route-two-layer. See scripts/tile-lvs.sh.
+tile-lvs:
+	@PYTHON=$(PYTHON) sh scripts/tile-lvs.sh
+## tile-picture: render the routes so a person can SEE which landed
+##
+## 	Writes build/tile/tile.png and build/tile/routes.png. The second is the
+## 	one to look at: in the whole tile the blocks' own tens of thousands of
+## 	shapes drown out the ~150 the router drew, so the routes are rendered
+## 	alone against block outlines and a net that stops short reads as a gap.
+tile-picture:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):layout $(PYTHON) scripts/tile-picture.py
+
+
+## tile-stripes: can a supply stripe cross the analog strip?
+## 	The platform paints vertical met4 stripes spanning the tile and the
+## 	analog blocks route on met4 too. No DRC deck states this rule.
+tile-stripes:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):layout $(PYTHON) scripts/tile-stripes.py
+
+## tile-nets: did placing the blocks together merge any of their nets?
+## 	DRC cannot see a short -- two nets' metal overlapping is one legal
+## 	polygon. Compares the tile against the blocks extracted one at a time.
+tile-nets:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):layout $(PYTHON) scripts/tile-nets.py
+
+## route-space: how much metal is free above each block
+## 	The blocks abut at 0.2-0.4 um, so an inter-block route goes over a
+## 	block or it does not exist. Occupancy and widest corridor per layer.
+route-space:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):layout $(PYTHON) scripts/route-space.py
+
+## route-check: is each crossing net routable on metal4 over the tile?
+## 	A breadth-first search between each net's terminals, met4 plus its
+## 	keep-away as obstacle. An existence proof on one layer, not a route.
+route-check:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/route-check.py
+
+## route-draw: draw what metal4 alone can carry, and show what it cannot
+## 	Greedy, one layer, no vias. Six of sixteen settled nets fit; the rest
+## 	need a second layer. The failures are the output.
+route-draw:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/route-draw.py
+
+## route-two-layer: route on metal3 and metal4 with via3 between
+## 	Connects 15 of 16 settled nets, and is NOT DRC clean: 702 violations,
+## 	all of them the router's. See docs/tile-fit.md.
+route-two-layer:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/route-two-layer.py
+
+## route-connected: is each routed net ONE conductor holding all its ports?
+## 	With the unrouted draft as the control, which reads 0 whole of 16.
+route-connected:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/route-connected.py
+
+.PHONY: tile-draft tile-lvs tile-stripes tile-nets route-space route-check route-draw route-two-layer route-connected
 
 ## pex-dac-switch: extract the DAC switches' parasitics -- PEX_R=1 adds R
 ## 	The wire half of DD-18's boundary figure. The gate the bus reaches is
@@ -727,7 +836,8 @@ drc-top-switch: top-switch-layout
 lvs-top-switch: top-switch-layout
 	@OUT=$(BUILD_DIR)/topsw/lvs GDS=$(BUILD_DIR)/layout/top_switch.gds PYTHON=$(PYTHON) sh scripts/top-switch-lvs.sh
 
-.PHONY: array-layout verify-layout drc-array lvs-array comparator-layout phase-gen-layout drc-phase-gen lvs-phase-gen lvs-input-switch
+.PHONY: array-layout verify-layout drc-array lvs-array comparator-layout phase-gen-layout drc-phase-gen lvs-phase-gen lvs-input-switch \
+	glue-layout drc-glue lvs-glue
 .PHONY: drc-comparator lvs-comparator pex-comparator pex-array pex-top-switch pex-phase-gen phase-gen-pex-table pex-tables pex-input-switch
 .PHONY: top-switch-layout drc-top-switch lvs-top-switch
 .PHONY: dac-switch-layout drc-dac-switch lvs-dac-switch

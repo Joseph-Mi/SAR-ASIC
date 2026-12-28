@@ -198,13 +198,14 @@ DRAWN_WITH = analog.NonOverlap(devices=devices.Sky130())
 TITLE_X = -260
 TITLE_UP = 240
 
-#: Where each terminal of the block is brought out. The supplies and the one
-#: input on the left, the four phases down the right-hand side in the order
+#: Where each terminal of the block is brought out. The supplies and the two
+#: inputs on the left, the four phases down the right-hand side in the order
 #: they happen, each beside the row that makes it.
 PORTS = {
     "vdd": (TITLE_X, ROW_Y - STEP * 2),
     "vss": (TITLE_X, ROW_Y - STEP),
     "sample": (TITLE_X, ROW_Y),
+    "force_en": (TITLE_X, ROW_Y + STEP // 2),
     "phi_top": (TITLE_X, ROW_Y + STEP),
     "phi_bot": (TITLE_X, ROW_Y + ROW_PITCH + STEP * 2),
     "phi_bot_n": (TITLE_X, ROW_Y + ROW_PITCH * 2 + STEP * 2),
@@ -217,6 +218,7 @@ DIRECTIONS = {
     "vdd": "inout",
     "vss": "inout",
     "sample": "in",
+    "force_en": "in",
     "phi_top": "out",
     "phi_bot": "out",
     "phi_bot_n": "out",
@@ -230,6 +232,7 @@ SIDES = {
     "vdd": "left",
     "vss": "left",
     "sample": "left",
+    "force_en": "left",
     "phi_top": "right",
     "phi_bot": "right",
     "phi_bot_n": "right",

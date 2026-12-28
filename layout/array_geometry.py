@@ -78,6 +78,19 @@ def pitch_x(side: float) -> float:
 #: demand ever exceeds what is reserved.
 ROW_LANES = 8
 
+#: The lane a row's first branch takes; the rest follow upward.
+#:
+#: Not zero, and which lane a wire is on is a linearity term. The row's lanes
+#: span +-1.785 um about the plate centre and the bottom plate's metal3 covers
+#: only +-1.14, so the outer lanes are exposed to the top plate and cost about
+#: 0.3 to 0.5 fF more per row segment than the inner ones. Packing from lane 0
+#: put the light branches out there and the MSB, which ranks last, under the
+#: plate: p_k / 2^k then spread from 0.365 (b9) to 0.399 and a code folded.
+#: Measured by extraction at PLACEMENT_BLOCK = 16, worst DNL by first lane:
+#: 0 -> -1.416, 1 -> -0.907, 2 -> -0.307, 3 -> -0.102 (INL 0.179 p-p). A row
+#: too full to start here is pushed down to fit.
+FIRST_LANE = 3
+
 
 def pitch_y(lanes: int, side: float) -> float:
     """Row pitch for `lanes` reserved metal1 tracks under a `side` plate.
@@ -87,6 +100,20 @@ def pitch_y(lanes: int, side: float) -> float:
     per branch in the array.
     """
     return on_grid(max(sky130.mim_pitch(side), lanes * track_pitch()))
+
+
+#: Vertical pitch of the branch ports on the right face.
+#:
+#: The trunks step one `track_pitch` (0.51) in x, which is legal for metal2 and
+#: not for the metal3 wire an inter-block router leaves on: two of those need
+#: width plus spacing, 0.6. Spreading the ports in y instead costs no area, and
+#: 2.0 rather than 0.6 leaves the router room for a via3 landing on each.
+PORT_PITCH = 2.0
+
+
+def port_side() -> float:
+    """Width of a port's metal3 stub: a via2 landing with its wider enclosure."""
+    return on_grid(sky130.VIA2_SIDE + 2 * sky130.VIA2_METAL3_ENCLOSURE_ADJACENT, multiple=2)
 
 
 def output_margin(n_bits: int) -> float:
