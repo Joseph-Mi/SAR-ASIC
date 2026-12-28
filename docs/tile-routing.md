@@ -66,8 +66,16 @@ inflated fourfold until that line was read.
 ```
 
 Not run on the tile, and therefore not claimed: **PEX, antenna, ERC,
-density fill**. Routing, DRC and LVS being clean is three gates of about
-six.
+density**. Routing, DRC and LVS being clean is three gates of about six.
+
+All four run **per block** now -- `make pex-*`, `make antenna`, `make erc`,
+`make density`, each with a layout built to fail beside it -- and that is
+not the same claim. The comparator's three joined net pairs were clean on
+five decks at block scope and only an extraction's net count disagreed; a
+tile is where blocks meet, so it is exactly the scope a per-block pass
+cannot speak for. `docs/glue-layout.md` has what each of the three newer
+checks turned out to be, which is less than the names suggest in two cases
+and more in one.
 
 ## Geometry the router has to respect, and why each is not obvious
 

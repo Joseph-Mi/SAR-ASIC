@@ -32,6 +32,7 @@ import klayout.db as db
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / part) for part in ("tech", "reference", "model", "layout")]
 
+import floorplan  # noqa: E402
 import sky130  # noqa: E402
 
 TILE = ROOT / "build/tile/sar_tile_draft.gds"
@@ -43,20 +44,23 @@ BLOCKS = ROOT / "build/layout"
 #: anything.
 ARRAY_NETS = 13
 
-#: The blocks the tile actually contains, named rather than globbed.
-#: `build/layout/` also holds `dac_switches2.gds` and
-#: `strongarm_capshort.gds` -- a packing experiment and a mutation artifact --
-#: and globbing summed both into "the parts", which made the tile look 1,419
-#: conductors short of its own contents. A sum over a directory is a sum over
-#: whatever is in the directory, which is not the same quantity as the tile.
-PLACED = (
-    "cap_array",
-    "input_switches",
-    "phase_gen",
-    "strongarm",
-    "top_switch",
-    "dac_switches",
-)
+#: The blocks the tile actually contains -- read from the ledger that places
+#: them, not listed here.
+#:
+#: Globbing `build/layout/` was wrong because the directory also holds
+#: `dac_switches2.gds` and `strongarm_capshort.gds`, a packing experiment and
+#: a mutation artifact, and a sum over a directory is a sum over whatever is
+#: in the directory. But the hand-written tuple that replaced it was wrong a
+#: second way, and worse: `tech/floorplan.PLACEMENT` decides what the tile
+#: contains, so a block added there and not here is placed into the tile and
+#: left out of "the parts". That is what happened when the glue arrived --
+#: the tile came out **+32 conductors** against its own parts, which the
+#: script correctly called impossible ("placing a block cannot create a
+#: conductor") without being able to say which block was missing.
+#:
+#: So the one list is the ledger's, and `gds_stem` is the ledger's own answer
+#: to the comparator being drawn in `strongarm.gds`.
+PLACED = tuple(floorplan.gds_stem(b) for b in floorplan.drawn())
 
 
 def conductors(path, cell=None):

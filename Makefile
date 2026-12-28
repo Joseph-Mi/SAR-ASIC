@@ -560,6 +560,18 @@ verify: model verify-layout verify-rules verify-schematic verify-analog verify-u
 # bench ever starts reading the placement. Run the full `verify` before merging.
 verify-array: format-check lint verify-layout model drc-array lvs-array pex-array
 
+## verify-glue: every gate the forced-input glue has, in one command
+#
+# Ordered so a failure is readable: the block is drawn, then DRC says the
+# geometry is drawable, then LVS says it is the circuit -- neither is
+# evidence without the other, since a short is one legal polygon to every
+# deck -- then the three checks the decks are configured not to ask, then
+# the extraction.
+#
+# `antenna` will fail here while `dac_switches` carries its 34 violations,
+# which is the gate working: that block is drawn, so it is asked.
+verify-glue: format-check lint model drc-glue lvs-glue antenna density erc pex-glue
+
 ## clean: remove generated output
 clean:
 	rm -rf $(BUILD_DIR) .pytest_cache .ruff_cache
@@ -704,7 +716,23 @@ drc-glue: glue-layout
 
 ## lvs-glue: extract the forced-input glue and compare it with its netlist
 lvs-glue: glue-layout
-	@PYTHON=$(PYTHON) scripts/glue-lvs.sh
+	@PYTHON=$(PYTHON) sh scripts/glue-lvs.sh
+
+## pex-glue: extract the forced-input glue's parasitics -- PEX_R=1 adds R
+## 	The block sits between the digital macro's `dac_b` and the DAC
+## 	switches' `bit_dac`, so what its wire adds lands on the one boundary
+## 	DD-18 reduced to a single number: 4.00 um of gate on every bit. This is
+## 	the first measurement of the rename's own contribution to it.
+pex-glue: glue-layout
+	@BLOCK=glue GDS=$(BUILD_DIR)/layout/glue.gds \
+	 OUT=$(BUILD_DIR)/glue/pex sh scripts/comparator-pex.sh
+
+## glue-pex-table: the committed per-net and per-pair capacitance
+## 	Writes studies/glue_pex_baseline.txt. A repack of this block is judged
+## 	on worst_net and worst_pair rather than on area: the gated bus is ten
+## 	nets that must stay alike, so a spread between them is the quantity.
+glue-pex-table: pex-glue
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):studies $(PYTHON) studies/pex_table.py glue
 
 ## dac-switch-layout: draw the DAC switches -- a binary ladder and the
 ## 	per-branch logic that drives it, in one cell. Two placers, because the
@@ -712,23 +740,97 @@ lvs-glue: glue-layout
 dac-switch-layout:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/dac-switch-layout.py
 
+#: Every block with a drawn layout. One list, so a check added here asks the
+#: same blocks as the others and a block added to the tree is not quietly
+#: left out of one of them.
+DRAWN_BLOCKS = strongarm top_switch phase_gen input_switches dac_switches cap_array glue
+
+## check-controls: draw the three layouts built to fail
+## 	Each check below refuses to report a pass until the same command has
+## 	been seen to report a failure. The controls used to live in gitignored
+## 	build/, which made the antenna gate's control a phantom: the script
+## 	exits 2 when Magic cannot read its input, and a non-zero exit was read
+## 	as "violates, as it must", so on a clean checkout the control passed
+## 	because its layout was MISSING -- the very failure a control is for.
+check-controls:
+	@mkdir -p $(BUILD_DIR)/controls
+	@for c in antenna density floating; do \
+	    PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):layout $(PYTHON) \
+	        scripts/check-controls.py $$c $(BUILD_DIR)/controls/$$c.gds || exit 1; \
+	done
+
 ## antenna: Magic's antenna check on every drawn block, plus its control
 ## 	Never run on this project before 2026-12-26, and not by sak-drc.sh: the
 ## 	running KLayout decks carry no antenna rule at all and Magic's ten are
 ## 	reached by a command the DRC flow never issues. The control is a layout
 ## 	built to violate, so a clean result means the check ran rather than that
 ## 	nothing was asked.
-antenna:
-	@docker_exec() { :; }; \
-	OUT=$(BUILD_DIR)/antenna/control GDS=$(BUILD_DIR)/antenna/control/antctl.gds \
-	    sh scripts/antenna-check.sh > /dev/null 2>&1 && \
-	    { echo "the antenna control passed, so the check is not checking"; exit 1; } || \
-	    echo "control: violates, as it must"
-	@for b in strongarm top_switch phase_gen input_switches dac_switches cap_array; do \
-	    [ -f $(BUILD_DIR)/layout/$$b.gds ] || continue; \
+antenna: check-controls
+	@OUT=$(BUILD_DIR)/controls/antenna GDS=$(BUILD_DIR)/controls/antenna.gds \
+	    sh scripts/antenna-check.sh > $(BUILD_DIR)/controls/antenna.out 2>&1; \
+	  if [ $$? -eq 0 ]; then \
+	    echo "the antenna control passed, so the check is not checking"; exit 1; \
+	  elif grep -q "antenna violations in antenna: [1-9]" $(BUILD_DIR)/controls/antenna.out; then \
+	    echo "control: $$(grep 'antenna violations' $(BUILD_DIR)/controls/antenna.out)"; \
+	  else \
+	    echo "the antenna control did not run at all:"; \
+	    cat $(BUILD_DIR)/controls/antenna.out; exit 1; \
+	  fi
+	@bad=""; for b in $(DRAWN_BLOCKS); do \
+	    [ -f $(BUILD_DIR)/layout/$$b.gds ] || { echo "$$b: not drawn"; continue; }; \
 	    OUT=$(BUILD_DIR)/antenna GDS=$(BUILD_DIR)/layout/$$b.gds \
-	        sh scripts/antenna-check.sh || true; \
-	done
+	        sh scripts/antenna-check.sh || bad="$$bad $$b"; \
+	done; \
+	[ -z "$$bad" ] || { echo "antenna violations in:$$bad"; exit 1; }
+
+## density: the maximum metal pattern density, with a stamped boundary
+## 	The only density rule answerable at block scope. The minimum -- 35% for
+## 	li and metal1..4 -- is measured in a 700 x 700 um window by
+## 	magic/check_density.py, which refuses anything smaller than one window;
+## 	the whole tile is 334.88 x 225.76 um, so no block and not the tile
+## 	either has a minimum-density figure, and fill is chip assembly's.
+## 	scripts/density-check.sh carries the reading and the line numbers.
+density: check-controls
+	@OUT=$(BUILD_DIR)/controls/density GDS=$(BUILD_DIR)/controls/density.gds \
+	    sh scripts/density-check.sh > $(BUILD_DIR)/controls/density.out 2>&1; \
+	  if [ $$? -eq 0 ]; then \
+	    echo "the density control passed, so the check is not checking"; exit 1; \
+	  elif grep -q "density violations in density: [1-9]" $(BUILD_DIR)/controls/density.out; then \
+	    echo "control: $$(grep 'm1  ' $(BUILD_DIR)/controls/density.out) -> fires"; \
+	  else \
+	    echo "the density control did not run at all:"; \
+	    cat $(BUILD_DIR)/controls/density.out; exit 1; \
+	  fi
+	@bad=""; for b in $(DRAWN_BLOCKS); do \
+	    [ -f $(BUILD_DIR)/layout/$$b.gds ] || { echo "$$b: not drawn"; continue; }; \
+	    echo "== $$b =="; \
+	    OUT=$(BUILD_DIR)/density/$$b GDS=$(BUILD_DIR)/layout/$$b.gds \
+	        sh scripts/density-check.sh || bad="$$bad $$b"; \
+	done; \
+	[ -z "$$bad" ] || { echo "density violations in:$$bad"; exit 1; }
+
+## erc: the floating-metal rules, which default to off and have never run
+## 	Magic 8.3 has no `erc` command and netgen has no ERC mode; what this
+## 	toolchain has is nwell.4 and LU.2/LU.3 inside Magic's drc(full), which
+## 	make drc-* already runs, and m1.x..m5.x in the KLayout deck, which sit
+## 	behind -rd floating_met=true and nothing here has ever set.
+erc: check-controls
+	@OUT=$(BUILD_DIR)/controls/erc GDS=$(BUILD_DIR)/controls/floating.gds \
+	    sh scripts/erc-check.sh > $(BUILD_DIR)/controls/erc.out 2>&1; \
+	  if [ $$? -eq 0 ]; then \
+	    echo "the floating-metal control passed, so the check is not checking"; exit 1; \
+	  elif grep -q "floating-metal violations in floating: [1-9]" $(BUILD_DIR)/controls/erc.out; then \
+	    echo "control: $$(grep 'floating-metal violations' $(BUILD_DIR)/controls/erc.out)"; \
+	  else \
+	    echo "the floating-metal control did not run at all:"; \
+	    cat $(BUILD_DIR)/controls/erc.out; exit 1; \
+	  fi
+	@bad=""; for b in $(DRAWN_BLOCKS); do \
+	    [ -f $(BUILD_DIR)/layout/$$b.gds ] || { echo "$$b: not drawn"; continue; }; \
+	    OUT=$(BUILD_DIR)/erc/$$b GDS=$(BUILD_DIR)/layout/$$b.gds \
+	        sh scripts/erc-check.sh || bad="$$bad $$b"; \
+	done; \
+	[ -z "$$bad" ] || { echo "erc violations in:$$bad"; exit 1; }
 
 ## drc-dac-switch: all five decks on the DAC switch block
 drc-dac-switch: dac-switch-layout
@@ -841,6 +943,7 @@ lvs-top-switch: top-switch-layout
 .PHONY: drc-comparator lvs-comparator pex-comparator pex-array pex-top-switch pex-phase-gen phase-gen-pex-table pex-tables pex-input-switch
 .PHONY: top-switch-layout drc-top-switch lvs-top-switch
 .PHONY: dac-switch-layout drc-dac-switch lvs-dac-switch
+.PHONY: antenna density erc check-controls glue-layout drc-glue lvs-glue pex-glue glue-pex-table verify-glue
 
 
 ## harden: place and route the digital macro at the committed die height

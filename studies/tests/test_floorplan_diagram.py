@@ -155,10 +155,17 @@ def test_the_committed_arrangement_fits_the_strip_and_does_not_overlap():
     placed = floorplan.placed()
     assert {p[0] for p in placed} == {b.name for b in floorplan.drawn()}
 
+    # A tolerance, because a block placed FLUSH with an edge fails an exact
+    # comparison on arithmetic alone: the glue sits at 140.520 with a height
+    # of 20.240, and in binary that sum is 160.76000000000002 against a strip
+    # of 160.76. Half a database unit is 0.0025 um, so 1e-9 is four million
+    # times finer than anything that can be drawn and cannot hide a real
+    # overhang.
+    grid = 1e-9
     for name, x0, y0, x1, y1 in placed:
-        assert x0 >= 0 and y0 >= 0, f"{name} starts outside the strip"
-        assert x1 <= width, f"{name} reaches {x1:.3f} past the {width:.2f} strip"
-        assert y1 <= height, f"{name} reaches {y1:.3f} past the {height:.2f} strip"
+        assert x0 >= -grid and y0 >= -grid, f"{name} starts outside the strip"
+        assert x1 <= width + grid, f"{name} reaches {x1:.3f} past the {width:.2f} strip"
+        assert y1 <= height + grid, f"{name} reaches {y1:.3f} past the {height:.2f} strip"
 
     for i, (an, ax0, ay0, ax1, ay1) in enumerate(placed):
         for bn, bx0, by0, bx1, by1 in placed[i + 1 :]:

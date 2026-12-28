@@ -107,6 +107,13 @@ BLOCKS: tuple[Block, ...] = (
         (281.565, 59.835),
         "build/layout/dac_switches.gds bounding box; make dac-switch-layout",
     ),
+    # The rename between the two halves: `dac_b[k]` -> `bit_dac[k]` and
+    # `phi_conv` -> `phi_dac`, forced under DFT mode 4. Drawn as two-rail
+    # cells rather than a gencell a device, which is what took it from
+    # 114.355 x 80.160 to this; DRC clean on five decks, LVS clean at 148
+    # devices and 89 nets matching uniquely, extracted, and clean on antenna,
+    # maximum density and the floating-metal rules.
+    Block("glue", (18.180, 20.240), "build/layout/glue.gds bounding box; make glue-layout"),
 )
 
 
@@ -216,6 +223,30 @@ PLACEMENT: dict[str, tuple[float, float, str]] = {
     "dac_switches": (0.0, 94.020, "R0"),  # top edge 1.9 um from the macro
     "comparator": (281.945, 94.020, "R0"),
     "top_switch": (308.095, 94.020, "R0"),
+    # Ranked rather than chosen. Of the 67 positions that hold the box at the
+    # 0.380 implant clearance -- both orientations, on the grid of every
+    # block edge -- this is the cheapest by the block's own nets, and by a
+    # factor of 25.6 over the worst: twelve go up to the macro (`dac_b[9:0]`,
+    # `force_en`, `force_hi`), eleven go left to the DAC switches
+    # (`bit_dac[9:0]`, `phi_dac`) and one goes to the phase generator.
+    #
+    # The ranking put it flush with the strip's top edge, at y 140.520, on
+    # the argument that the twelve crossing to the digital half would then
+    # pay nothing to reach it. That is a net-length argument and it ignores
+    # that a net has to *turn*: with no gap, the only way out of the top face
+    # is straight up, with nowhere to spread twelve onto a pitch, jog one
+    # around another or land a via. A 0.380 gap is not a channel either --
+    # measured on the DAC's stripe corridor, met4 at 0.30 wide with 0.30
+    # spacing does not fit a lane in it.
+    #
+    # So it is centred in its gap instead: the comparator tops out at
+    # 127.615 and the strip ends at 160.760, which leaves 6.455 um below and
+    # 6.450 above, about ten met4 tracks either way. It costs the twelve
+    # macro-bound nets 6.45 um each, and it is the deliberate trade.
+    # Horizontally nothing moved: still 0.380 from the DAC switches' right
+    # edge, so the eleven that leave pay one clearance, and `phi_conv` pays
+    # 52.685 um and is one net.
+    "glue": (281.945, 134.070, "R0"),
 }
 
 

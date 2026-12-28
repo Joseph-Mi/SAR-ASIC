@@ -423,10 +423,30 @@ Found 2026-12-26 by checking rather than remembering:
       exits 1. It caught a real bug in the script, which counted violations
       in the log where they do not appear -- they go to the feedback file --
       and so reported 0 on a layout over by orders of magnitude.
-- [ ] **Metal density / fill. Never run.** Magic has 7 density rules, the
-      running KLayout deck has 0. Distinct from the array's *matching*
+- [x] **Metal density. Run at block scope, and the rest is not ours.**
+      `make density`, with a control that fires. Both halves of the earlier
+      note were wrong: Magic's `sky130A.tech` carries **no** density DRC rule
+      at all -- its density support is a `style density` that an external
+      script drives -- and the KLayout tree carries one,
+      `met_min_ca_density.lydrc`, which `sak-drc.sh` runs only at
+      `-l regular`. That deck is the **maximum**: a layer over 60% of the
+      boundary, metal5 over 76%. Every drawn block passes, the worst being
+      the comparator's 44.86% of metal3.
+      The **minimum**, 35% for li and metal1..4, is `magic/check_density.py`
+      in a 700 x 700 um window, and that script refuses anything under one
+      window. The tile is 334.88 x 225.76 um, under half a window on each
+      axis, so the minimum is not a figure this project has at any scope and
+      **fill is chip assembly's**. Distinct from the array's *matching*
       dummies, which exist and are for gradient and etch uniformity.
-- [ ] **ERC.** Not run, and mostly not applicable in the usual sense: the
+- [x] **ERC, as much of it as exists here. Run at block scope.** `make erc`,
+      with a control that fires. See the item below for what the name turned
+      out to cover.
+- [~] **ERC.** Partly run now -- see above. What follows is why the name
+      covers less here than it does elsewhere, and it stands. Magic 8.3 has
+      no `erc` command and netgen no ERC mode; CVC is installed and ships no
+      sky130 model, power or rc file. What was added is the KLayout deck's
+      `m1.x`..`m5.x`, metal interacting with no via, which sit behind
+      `-rd floating_met=true` and had never run on anything here: the
       classic electrical-rule checks are floating gates, unconnected wells
       and missing taps. `nwell.4` (every well holds a tap) is a DRC rule
       here and **is** run, and floating nets are covered on the schematic
@@ -584,9 +604,23 @@ Ticked here only when the number is beside it, and only against a named file.
 - [ ] Tile LVS. Nothing has counted the tile's nets, and five clean decks do
       not substitute: the comparator had three joined net pairs that every
       deck called clean and only an extraction's net count caught.
-- [ ] Tile PEX, antenna, ERC, density fill. None attempted.
-- [ ] The floorplan does not hold the DFT glue: seven blocks are 102.2% of
-      the strip.
+- [ ] Tile PEX, antenna, ERC, density. None attempted **at tile scope**.
+      All four now run per block (`make pex-glue` and the five other `pex-*`,
+      `make antenna`, `make erc`, `make density`), each with a control, and a
+      block being clean says nothing about the assembled tile: the
+      comparator's three joined net pairs were clean on five decks and only
+      an extraction's net count disagreed.
+- [x] The floorplan holds the DFT glue. It did not when the glue was drawn a
+      gencell a device at 114.355 x 80.160 um; drawn as two-rail cells it is
+      18.180 x 20.240 = 368.0 um2, and **seven blocks are 89.1% of the
+      strip** against the seven-block 102.2% this line used to carry. It is
+      placed at (281.945, 134.070), chosen by ranking the 67 positions that
+      hold it at the full implant clearance and then centred in the gap
+      above the comparator, which leaves about ten met4 tracks either side
+      instead of the zero that being flush with the strip's edge gave.
+- [ ] `dac_switches` carries **34 antenna violations**, 10 on metal3 and 24
+      on metal4, which is why `make antenna` is red. Found when the per-block
+      loops stopped swallowing their own failures.
 
 ## The instruments were the bottleneck, not the die
 

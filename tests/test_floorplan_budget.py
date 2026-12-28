@@ -15,6 +15,8 @@ which is the behaviour wanted -- the number moving silently is not.
 
 from __future__ import annotations
 
+import itertools
+import math
 import pathlib
 import sys
 
@@ -35,13 +37,13 @@ import template  # noqa: E402
 #: which is drawn, is 39.1 um2, and had no row. Both are now read as the
 #: written GDS's bounding box, which is the only figure a floorplan question
 #: can use.
-UTILISATION = 0.884
+UTILISATION = 0.891
 
 
 def test_the_analog_half_holds_the_blocks_now_drawn_again():
     """The statement the per-block checks could not make.
 
-    Not a prediction and not a budget: the sum of **six** measured bounding
+    Not a prediction and not a budget: the sum of **seven** measured bounding
     boxes against one measured strip.
 
     **This assertion has now run both ways twice, and the direction is the
@@ -63,6 +65,14 @@ def test_the_analog_half_holds_the_blocks_now_drawn_again():
     off its height and 1,260.4 um2 off the total -- 20,353.5 to 19,093.1.
     100.9% -> 98.5%. The note the previous version left is honoured here in
     the same terms it asked for.
+
+    **And a seventh block arrived, which is the +0.7 point here**: the
+    forced-input glue, 18.180 x 20.240 = 368.0 um2, drawn and placed. It is
+    0.68% of the strip, so 88.4% -> 89.1%, and nothing else moved -- the sum
+    of the other six is unchanged to the square micrometre. That is the row
+    arriving rather than creeping, the same distinction the DAC's note draws,
+    and it is the last of the analog half's blocks: `floorplan.BLOCKS` and
+    `PLACEMENT` now hold every block the strip is made of.
 
     **What this does NOT say is that the half closes.** Area is a lower bound
     no packing can beat, so clearing it is necessary and not sufficient: the
@@ -89,14 +99,23 @@ def test_the_split_the_area_alone_would_need():
 
     Area is a lower bound no packing can beat, so this is the first thing any
     floorplan scheme has to clear and the cheapest to check. The drawn blocks
-    need 141.220 um of strip height, which leaves **84.540 um** for the
-    digital half against a declared 70.00 -- clear by 14.540 um.
+    need 143.198 um of strip height, which leaves **82.562 um** for the
+    digital half against a declared 70.00 -- clear by 12.562 um. The glue's
+    368.0 um2 is 1.099 um of that height (368.0 / 334.880, the die's width),
+    which is the whole of the 1.099 this figure moved by.
 
     **That figure is not a split the tile closes at**, and the distinction is
     the whole reason this test says "area alone". A corner-point search over
     every arrangement of the six drawn blocks closes at 70 and fails at 75
     and 80, so the packing needs 14.5 um more height than the area does.
     Area is a lower bound no packing can beat; it is not a packing.
+
+    That search was over **six**, and there are seven. The seventh was not
+    added to it: the glue was placed by ranking the free positions the six
+    leave -- 67 of them hold the box at the full implant clearance -- which
+    says the committed arrangement is legal and says nothing about whether a
+    different one would be better. `test_no_two_placed_blocks_overlap_or_
+    crowd_each_other` is what holds the legality.
 
     It was short by 1.372 um until the DAC's pfet switch rows went under one
     guard ring, which took it to 153.368 and 72.392; filling the input
@@ -115,8 +134,8 @@ def test_the_split_the_area_alone_would_need():
     """
     die_width, die_height = template.die_area()
     need = floorplan.drawn_area() / die_width
-    assert need == pytest.approx(142.099, abs=0.01)
-    assert die_height - need == pytest.approx(83.661, abs=0.01)
+    assert need == pytest.approx(143.198, abs=0.01)
+    assert die_height - need == pytest.approx(82.562, abs=0.01)
     assert die_height - need > template.DIGITAL_HEIGHT, (
         "the declared split no longer clears even the area bound, which is "
         "the weakest of the three -- say which block grew"
@@ -259,7 +278,9 @@ def test_the_split_is_the_lever_it_is_claimed_to_be():
         "strip means the reserve is not needed at all, above 80's means no "
         "split closes it -- see test_the_split_the_area_alone_would_need"
     )
-    assert at_80 - floorplan.drawn_area() == pytest.approx(1226.0, abs=5.0), (
+    # 1,226.0 until the glue was drawn and its 368.0 um2 joined the ledger,
+    # which is the entire difference: 1,226.0 - 368.0 = 858.0.
+    assert at_80 - floorplan.drawn_area() == pytest.approx(858.1, abs=5.0), (
         "the area margin at the hardened split has moved; it is the figure a "
         "reader will weigh against the packing's needing 70"
     )
@@ -337,3 +358,93 @@ def test_the_committed_config_uses_the_declared_digital_height():
         "rows; it has to be a whole number of them"
     )
     assert y1 <= die_height, "the core box reaches past the die"
+
+
+#: The one pair allowed under the implant rule, and the figure it is allowed
+#: at. Measured rather than reasoned: the two blocks abutted at 0.215 are
+#: clean on Magic and all four KLayout decks, and a 1.5 um overlap of the
+#: same pair fires 617 FEOL and 429 BEOL errors. Forced to 0.380 the strip
+#: does not close at any height, which the corner-point search twice
+#: reported as "nothing fits".
+MEASURED_CLEARANCE = {("cap_array", "input_switches"): 0.215}
+
+#: Between two p-ringed cells, the figure `docs/tile-fit.md` applies.
+IMPLANT_CLEARANCE = 0.380
+
+
+def test_no_two_placed_blocks_overlap_or_crowd_each_other():
+    """The assertion `PLACEMENT` never had, and a block was just added to it.
+
+    Nothing read the placement back: `placed()` is consumed by the DAC's own
+    floorplan tests and by the tile draft, and neither asks whether the seven
+    boxes are disjoint. A block dropped in at a position that overlaps
+    another would be streamed into the tile and caught by DRC -- 617 FEOL
+    errors, measured on exactly that mistake -- which is a late and expensive
+    way to learn it, and a placement that merely *crowds* would not be caught
+    even there if the overlap were of implant rather than metal.
+
+    Separation is the box-to-box distance, which is `hypot(dx, dy)` and
+    reduces to the one axis that separates when the boxes share the other.
+    Every pair clears `IMPLANT_CLEARANCE` except the one declared above,
+    which is where the strip's closure came from.
+    """
+    boxes = floorplan.placed()
+    assert len(boxes) == len(floorplan.drawn()) == 7, "every drawn block is placed"
+    for a, b in itertools.combinations(boxes, 2):
+        dx = max(b[1] - a[3], a[1] - b[3], 0.0)
+        dy = max(b[2] - a[4], a[2] - b[4], 0.0)
+        apart = math.hypot(dx, dy)
+        want = MEASURED_CLEARANCE.get((a[0], b[0]), IMPLANT_CLEARANCE)
+        assert apart > 0.0, f"{a[0]} and {b[0]} overlap: {a} vs {b}"
+        assert apart >= want - 1e-9, (
+            f"{a[0]} and {b[0]} are {apart:.3f} um apart, under {want:.3f}. "
+            "Either move one or declare the pair in MEASURED_CLEARANCE with the "
+            "deck run that says the gap is clean"
+        )
+
+
+def test_every_placed_block_is_inside_the_analog_strip():
+    """The other half of the same omission.
+
+    A placement that hangs over the strip's top edge reaches into the digital
+    macro, where nothing of ours is checked at all until the tile is
+    assembled.
+    """
+    width, height = template.analog_strip()
+    for name, x0, y0, x1, y1 in floorplan.placed():
+        assert x0 >= -1e-9 and y0 >= -1e-9, f"{name} starts outside the strip at {x0}, {y0}"
+        assert x1 <= width + 1e-9, f"{name} reaches x {x1:.3f} past the strip's {width:.3f}"
+        assert y1 <= height + 1e-9, f"{name} reaches y {y1:.3f} past the strip's {height:.3f}"
+
+
+def test_the_glue_keeps_a_routing_gap_above_and_below_it():
+    """It was flush with the strip's top edge, and flush is not free.
+
+    The first placement put the glue's top at exactly the strip's 160.760 on
+    the argument that its twelve macro-bound nets would then pay nothing to
+    cross. What that reasoning missed is that a net still has to *turn*: with
+    a zero gap the only direction out of the top face is straight up, and
+    there is no room to spread twelve nets onto a pitch, jog one around
+    another, or land a via. A 0.380 gap is likewise not a channel -- measured
+    on the DAC's stripe corridor, met4 at 0.30 wide with 0.30 spacing does not
+    fit a lane in it.
+
+    So the glue is centred in its gap instead. Below it is the comparator,
+    topping out at 127.615; above is the strip's edge. Centred leaves 6.455
+    and 6.450 um, about ten met4 tracks either way, and costs the macro-bound
+    nets 6.45 um each -- which is the trade, taken deliberately.
+    """
+    _, height = template.analog_strip()
+    placed = dict((p[0], p) for p in floorplan.placed())
+    _, _, y0, _, y1 = placed["glue"]
+    below = max(
+        (p[4] for name, p in placed.items() if name != "glue" and p[4] <= y0 + 1e-9), default=0.0
+    )
+    gap_below, gap_above = y0 - below, height - y1
+    assert gap_below >= 1.0 and gap_above >= 1.0, (
+        f"the glue has {gap_below:.3f} um below and {gap_above:.3f} above; "
+        "under a micrometre is not a routing channel, it is a clearance"
+    )
+    assert gap_below == pytest.approx(gap_above, abs=0.05), (
+        f"the glue is not centred in its gap: {gap_below:.3f} below against {gap_above:.3f} above"
+    )
