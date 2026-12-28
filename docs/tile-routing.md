@@ -65,9 +65,30 @@ inflated fourfold until that line was read.
   KLayout beol 0, feol 0, pincheck 0, zeroarea 0
 ```
 
-Not run on the tile, and therefore not claimed: **PEX, antenna, ERC,
-density fill**. Routing, DRC and LVS being clean is three gates of about
-six.
+That block does not say which artifact it was taken from, and it is a figure
+from one the tree no longer produces: `route-two-layer.py` draws 1490 um and
+81 vias here, not 1479 and 74, because squaring off the port ledge changed
+what it emits. A state recorded without the input it was measured on is the
+committed-artifact defect this repository keeps a list of, one directory up
+from the list.
+
+The remaining gates have commands now, and each has a control that must
+fail, because every one of them reports a clean layout by printing nothing:
+
+| gate | command | what no deck here asks |
+|---|---|---|
+| antenna | `make antenna` | Magic's ten rules, reached by `antennacheck`, which the DRC flow never issues |
+| ERC | `make erc` | sky130 ships no ERC deck and Magic has no `erc`; this is `extract warn` and `labelcheck` |
+| density | `make density` | the PDK's deck, which `sak-drc.sh` runs only at `-l regular` and every call here takes `macro` |
+| PEX | `make pex-tile` | the inter-block wire, the one parasitic no block extraction can see |
+
+Two cautions that cost a measurement each. **`antennacheck`'s feedback is the
+outline of each violating region, one box an edge** -- counting entries there
+reports 34 where `antennacheck debug` reports 2. And **the density deck does
+not clip its numerator to its denominator**: it divides metal summed over the
+whole layout by the area of layer 235/4, which in this tile belongs to the
+imported digital macro, so it answers with the analog strip's metal over the
+digital half's area.
 
 ## Geometry the router has to respect, and why each is not obvious
 

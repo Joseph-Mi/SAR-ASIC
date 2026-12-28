@@ -29,25 +29,60 @@ set -eu
 BLOCK=$(basename "$GDS" .gds)
 mkdir -p "$OUT"
 
+# Magic runs with $OUT as its working directory, so this extraction cannot
+# be the one the open finding describes -- eight LVS and PEX scripts clear
+# `./*.ext` in the repository root, and two runs there read each other's
+# half-deleted intermediates and report on them without complaining. Both
+# paths are resolved first: a relative one would be read against $OUT, and
+# Magic answers a GDS it cannot open by creating an empty cell, extracting
+# it, and finding no antenna violation in it.
+GDS=$(cd "$(dirname "$GDS")" && pwd)/$(basename "$GDS")
+OUT=$(cd "$OUT" && pwd)
+
+# The cell and the file need not share a name, and `load` takes the cell.
+# Magic answers a cell it cannot find by **creating an empty one** and
+# carrying on, so the check then runs on nothing and finds nothing. The
+# routed tile is exactly that case -- its top cell is `sar_tile_draft`
+# whatever the file is called -- and `docs/tile-routing.md` records the same
+# trap costing four DRC decks that were quoted as five.
+#
+# So the cell is read out of the file rather than guessed from its name,
+# which also means no caller has to know. A file with more than one top cell
+# is ambiguous and falls back to the name, where the proof-of-run below is
+# what refuses.
+if [ -z "${CELL:-}" ]; then
+    CELL=$(python3 - "$GDS" <<'PY' || true
+import sys
+
+import klayout.db as db
+
+layout = db.Layout()
+layout.read(sys.argv[1])
+tops = [c.name for c in layout.top_cells()]
+print(tops[0] if len(tops) == 1 else "")
+PY
+)
+fi
+CELL=${CELL:-$BLOCK}
+
 cat > "$OUT/antenna.tcl" <<EOF
 gds read $GDS
-load $BLOCK
+load $CELL
 select top cell
 extract do local
 extract all
+antennacheck debug
 antennacheck
 feedback save $OUT/$BLOCK.antenna.feedback
 quit -noprompt
 EOF
 
-magic -dnull -noconsole \
+(cd "$OUT" && magic -dnull -noconsole \
     -rcfile "$PDK_ROOT/$PDK/libs.tech/magic/sky130A.magicrc" \
-    "$OUT/antenna.tcl" > "$OUT/$BLOCK.antenna.log" 2>&1 || true
+    antenna.tcl) > "$OUT/$BLOCK.antenna.log" 2>&1 || true
 
-# Violations go to the **feedback**, not to the log, and `antennacheck` sets
-# no exit status -- so a reader of either alone sees a pass. The first
-# version of this script counted log lines and reported 0 on a layout built
-# to be over by orders of magnitude; the control below is what caught it.
+# `antennacheck` sets no exit status and prints its count nowhere, so a
+# reader of the exit code alone sees a pass whatever it found.
 #
 # First, prove the check ran at all. A tcl error, a missing cell or a failed
 # extraction all end with an empty feedback file, which is indistinguishable
@@ -57,9 +92,23 @@ if ! grep -q "antennacheck finished" "$OUT/$BLOCK.antenna.log"; then
     exit 2
 fi
 
-COUNT=$(grep -c "Antenna error" "$OUT/$BLOCK.antenna.feedback" 2>/dev/null || true)
+# **The feedback is not a count of violations.** It is the outline of each
+# violating region, painted one box per edge, so a single violation files
+# anywhere from a handful of boxes to dozens -- the DAC switches' two came
+# to 34, and the control's one to 6. Counting `Antenna error` there reports
+# the shape of the region and reads exactly like a violation count, which is
+# what this script did until 2026-12-27 and what "70 violations" in the
+# commit that introduced it was.
+#
+# `antennacheck debug` is what reports per violation, and it reports the
+# quantity as well: the effective ratio, the limit it is against, the gate
+# and the conductor. Two over a limit by 2.7x and 1.09x is a different
+# problem from seventy of anything.
+COUNT=$(grep -c "Antenna violation detected" "$OUT/$BLOCK.antenna.log" || true)
 echo "antenna violations in $BLOCK: $COUNT"
 if [ "$COUNT" -gt 0 ]; then
+    grep -A3 "Antenna violation detected" "$OUT/$BLOCK.antenna.log" |
+        grep -E "at plane|ratio" | paste - - | sed 's/^/  /'
     echo "feedback: $OUT/$BLOCK.antenna.feedback"
 fi
 [ "$COUNT" -eq 0 ]
