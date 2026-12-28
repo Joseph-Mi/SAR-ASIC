@@ -107,6 +107,13 @@ BLOCKS: tuple[Block, ...] = (
         (281.565, 59.835),
         "build/layout/dac_switches.gds bounding box; make dac-switch-layout",
     ),
+    # The rename between the two halves: `dac_b[k]` -> `bit_dac[k]` and
+    # `phi_conv` -> `phi_dac`, forced under DFT mode 4. Drawn as two-rail
+    # cells rather than a gencell a device, which is what took it from
+    # 114.355 x 80.160 to this; DRC clean on five decks, LVS clean at 148
+    # devices and 89 nets matching uniquely, extracted, and clean on antenna,
+    # maximum density and the floating-metal rules.
+    Block("glue", (18.180, 20.240), "build/layout/glue.gds bounding box; make glue-layout"),
 )
 
 
@@ -216,6 +223,20 @@ PLACEMENT: dict[str, tuple[float, float, str]] = {
     "dac_switches": (0.0, 94.020, "R0"),  # top edge 1.9 um from the macro
     "comparator": (281.945, 94.020, "R0"),
     "top_switch": (308.095, 94.020, "R0"),
+    # Ranked rather than chosen. Of the 67 positions that hold the box at the
+    # 0.380 implant clearance -- both orientations, on the grid of every
+    # block edge -- this is the cheapest by the block's own nets, and by a
+    # factor of 25.6 over the worst: twelve go up to the macro (`dac_b[9:0]`,
+    # `force_en`, `force_hi`), eleven go left to the DAC switches
+    # (`bit_dac[9:0]`, `phi_dac`) and one goes to the phase generator.
+    #
+    # It is flush with the strip's top edge, so the twelve that cross to the
+    # digital half pay nothing to reach it, and 0.380 from the DAC switches'
+    # right edge, so the eleven that leave pay one clearance. `phi_conv` pays
+    # 52.685 um and is one net. Nothing is squeezed: the full implant
+    # clearance holds on every side, and the second-cheapest position is the
+    # same corner turned.
+    "glue": (281.945, 140.520, "R0"),
 }
 
 
