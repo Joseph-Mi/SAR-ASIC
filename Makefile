@@ -706,6 +706,22 @@ drc-glue: glue-layout
 lvs-glue: glue-layout
 	@PYTHON=$(PYTHON) scripts/glue-lvs.sh
 
+## pex-glue: extract the forced-input glue's parasitics -- PEX_R=1 adds R
+## 	The block sits between the digital macro's `dac_b` and the DAC
+## 	switches' `bit_dac`, so what its wire adds lands on the one boundary
+## 	DD-18 reduced to a single number: 4.00 um of gate on every bit. This is
+## 	the first measurement of the rename's own contribution to it.
+pex-glue: glue-layout
+	@BLOCK=glue GDS=$(BUILD_DIR)/layout/glue.gds \
+	 OUT=$(BUILD_DIR)/glue/pex sh scripts/comparator-pex.sh
+
+## glue-pex-table: the committed per-net and per-pair capacitance
+## 	Writes studies/glue_pex_baseline.txt. A repack of this block is judged
+## 	on worst_net and worst_pair rather than on area: the gated bus is ten
+## 	nets that must stay alike, so a spread between them is the quantity.
+glue-pex-table: pex-glue
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):studies $(PYTHON) studies/pex_table.py glue
+
 ## dac-switch-layout: draw the DAC switches -- a binary ladder and the
 ## 	per-branch logic that drives it, in one cell. Two placers, because the
 ## 	ladder abuts and the logic cannot: see layout/dac_switch_place.py
@@ -912,7 +928,7 @@ lvs-top-switch: top-switch-layout
 .PHONY: drc-comparator lvs-comparator pex-comparator pex-array pex-top-switch pex-phase-gen phase-gen-pex-table pex-tables pex-input-switch
 .PHONY: top-switch-layout drc-top-switch lvs-top-switch
 .PHONY: dac-switch-layout drc-dac-switch lvs-dac-switch
-.PHONY: antenna density erc check-controls glue-layout drc-glue lvs-glue
+.PHONY: antenna density erc check-controls glue-layout drc-glue lvs-glue pex-glue glue-pex-table
 
 
 ## harden: place and route the digital macro at the committed die height
