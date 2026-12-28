@@ -6,12 +6,50 @@ The block between the two halves of the tile: it renames `phi_conv` to
 
 ```
 make glue-layout    # draw it
-make drc-glue       # Magic and the KLayout decks
+make drc-glue       # Magic and the four KLayout decks
 make lvs-glue       # Magic extraction against the netlist, netgen
+make pex-glue       # and the capacitance it adds
+make antenna        # Magic's antenna rules, with their control
+make density        # maximum metal pattern density, with its control
+make erc            # the floating-metal rules, with their control
 ```
 
 A short is one legal polygon to every deck, so DRC alone is not evidence;
 run both gates.
+
+## What every gate reads
+
+All of it on `build/layout/glue.gds` at `GLUE_ROWS` 4, 18.180 x 20.240 um.
+
+| Gate | Result |
+|---|---|
+| Magic DRC, `drc(full)` | clean |
+| KLayout FEOL, BEOL, pin, zero-area | clean |
+| netgen | 148 devices, 89 nets, circuits match uniquely, no property errors |
+| antenna (Magic `antennacheck`) | 0 violations; the control fires 6 |
+| density (max, `met_min_ca_density`) | li1 17.85%, m1 24.65%, m2 26.89%, m3/m4/m5 0.00%, against 60% / 76%; the control fires at 69.44% |
+| ERC (`m1.x`..`m5.x`, `floating_met=true`) | 0; the control fires `m1.x` and `m2.x` |
+| PEX | 501 capacitors, 143.391 fF at cthresh 0.01 fF |
+
+**Density is two rules and only one of them is a block's.** The maximum --
+a layer over 60% of the boundary, metal5 over 76% -- is
+`klayout/drc/met_min_ca_density.lydrc`, and that is the row above. The
+*minimum*, 35% for li and metal1..4 and 45% for metal5, lives in
+`magic/check_density.py` and is measured in a **700 x 700 um window** stepped
+by 70; that script refuses anything smaller than one window. The whole Tiny
+Tapeout tile is 334.88 x 225.76 um, under half a window on each axis, so
+neither this block nor the tile has a minimum-density figure the process
+defines, and filling 368 um2 to 35% would add metal over the block's own
+signals for a rule evaluated across an area 1,300 times larger. **Minimum
+density and fill are chip assembly's, not ours.**
+
+**ERC is not what the name suggests here.** Magic 8.3 has no `erc` command
+and netgen has no ERC mode; CVC is installed and ships no sky130 model,
+power or rc file. What this toolchain has is `nwell.4` (every nwell holds a
+metal-connected N+ tap) and LU.2 / LU.2.1 / LU.3 (diffusion within 15 um of
+a tap) inside Magic's `drc(full)`, which `make drc-glue` already runs, plus
+the floating-metal rules above, which default to off and had never run on
+anything in this project.
 
 ## How it is drawn
 
@@ -31,14 +69,70 @@ No metal3 or metal4 is used, so both are free above the block.
 
 ## Size
 
-18.18 x 20.24 um in four rows (`GLUE_ROWS`). Two and three rows come within
-3% of the same area; five did not route. The previous gencell-per-device
-layout was 114.355 x 80.160 um, its width mostly routing gaps and its height
-mostly rings and lane channels.
+18.18 x 20.24 um in four rows (`GLUE_ROWS`). Measured over the whole grid the
+generator offers, at two seeds each, and the answer does not depend on the
+seed:
 
-## What is not done
+| rows | bbox | area | seed 1 | seed 2 |
+|---|---|---|---|---|
+| 2 | 33.300 x 11.120 | 370.3 um2 | 53 s | 44 s |
+| 3 | 22.980 x 15.680 | 360.3 um2 | 46 s | 49 s |
+| **4** | **18.180 x 20.240** | **368.0 um2** | 66 s | 48 s |
+| 5 | 15.540 x 24.800 | 385.4 um2 | 109 s | 77 s |
 
-* No parasitic study of the gated bus.
+Four is kept because it is the squarest, which is what a block wedged between
+two halves of a tile wants; the area argument does not choose, since the
+spread across all four is under 7%.
+
+This table is the second one. The first said "five did not route", and five
+routes: it failed on the convergence defect below, as did the other three --
+18 of 18 (rows, seed) trials failed on the tree as merged, and nothing said
+so, because every GDS-dependent test here is `skipif(not GDS.exists())`.
+
+The previous gencell-per-device layout was 114.355 x 80.160 um, its width
+mostly routing gaps and its height mostly rings and lane channels.
+
+## A cut is asked about its own layer, and that was the whole defect
+
+`own_faults` refuses a cut with another cut within one grid step, and
+`cuts_of` used to put both kinds of cut in one set. An access node is
+contacted with `MCON_GDS` and a z transition with `VIA1_GDS`, and sky130
+states a spacing between two mcons (0.19 past 0.17), a spacing between two
+via1s (0.17 past 0.15) and **none between an mcon and a via1** -- the only
+geometry they share is the metal1 pad both draw, which is one polygon of one
+net.
+
+So the refusal landed on a via beside the very pin that via was reaching, and
+a pin is where the cell put the device's contact: no routing choice could
+satisfy it. Traced per iteration and split three ways, every residual fault
+was an mcon against a via1 -- 14 pairs, flat -- and the two populations that
+do carry a rule were 0 at every iteration of every trial. `cut_layers`
+returns them apart; 8 of 8 trials then converge.
+
+Checked by drawing both configurations rather than argued. A via1 one grid
+step from another via1 fires `via.2` on the BEOL deck at an 0.09 um edge pair,
+which is 0.24 of grid less 0.15 of via, while Magic and the other three decks
+call it clean. A via1 one grid step from an mcon is clean on all five.
+
+`crowded` still tests the eight neighbours and not the four, as arithmetic
+rather than caution: both cuts are squares, so a diagonal pair's nearest
+approach is corner to corner, 0.0990 um for mcon and 0.1273 for via1, both
+short of the spacing.
+
+## Open
+
+* **The rename puts a spread back on a bus DD-18 reduced to one number.**
+  Extracted, the glue's own metal carries 0.851 to 4.096 fF on `dac_b[k]` and
+  1.266 to 6.091 fF on `bit_dac[k]`, 4.81x across each bus, against a gate
+  term of 3.07 to 4.15 fF. The two halves anti-correlate -- the bus enters at
+  the top face and leaves at the bottom -- so the per-bit total is 1.50x. What
+  that costs is a timing question this cannot answer: there is no project SDC,
+  and the route from the macro across the die is a second term and undrawn.
+  The next SDC has to account for it; the figures are in
+  `studies/glue_pex_baseline.txt` and in the commit that wrote it.
+* **`dac_switches` carries 34 antenna violations**, 10 on metal3 and 24 on
+  metal4, found by `make antenna` when the block list was unified. Not the
+  glue's and not touched here.
 * No sheet or symbol: the block is reached through
   `crossing_nets.UNSHEETED`.
 * Port pitch is the block's own 0.48 um grid. The tile router's metal3 and
