@@ -2292,6 +2292,50 @@ def main():
     tops = [c for c in layout.top_cells() if c.cell_index() != routes.cell_index()]
     tops[0].insert(db.CellInstArray(routes.cell_index(), db.Trans()))
 
+    #: HAIRLINE HOLES, FILLED -- AND ONLY REACHABLE FROM HERE.
+    #:
+    #: Where a route lands on a macro pin, the route's metal, the macro's
+    #: 0.300 stub and the macro's own via cell (0.330) leave a slot 0.015
+    #: wide and 6.585 tall between their edges, closed at both ends. That
+    #: is 0.0988 um2 against m4.7's 0.2 minimum, and its two long edges are
+    #: sub-width, so ONE slot raises m4.1, m4.2 and m4.7 together. Measured
+    #: on the tile: 15 landings, 45 of 69 KLayout BEOL violations and 55 of
+    #: 144 Magic ones, removed in full by filling them.
+    #:
+    #: The close pass above cannot see this and no tuning of it could: it
+    #: merges the ROUTES CELL, and the slot does not exist there. It is
+    #: formed BETWEEN the router's metal and the macro's, so it appears
+    #: only in the union -- which is why this sits after the instantiation
+    #: and not with the other geometry passes.
+    #:
+    #: Safe by construction, and checked anyway. A hole in a MERGED polygon
+    #: is enclosed entirely by that one polygon, so metal placed inside it
+    #: is adjacent to that polygon and to nothing else, and can short
+    #: nothing that is not already one net. DD-20 says a repair that adds
+    #: metal is collision-checked before it is drawn rather than argued
+    #: safe, so each candidate is tested against every shape outside its
+    #: own enclosing polygon, and it reports what it did -- a repair that
+    #: silently did not run reports the count of no repair at all.
+    MIN_HOLE_AREA = 0.2  # m4.7, um2; the strictest hole rule in the stack
+    filled = refused = 0
+    for al, (_spec, _, _) in enumerate(LAYERS):
+        li = lay[al]
+        whole = db.Region(tops[0].begin_shapes_rec(li)).merged()
+        for poly in whole.each():
+            for h in range(poly.holes()):
+                hole = db.Polygon(list(poly.each_point_hole(h)))
+                if hole.area() * layout.dbu * layout.dbu >= MIN_HOLE_AREA:
+                    continue
+                others = (whole - db.Region(poly)).merged()
+                if not (db.Region(hole).sized(1) & others).is_empty():
+                    refused += 1
+                    continue
+                # the routes cell is instantiated at identity, just above,
+                # so a tile-coordinate polygon needs no back-transform
+                routes.shapes(li).insert(hole)
+                filled += 1
+    print(f"    hairline holes: {filled} filled, {refused} refused", flush=True)
+
     # What was DRAWN, checked against what was INTENDED, before it is
     # allowed to exist.
     #
