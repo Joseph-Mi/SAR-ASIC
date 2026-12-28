@@ -152,9 +152,13 @@ short of the spacing.
   and the route from the macro across the die is a second term and undrawn.
   The next SDC has to account for it; the figures are in
   `studies/glue_pex_baseline.txt` and in the commit that wrote it.
-* **`dac_switches` carries 34 antenna violations**, 10 on metal3 and 24 on
-  metal4, found by `make antenna` when the block list was unified. Not the
-  glue's and not touched here.
+* **`dac_switches` carries 2 antenna violations**, found by `make antenna`
+  when the block list was unified. Not the glue's and not touched here.
+  Quoted as 34 until the counter was fixed: that figure was boxes in the
+  feedback file, which outlines each violating region one box per edge.
+  `antennacheck debug` reports the violations and their size --
+  metal4 at a ratio of 7649.07 against a limit of 2786.92 (2.74x over) and
+  metal3 at 434.72 against 400 (1.09x over).
 * No sheet or symbol: the block is reached through
   `crossing_nets.UNSHEETED`.
 * Port pitch is the block's own 0.48 um grid. The tile router's metal3 and

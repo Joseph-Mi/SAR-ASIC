@@ -618,9 +618,12 @@ Ticked here only when the number is beside it, and only against a named file.
       hold it at the full implant clearance and then centred in the gap
       above the comparator, which leaves about ten met4 tracks either side
       instead of the zero that being flush with the strip's edge gave.
-- [ ] `dac_switches` carries **34 antenna violations**, 10 on metal3 and 24
-      on metal4, which is why `make antenna` is red. Found when the per-block
-      loops stopped swallowing their own failures.
+- [ ] `dac_switches` carries **2 antenna violations**, which is why
+      `make antenna` is red: metal4 at a ratio of 7649.07 against a limit of
+      2786.92, and metal3 at 434.72 against 400. Found when the per-block
+      loops stopped swallowing their own failures, and sized when the
+      counter stopped counting feedback boxes -- it had read 34, which is
+      how many edges the two regions' outlines take.
 
 ## The instruments were the bottleneck, not the die
 
