@@ -410,9 +410,36 @@ def rasterise(layout, nx, ny, own=None):
         shift = db.DTrans(0.0, MACRO_Y).to_itype(ml.dbu)
         for lname, lspec in LAYER_SPEC.items():
             if lname == MACRO_OPEN:
-                # real geometry, grown by its own spacing: DRC-legal to abut
+                # Real geometry, grown by its own spacing: DRC-legal to abut.
+                #
+                # SUBTRACT THE NET'S OWN PIN BEFORE GROWING, NOT AFTER.
+                #
+                # Growing and then subtracting is not the same operation as
+                # subtracting and then growing, and the difference is a halo
+                # of the net's own pin left standing as an obstacle to that
+                # pin. `rasterise` subtracts `own` further down, after this
+                # region has already been sized, so every macro pin was
+                # walled in by itself: measured on `dac_b[0]`, a block 8
+                # cells wide centred on the stub, every cell of it blocked
+                # from y 160.16 upward INCLUDING the pin's own, with every
+                # other cell at those heights free. met4 over the macro was
+                # never the problem -- 79.7% of it is open.
+                #
+                # This is `docs/routing-lessons.md` row 1 at the macro
+                # boundary: "a net cannot leave its own port -- the net's own
+                # metal was an obstacle to itself". It cost 8 of 47 nets, and
+                # it reported as "no path", which reads as congestion and is
+                # a claim about the graph.
+                #
+                # The macro's OTHER metal still grows toward this pin, which
+                # is a real spacing requirement between two different nets.
+                # Only the net's own stub stops walling itself.
                 r = db.Region(mt.begin_shapes_rec(ml.layer(*lspec)))
-                r = r.sized(int(sky130.METAL4_SPACING / ml.dbu)).merged()
+                r = r.transformed(shift)
+                if own is not None:
+                    r = r - own[lname]
+                macro[lname] = r.sized(int(sky130.METAL4_SPACING / ml.dbu)).merged()
+                continue
             else:
                 # blanket: LibreLane's routing and cells, not ours to enter
                 b = mt.dbbox()
