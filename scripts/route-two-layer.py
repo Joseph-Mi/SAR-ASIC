@@ -1582,6 +1582,31 @@ def main():
         order = list(jobs)
         if hard:
             order.sort(key=lambda j: (j[0] in routed, -trouble.get(j[0], 0)))
+        #: THE BLOCKERS ARE RELEASED BEFORE THE STUCK NET SEARCHES, NOT AS
+        #: THE LOOP REACHES THEM.
+        #:
+        #: `rip_for` is computed so that a net which failed last round may
+        #: displace whatever is in its way, and the sort above puts that net
+        #: FIRST so it picks from the whole die. Those two were in direct
+        #: contradiction: the release below used to happen inside the loop,
+        #: one net at a time, so the stuck net -- being first -- searched a
+        #: grid on which every blocker was still standing. The rip-up ran,
+        #: and it helped every net except the one it was computed for.
+        #:
+        #: Measured on dac_b[8], the only net the tile could not close: it
+        #: routes ALONE in one round, 116 um and 2 vias with nothing
+        #: contested, so its wall is other nets' metal and not geometry.
+        #: Rounds 1-12 (soft) routed all 47; only the hard rounds lost it,
+        #: and contested churned 18150 -> 19830 while it stayed stuck --
+        #: movement without benefit, which is the signature of a rip-up
+        #: that frees the grid for everyone but the net that needed it.
+        #:
+        #: Releasing up front makes this a real rip-up-and-reroute: the
+        #: blockers come out, the victim searches a grid it can solve, and
+        #: the blockers then negotiate around the path it took.
+        for other in list(rip_for):
+            if other in routed:
+                occupy(routed.pop(other), -1)
         for name, ports in order:
             # COMMIT: a net that is already routed and contends with nobody
             # is left alone in the hard rounds.
