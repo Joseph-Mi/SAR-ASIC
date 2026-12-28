@@ -35,6 +35,7 @@ load $BLOCK
 select top cell
 extract do local
 extract all
+antennacheck debug
 antennacheck
 feedback save $OUT/$BLOCK.antenna.feedback
 quit -noprompt
@@ -44,10 +45,8 @@ magic -dnull -noconsole \
     -rcfile "$PDK_ROOT/$PDK/libs.tech/magic/sky130A.magicrc" \
     "$OUT/antenna.tcl" > "$OUT/$BLOCK.antenna.log" 2>&1 || true
 
-# Violations go to the **feedback**, not to the log, and `antennacheck` sets
-# no exit status -- so a reader of either alone sees a pass. The first
-# version of this script counted log lines and reported 0 on a layout built
-# to be over by orders of magnitude; the control below is what caught it.
+# `antennacheck` sets no exit status, so a reader of the exit code alone sees
+# a pass whatever it found.
 #
 # First, prove the check ran at all. A tcl error, a missing cell or a failed
 # extraction all end with an empty feedback file, which is indistinguishable
@@ -57,9 +56,22 @@ if ! grep -q "antennacheck finished" "$OUT/$BLOCK.antenna.log"; then
     exit 2
 fi
 
-COUNT=$(grep -c "Antenna error" "$OUT/$BLOCK.antenna.feedback" 2>/dev/null || true)
+# **The feedback is not a count of violations.** It is the outline of each
+# violating region, painted one box per edge, so a single violation files
+# anywhere from a handful of boxes to dozens. Counting `Antenna error` there
+# reports the *shape* of the region and reads exactly like a violation count:
+# the DAC switches' were reported as 34 and are 2, and this script's own
+# control's as 6 and is 1.
+#
+# `antennacheck debug` is what reports per violation, and it reports the
+# quantity with it -- the effective ratio, the limit it is against, the gate
+# and the conductor. Two over a limit by some factor is a different problem
+# from thirty-four of anything.
+COUNT=$(grep -c "Antenna violation detected" "$OUT/$BLOCK.antenna.log" || true)
 echo "antenna violations in $BLOCK: $COUNT"
 if [ "$COUNT" -gt 0 ]; then
+    grep -A3 "Antenna violation detected" "$OUT/$BLOCK.antenna.log" |
+        grep -E "at plane|ratio" | paste - - | sed 's/^/  /'
     echo "feedback: $OUT/$BLOCK.antenna.feedback"
 fi
 [ "$COUNT" -eq 0 ]

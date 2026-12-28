@@ -568,7 +568,7 @@ verify-array: format-check lint verify-layout model drc-array lvs-array pex-arra
 # deck -- then the three checks the decks are configured not to ask, then
 # the extraction.
 #
-# `antenna` will fail here while `dac_switches` carries its 34 violations,
+# `antenna` will fail here while `dac_switches` carries its 2 violations,
 # which is the gate working: that block is drawn, so it is asked.
 verify-glue: format-check lint model drc-glue lvs-glue antenna density erc pex-glue
 
