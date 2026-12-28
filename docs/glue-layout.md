@@ -121,6 +121,28 @@ short of the spacing.
 
 ## Open
 
+* **The faces are the shipped ones and the placement does not settle them.**
+  `PLACEMENT` puts the block at (281.945, 140.520), flush with the strip's
+  top edge and 0.380 from the DAC switches' right edge -- so "the face the
+  consumer is on" would read as *left* for `bit_dac[9:0]` and `phi_dac`,
+  not bottom. Measured, that is not the cheap answer and not the obvious one:
+
+  - routed with those eleven on the left face, four rows and three rows
+    **do not converge** (114 and 25 conflicting nodes) and five does, at
+    15.540 x 24.800 = 385.4 um2 -- one more row, +17.4 um2, and 21 of the
+    26 ports crammed onto one face at the 0.48 um pitch the note below
+    already flags as too tight for the tile router's via stacks;
+  - and the DAC's own bus ports do not face its right edge anyway. Read out
+    of `build/layout/dac_switches.gds`, `dac_b[0..9]` and `phi_conv` sit at
+    x 9.5 to 241.3 inside a block 281.565 wide, and the nearest face for
+    eight of the eleven is its **top**. Its right edge is 40 to 272 um from
+    them.
+
+  So the eleven cross tens of micrometres over the DAC whichever face they
+  leave by, and the face does not decide the route. The shipped assignment
+  stays, and this is the measurement the routing branch should start from
+  rather than re-derive.
+
 * **The rename puts a spread back on a bus DD-18 reduced to one number.**
   Extracted, the glue's own metal carries 0.851 to 4.096 fF on `dac_b[k]` and
   1.266 to 6.091 fF on `bit_dac[k]`, 4.81x across each bus, against a gate
