@@ -282,6 +282,79 @@ def _clear(own, others, box, face: str, width: float, spacing: float) -> bool:
     return False
 
 
+#: The hardened macro's own cell name, which is also its block name here.
+MACRO = "sar_top"
+
+
+def macro_port(net: str) -> str:
+    """The macro's name for a tile net, derived rather than tabulated.
+
+    The RTL suffixes every port of the analog boundary by the direction it
+    has **from the macro's side**: what the analog half takes in is an
+    output there and ends `_o`, what the analog half drives is an input
+    there and ends `_i`. So `dac_b[3]` is `dac_b_o[3]` and `cmp_out` is
+    `cmp_out_i`, and the rule needs no table -- which matters, because a
+    table can be written to agree with a mistake and this one would have
+    sixteen chances to. Checked against both authorities: every derived
+    name is a label in the hardened GDS, and every unindexed one is a port
+    declaration in `hdl/rtl/sar_top.v`.
+    """
+    base, bracket, index = net.partition("[")
+    tail = "_o" if base in {port.name for port in TO_ANALOG} else "_i"
+    return f"{base}{tail}{bracket}{index}"
+
+
+def macro_ports(path: pathlib.Path) -> list[Port]:
+    """The macro's analog-facing pins, from its pin labels.
+
+    Deliberately not `ports()`. That function runs a conductor extraction to
+    work out which faces a net can escape by, which is the right question
+    for a block this project draws and the wrong one for a block LibreLane
+    hardened: the macro is finished, its pins are declared on the met4 pin
+    layer, and what a tile router needs from it is where they are. Running
+    an extraction over a whole digital half to rediscover that would cost
+    minutes and answer a question nobody asked.
+
+    `escapes` and `to_face` are therefore empty rather than guessed. Every
+    one of these pins is on the macro's **bottom** edge, at y 0.5 in its own
+    frame, facing the analog strip -- which is what makes this tractable and
+    is asserted rather than assumed by
+    `test_every_analog_facing_pin_is_on_the_face_the_strip_is_on`.
+    """
+    import klayout.db as db
+
+    layout = db.Layout()
+    layout.read(str(path))
+    top = layout.top_cell()
+    wanted = {macro_port(net): net for net, party in boundary().items() if party == DIGITAL}
+    pin_layer = layout.layer(*METALS["met4"][1])
+    found = []
+    for shape in top.shapes(pin_layer).each():
+        if not shape.is_text():
+            continue
+        label = shape.text.string
+        if label not in wanted:
+            continue
+        x, y = shape.text.x * layout.dbu, shape.text.y * layout.dbu
+        found.append(
+            Port(
+                block=MACRO,
+                terminal=label,
+                net=wanted[label],
+                layer="met4",
+                x=x,
+                y=y,
+                size=(0.0, 0.0),
+                to_face={},
+                escapes={},
+            )
+        )
+    missing = set(wanted) - {port.terminal for port in found}
+    if missing:
+        raise KeyError(f"{path} carries no pin label for {sorted(missing)}")
+    return found
+
+
 def ports(block: str, path: pathlib.Path) -> list[Port]:
     """One block's ports, from its labels and the metal under them."""
     import klayout.db as db

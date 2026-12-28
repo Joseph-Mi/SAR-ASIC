@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pathlib
+import re
 import shutil
 
 import pytest
@@ -12,6 +14,8 @@ import sheet
 from interface import N_BITS
 
 needs_xschem = pytest.mark.skipif(shutil.which("xschem") is None, reason="xschem not on PATH")
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture(scope="module")
@@ -107,3 +111,52 @@ def test_a_blocked_face_is_not_reported_clear():
     assert not crossing._clear(own, wall, box, "left", 0.3, 0.3)
     for face in ("right", "bottom", "top"):
         assert crossing._clear(own, wall, box, face, 0.3, 0.3)
+
+
+def test_the_macro_port_name_is_derived_from_the_direction_it_has_there():
+    """`_o` for what the analog half takes in, `_i` for what it drives.
+
+    Derived rather than tabulated on purpose: sixteen rows of a table are
+    sixteen chances to write one that agrees with a mistake, and this
+    project has shipped exactly that twice (the symbol's port order, the
+    comparator's net table). Held against both authorities rather than
+    against itself -- the hardened GDS's own labels, and the port
+    declarations in the RTL.
+    """
+    assert crossing.macro_port("dac_b[3]") == "dac_b_o[3]"
+    assert crossing.macro_port("cmp_out") == "cmp_out_i"
+    assert crossing.macro_port("cmp_out_n") == "cmp_out_n_i"
+    assert crossing.macro_port("sample") == "sample_o"
+
+    rtl = (REPO / "hdl/rtl/sar_top.v").read_text()
+    for net, party in crossing.boundary().items():
+        if party != crossing.DIGITAL:
+            continue
+        base = crossing.macro_port(net).partition("[")[0]
+        assert re.search(rf"\b{re.escape(base)}\b", rtl), (
+            f"{base}, derived for {net}, is declared by no port of sar_top.v"
+        )
+
+
+def test_every_analog_facing_pin_is_on_the_face_the_strip_is_on():
+    """All sixteen sit on the macro's bottom edge, facing the analog half.
+
+    `macro_ports` reads labels instead of extracting, and what makes that
+    enough is this: there is no face question to answer, because there is
+    only one face in play. Asserted rather than assumed -- it is a property
+    of how LibreLane was asked to place these pins, not a law.
+    """
+    pytest.importorskip("gdspy")
+    pytest.importorskip("klayout.db")
+    import template
+
+    try:
+        path = template.macro_gds(REPO)
+    except (FileNotFoundError, ValueError) as why:
+        pytest.skip(f"no hardened macro to read: {why}")
+    ports = crossing.macro_ports(path)
+    want = {net for net, party in crossing.boundary().items() if party == crossing.DIGITAL}
+    assert {port.net for port in ports} == want
+    assert {port.y for port in ports} == {0.5}, (
+        f"not every analog-facing pin is on the bottom edge: {sorted({p.y for p in ports})}"
+    )

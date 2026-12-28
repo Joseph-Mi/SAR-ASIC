@@ -29,6 +29,7 @@ sys.path[:0] = [str(ROOT / p) for p in ("tech", "reference", "model", "sim", "la
 import crossing_nets  # noqa: E402
 import floorplan  # noqa: E402
 import sky130  # noqa: E402
+import template  # noqa: E402
 
 STEP = 1.0
 W, H = 334.88, 225.76
@@ -88,6 +89,11 @@ def main():
 PLACE = {
     floorplan.gds_stem(block): floorplan.PLACEMENT[block.name][:2] for block in floorplan.drawn()
 }
+#: The hardened macro is a placed block too, and leaving it out is what made
+#: every analog-to-digital net read as "fewer than two drawn terminals" --
+#: the same verdict a block that has not been drawn yet gets, so sixteen
+#: crossings sat unmeasured behind a message about missing geometry.
+PLACE[crossing_nets.MACRO] = (0.0, template.analog_strip()[1])
 
 
 def control(nx, ny, blocked, reachable):
@@ -159,6 +165,11 @@ def report():
     control(nx, ny, blocked, reachable)
     by_net = {}
     for block in PLACE:
+        if block == crossing_nets.MACRO:
+            # Its pins are declared, so they are read rather than extracted.
+            for port in crossing_nets.macro_ports(template.macro_gds(ROOT)):
+                by_net.setdefault(port.net, []).append(port)
+            continue
         path = ROOT / "build/layout" / f"{block}.gds"
         if not path.exists():
             print(f"  {block}.gds is not built; its nets will read as one-ended")
