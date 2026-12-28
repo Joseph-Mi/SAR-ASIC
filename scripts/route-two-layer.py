@@ -2352,6 +2352,20 @@ def main():
     out = ROOT / "build/tile/sar_tile_routed.gds"
     draft = ROOT / "build/tile/.candidate.gds"
     draft.parent.mkdir(parents=True, exist_ok=True)
+    # THE TOP CELL IS NAMED AFTER THE FILE, because the DRC gate requires it.
+    #
+    # The layout is read from `sar_tile_draft.gds`, so without this its top
+    # cell keeps the draft's name and the routed artifact claims to be the
+    # unrouted one. `sak-drc.sh` takes a CELLNAME and derives the file from
+    # it, so a mismatch is not cosmetic: it refuses outright --
+    #
+    #   [ERROR] GDS top cell does not match <sar_tile_routed>!
+    #   [ERROR] GDS top cell(s) found: <(UNNAMED) sar_tile_draft>
+    #
+    # -- which is the whole tile going ungraded by five decks, reported as
+    # a naming complaint. Renaming is safe: nothing reads this cell by
+    # name, checked across every script and the Makefile.
+    layout.top_cell().name = out.stem
     layout.write(str(draft))
     # SKIPPABLE, LOUDLY, because the check costs about an hour -- it tests
     # every via cut against every polygon, some 1.66e8 tests -- and that is
