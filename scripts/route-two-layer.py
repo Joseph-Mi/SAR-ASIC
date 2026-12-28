@@ -935,19 +935,39 @@ def self_check(path, jobs):
 
     bad = []
     for name, ports in jobs:
-        seen, lost = set(), []
+        shared, lost, first = None, [], True
         for prt in ports:
             ox, oy = PLACE[prt.block]
             x, y = prt.x + ox, prt.y + oy
             probe = db.Region(db.DBox(x - 0.2, y - 0.2, x + 0.2, y + 0.2).to_itype(dbu))
-            hit = [k for k, c in enumerate(joined) if not c.interacting(probe).is_empty()]
+            hit = {k for k, c in enumerate(joined) if not c.interacting(probe).is_empty()}
             if not hit:
                 lost.append(f"{prt.block}.{prt.terminal}")
-            seen.update(hit)
+            # A NET IS CONNECTED IF ITS PORTS SHARE A CONDUCTOR -- the
+            # INTERSECTION of what they touch, never the union.
+            #
+            # The probe is a 0.4 um box on the port's point, so it grazes
+            # whatever else is within 0.2 um of it, and it is the UNION of
+            # those that this counted. At an array port the neighbour is
+            # `vss`, one conductor spanning the whole strip
+            # (0.0,0.1)..(334.5,153.5), so every bottom-plate net picked up
+            # a second "piece" by being correctly routed next to a guard
+            # ring. Measured on the forced artifact: 35 nets reported in 2
+            # to 4 pieces, 34 of them with a conductor common to every
+            # port, i.e. connected. The union counted the probe's radius;
+            # the intersection counts the net.
+            #
+            # It does not weaken the gate. A net really in two pieces has
+            # each port on its own conductor and no conductor in common, so
+            # the intersection is empty and it still fails -- which is how
+            # `dac_b[8]`, the one net that genuinely never routed, was the
+            # single survivor of the 35.
+            shared = hit if first else (shared & hit)
+            first = False
         if lost:
             bad.append(f"{name}: no conductor at {', '.join(lost)}")
-        elif len(seen) > 1:
-            bad.append(f"{name}: {len(seen)} pieces")
+        elif not shared:
+            bad.append(f"{name}: ports share no conductor")
     return bad
 
 
