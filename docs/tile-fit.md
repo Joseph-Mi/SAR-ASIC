@@ -630,7 +630,7 @@ On met1 it was shown a quarter of the space that exists. It had been solving
 a much harder problem than the die poses, on every layer.
 
 **3. Every net contested itself.** `occupy()` stamped a halo per path cell
-with no deduplication, so one 40-cell route alone read 210 contested cells.
+with no deduplication, so one route of 40 cells alone read 210 contested cells.
 The congestion signal counted wire rather than conflict, the convergence
 exit could never fire, and `history` charged each net for keeping its own
 path.
