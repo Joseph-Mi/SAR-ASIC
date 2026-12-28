@@ -122,9 +122,9 @@ short of the spacing.
 ## Open
 
 * **The faces are the shipped ones and the placement does not settle them.**
-  `PLACEMENT` puts the block at (281.945, 140.520), flush with the strip's
-  top edge and 0.380 from the DAC switches' right edge -- so "the face the
-  consumer is on" would read as *left* for `bit_dac[9:0]` and `phi_dac`,
+  `PLACEMENT` puts the block at (281.945, 134.070), centred in the gap above
+  the comparator and 0.380 from the DAC switches' right edge -- so "the face
+  the consumer is on" would read as *left* for `bit_dac[9:0]` and `phi_dac`,
   not bottom. Measured, that is not the cheap answer and not the obvious one:
 
   - routed with those eleven on the left face, four rows and three rows

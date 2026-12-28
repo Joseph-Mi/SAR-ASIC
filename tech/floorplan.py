@@ -230,13 +230,23 @@ PLACEMENT: dict[str, tuple[float, float, str]] = {
     # `force_en`, `force_hi`), eleven go left to the DAC switches
     # (`bit_dac[9:0]`, `phi_dac`) and one goes to the phase generator.
     #
-    # It is flush with the strip's top edge, so the twelve that cross to the
-    # digital half pay nothing to reach it, and 0.380 from the DAC switches'
-    # right edge, so the eleven that leave pay one clearance. `phi_conv` pays
-    # 52.685 um and is one net. Nothing is squeezed: the full implant
-    # clearance holds on every side, and the second-cheapest position is the
-    # same corner turned.
-    "glue": (281.945, 140.520, "R0"),
+    # The ranking put it flush with the strip's top edge, at y 140.520, on
+    # the argument that the twelve crossing to the digital half would then
+    # pay nothing to reach it. That is a net-length argument and it ignores
+    # that a net has to *turn*: with no gap, the only way out of the top face
+    # is straight up, with nowhere to spread twelve onto a pitch, jog one
+    # around another or land a via. A 0.380 gap is not a channel either --
+    # measured on the DAC's stripe corridor, met4 at 0.30 wide with 0.30
+    # spacing does not fit a lane in it.
+    #
+    # So it is centred in its gap instead: the comparator tops out at
+    # 127.615 and the strip ends at 160.760, which leaves 6.455 um below and
+    # 6.450 above, about ten met4 tracks either way. It costs the twelve
+    # macro-bound nets 6.45 um each, and it is the deliberate trade.
+    # Horizontally nothing moved: still 0.380 from the DAC switches' right
+    # edge, so the eleven that leave pay one clearance, and `phi_conv` pays
+    # 52.685 um and is one net.
+    "glue": (281.945, 134.070, "R0"),
 }
 
 

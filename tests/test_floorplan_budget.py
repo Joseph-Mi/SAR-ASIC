@@ -408,16 +408,43 @@ def test_every_placed_block_is_inside_the_analog_strip():
 
     A placement that hangs over the strip's top edge reaches into the digital
     macro, where nothing of ours is checked at all until the tile is
-    assembled. The glue sits flush with that edge by design -- its twelve
-    macro-bound nets are why -- so this is the assertion that "flush" has not
-    become "past".
+    assembled.
     """
     width, height = template.analog_strip()
     for name, x0, y0, x1, y1 in floorplan.placed():
         assert x0 >= -1e-9 and y0 >= -1e-9, f"{name} starts outside the strip at {x0}, {y0}"
         assert x1 <= width + 1e-9, f"{name} reaches x {x1:.3f} past the strip's {width:.3f}"
         assert y1 <= height + 1e-9, f"{name} reaches y {y1:.3f} past the strip's {height:.3f}"
-    assert max(y1 for _, _, _, _, y1 in floorplan.placed()) == pytest.approx(height, abs=0.001), (
-        "nothing reaches the strip's top edge any more; the glue was placed "
-        "flush with it so its twelve macro-bound nets pay nothing to cross"
+
+
+def test_the_glue_keeps_a_routing_gap_above_and_below_it():
+    """It was flush with the strip's top edge, and flush is not free.
+
+    The first placement put the glue's top at exactly the strip's 160.760 on
+    the argument that its twelve macro-bound nets would then pay nothing to
+    cross. What that reasoning missed is that a net still has to *turn*: with
+    a zero gap the only direction out of the top face is straight up, and
+    there is no room to spread twelve nets onto a pitch, jog one around
+    another, or land a via. A 0.380 gap is likewise not a channel -- measured
+    on the DAC's stripe corridor, met4 at 0.30 wide with 0.30 spacing does not
+    fit a lane in it.
+
+    So the glue is centred in its gap instead. Below it is the comparator,
+    topping out at 127.615; above is the strip's edge. Centred leaves 6.455
+    and 6.450 um, about ten met4 tracks either way, and costs the macro-bound
+    nets 6.45 um each -- which is the trade, taken deliberately.
+    """
+    _, height = template.analog_strip()
+    placed = dict((p[0], p) for p in floorplan.placed())
+    _, _, y0, _, y1 = placed["glue"]
+    below = max(
+        (p[4] for name, p in placed.items() if name != "glue" and p[4] <= y0 + 1e-9), default=0.0
+    )
+    gap_below, gap_above = y0 - below, height - y1
+    assert gap_below >= 1.0 and gap_above >= 1.0, (
+        f"the glue has {gap_below:.3f} um below and {gap_above:.3f} above; "
+        "under a micrometre is not a routing channel, it is a clearance"
+    )
+    assert gap_below == pytest.approx(gap_above, abs=0.05), (
+        f"the glue is not centred in its gap: {gap_below:.3f} below against {gap_above:.3f} above"
     )

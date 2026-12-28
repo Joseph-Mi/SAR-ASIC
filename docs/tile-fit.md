@@ -614,9 +614,10 @@ Ticked here only when the number is beside it, and only against a named file.
       gencell a device at 114.355 x 80.160 um; drawn as two-rail cells it is
       18.180 x 20.240 = 368.0 um2, and **seven blocks are 89.1% of the
       strip** against the seven-block 102.2% this line used to carry. It is
-      placed at (281.945, 140.520), flush with the strip's top edge, chosen
-      by ranking the 67 positions that hold it at the full implant
-      clearance.
+      placed at (281.945, 134.070), chosen by ranking the 67 positions that
+      hold it at the full implant clearance and then centred in the gap
+      above the comparator, which leaves about ten met4 tracks either side
+      instead of the zero that being flush with the strip's edge gave.
 - [ ] `dac_switches` carries **34 antenna violations**, 10 on metal3 and 24
       on metal4, which is why `make antenna` is red. Found when the per-block
       loops stopped swallowing their own failures.
