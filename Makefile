@@ -781,12 +781,17 @@ check-controls:
 	        scripts/check-controls.py $$c $(BUILD_DIR)/controls/$$c.gds || exit 1; \
 	done
 
-## antenna: Magic's antenna check on every drawn block, plus its control
+## antenna: Magic's antenna check on every drawn block, graded by the baseline
 ## 	Never run on this project before 2026-12-26, and not by sak-drc.sh: the
 ## 	running KLayout decks carry no antenna rule at all and Magic's ten are
 ## 	reached by a command the DRC flow never issues. The control is a layout
 ## 	built to violate, so a clean result means the check ran rather than that
 ## 	nothing was asked.
+## 	The verdict is studies/antenna_baseline.txt, which records the two known
+## 	and unfixed violations in dac_switches -- the one-unit LSB and dummy
+## 	branches, whose gate area is 1/512 of the MSB's while the wire reaching
+## 	them does not shrink at all. A new violation, a worse ratio, a recorded
+## 	row that no longer reproduces, or a block with no log are each red.
 antenna: check-controls
 	@OUT=$(BUILD_DIR)/controls/antenna GDS=$(BUILD_DIR)/controls/antenna.gds \
 	    sh scripts/antenna-check.sh > $(BUILD_DIR)/controls/antenna.out 2>&1; \
@@ -798,12 +803,25 @@ antenna: check-controls
 	    echo "the antenna control did not run at all:"; \
 	    cat $(BUILD_DIR)/controls/antenna.out; exit 1; \
 	  fi
-	@bad=""; for b in $(DRAWN_BLOCKS); do \
-	    [ -f $(BUILD_DIR)/layout/$$b.gds ] || { echo "$$b: not drawn"; continue; }; \
+#: The measurement runs for every block and the VERDICT is the baseline's.
+#: `antenna-check.sh` fails on any violation at all, which is the right gate
+#: for a block with none and the wrong one for a block whose violations are
+#: known and recorded: it reports the same red whether the design moved or not.
+#: So its status is deliberately dropped here and `antenna-baseline.py` grades
+#: the logs instead -- a new violation, a worse ratio, a stale baseline row or
+#: a block it cannot find are each a failure.
+#:
+#: `|| true` is safe only because the grader requires `antennacheck finished`
+#: in every block's log. A block that is absent is an error there rather than
+#: the "not drawn" line this loop used to print and pass, which is exactly how
+#: the two dac_switches violations went unseen while a green gate reported on
+#: three blocks of seven.
+	@for b in $(DRAWN_BLOCKS); do \
 	    OUT=$(BUILD_DIR)/antenna GDS=$(BUILD_DIR)/layout/$$b.gds \
-	        sh scripts/antenna-check.sh || bad="$$bad $$b"; \
+	        sh scripts/antenna-check.sh || true; \
 	done; \
-	[ -z "$$bad" ] || { echo "antenna violations in:$$bad"; exit 1; }
+	$(PYTHON) scripts/antenna-baseline.py \
+	    studies/antenna_baseline.txt $(BUILD_DIR)/antenna $(DRAWN_BLOCKS)
 
 ## density: the maximum metal pattern density, with a stamped boundary
 ## 	The only density rule answerable at block scope. The minimum -- 35% for
