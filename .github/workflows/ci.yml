@@ -171,7 +171,13 @@ jobs:
     # longer. A wedged level would therefore have taken the job rather than
     # naming itself, which is the one thing these numbers exist to prevent,
     # and nothing could notice because the claim was in a comment.
-    timeout-minutes: 275
+    #
+    # 275 until the glue's two gates and the antenna/density/floating-metal
+    # step were added, which is 35 minutes of step budget: the steps now cap
+    # at 295 and `test_a_job_outlives_the_sum_of_its_steps` failed on exactly
+    # the arithmetic it exists for. 310 restores the 15 minutes of headroom
+    # the file carried before.
+    timeout-minutes: 310
     steps:
       - uses: actions/checkout@v4
 
