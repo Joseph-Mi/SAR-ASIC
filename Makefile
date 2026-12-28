@@ -745,6 +745,28 @@ dac-switch-layout:
 #: left out of one of them.
 DRAWN_BLOCKS = strongarm top_switch phase_gen input_switches dac_switches cap_array glue
 
+#: Which target draws each of those. A map rather than a naming rule, because
+#: two of the stems do not match their target: the comparator's GDS is
+#: `strongarm.gds`, and the array's target is `array-layout`.
+#: `test_every_drawn_block_has_a_target_that_draws_it` holds the two together.
+LAYOUT_TARGET_strongarm      = comparator-layout
+LAYOUT_TARGET_top_switch     = top-switch-layout
+LAYOUT_TARGET_phase_gen      = phase-gen-layout
+LAYOUT_TARGET_input_switches = input-switch-layout
+LAYOUT_TARGET_dac_switches   = dac-switch-layout
+LAYOUT_TARGET_cap_array      = array-layout
+LAYOUT_TARGET_glue           = glue-layout
+
+## layouts: draw every block of DRAWN_BLOCKS
+## 	So that a gate which loops over them grades the DESIGN rather than
+## 	whichever blocks happen to be on disk. CI built three of the seven, so
+## 	`antenna`, `density` and `erc` -- the three checks added precisely
+## 	because no deck asks them -- were each reporting on three blocks and
+## 	saying "not drawn" for the rest, including the one block with real
+## 	antenna violations. Measured: 2 s + 11 s + 44 s + 15 s for the four
+## 	that were missing, so the coverage was not bought with runtime.
+layouts: $(foreach b,$(DRAWN_BLOCKS),$(LAYOUT_TARGET_$(b)))
+
 ## check-controls: draw the three layouts built to fail
 ## 	Each check below refuses to report a pass until the same command has
 ## 	been seen to report a failure. The controls used to live in gitignored
@@ -944,6 +966,7 @@ lvs-top-switch: top-switch-layout
 .PHONY: top-switch-layout drc-top-switch lvs-top-switch
 .PHONY: dac-switch-layout drc-dac-switch lvs-dac-switch
 .PHONY: antenna density erc check-controls glue-layout drc-glue lvs-glue pex-glue glue-pex-table verify-glue
+.PHONY: layouts
 
 
 ## harden: place and route the digital macro at the committed die height

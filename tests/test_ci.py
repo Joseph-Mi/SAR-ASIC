@@ -104,3 +104,32 @@ def test_every_shell_script_the_makefile_runs_goes_through_sh():
         "a recipe runs a shell script without `sh`, so it needs an exec bit "
         "that this checkout's core.fileMode=false cannot keep: " + "; ".join(bare)
     )
+
+
+def test_every_drawn_block_has_a_target_that_draws_it():
+    """`DRAWN_BLOCKS` and `LAYOUT_TARGET_*` are two halves of one fact.
+
+    A block named in the first with no entry in the second expands to nothing
+    in `layouts`, and `$(foreach)` over a missing variable is **silent** --
+    which is the failure this repository keeps paying for, a gate that
+    reports on whatever it found rather than on what it was asked about.
+
+    The gates that loop over `DRAWN_BLOCKS` print "not drawn" and carry on,
+    so in CI, where only three of the seven were built, `antenna`, `density`
+    and `erc` each graded three blocks. One of the four they skipped is the
+    only block in the tree with real antenna violations.
+    """
+    makefile = (REPO / "Makefile").read_text()
+    declared = re.search(r"^DRAWN_BLOCKS = (.*)$", makefile, re.M)
+    assert declared, "DRAWN_BLOCKS is not declared"
+    blocks = declared.group(1).split()
+    targets = dict(re.findall(r"^LAYOUT_TARGET_(\w+)\s*=\s*(\S+)$", makefile, re.M))
+
+    assert set(blocks) == set(targets), (
+        f"blocks with no target: {sorted(set(blocks) - set(targets))}; "
+        f"targets for no block: {sorted(set(targets) - set(blocks))}"
+    )
+    for block, target in sorted(targets.items()):
+        assert re.search(rf"^{re.escape(target)}:", makefile, re.M), (
+            f"{block} names {target}, which is not a rule in the Makefile"
+        )
