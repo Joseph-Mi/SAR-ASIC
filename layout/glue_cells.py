@@ -500,7 +500,8 @@ class Router:
         pending = True
         while todo:
             targets = {n: k for k, g in enumerate(todo) for n in g}
-            path = self.search(net, sources, targets.__contains__, pressure, cuts_of(paths, access))
+            mine = cut_layers(paths, access)[1]
+            path = self.search(net, sources, targets.__contains__, pressure, mine)
             if path is None:
                 raise SystemExit(f"{net}: no path")
             group = todo.pop(targets[path[-1]])
@@ -522,7 +523,8 @@ class Router:
                 "bottom": lambda n: n[0] == 1 and n[2] == self.jmin,
                 "top": lambda n: n[0] == 1 and n[2] == self.jmax,
             }[face]
-            path = self.search(net, tree or set(first), goal, pressure, cuts_of(paths, access))
+            mine = cut_layers(paths, access)[1]
+            path = self.search(net, tree or set(first), goal, pressure, mine)
             if path is None:
                 raise SystemExit(f"{net}: no path to the {face} face")
             if pending:
@@ -535,28 +537,60 @@ class Router:
 
 
 def crowded(at, cuts) -> bool:
-    """Is there another cut within one grid step? Cuts 0.24 um apart break
-    via spacing, and their pads meet in a neck under the width rule."""
+    """Is there another cut *of the same layer* within one grid step?
+
+    Both populations this is asked about are square and the grid is 0.24, so
+    a neighbour is 0.24 away orthogonally and 0.3394 diagonally, and the
+    nearest approach of two axis-aligned squares offset diagonally is their
+    corners. Against sky130's own figures every neighbour in the eight is a
+    spacing violation, which is why the test is the eight and not the four:
+
+        mcon  0.17 wide, 0.19 apart -> orthogonal gap 0.07, diagonal 0.0990
+        via1  0.15 wide, 0.17 apart -> orthogonal gap 0.09, diagonal 0.1273
+
+    What it must NOT be asked is whether an mcon is near a via1. See
+    `cut_layers`.
+    """
     i, j = at
     return any((a, b) != at and abs(a - i) <= 1 and abs(b - j) <= 1 for a, b in cuts)
 
 
-def cuts_of(paths, access) -> set:
-    """Where a net has a via1 or an mcon."""
-    found = {(a[1], a[2]) for a in access if a and a[0] == 0}
+def cut_layers(paths, access) -> tuple[set, set]:
+    """Where a net has an mcon, and where it has a via1 -- kept apart.
+
+    An access node is contacted with `MCON_GDS` and a z transition with
+    `VIA1_GDS`: two layers. sky130 states a spacing between two mcons and a
+    spacing between two via1s and **none between an mcon and a via1** -- the
+    only geometry they share is the metal1 pad both draw, and that is one
+    polygon of one net, which is what a pad is for.
+
+    Measuring them as one population is what this returned until it was
+    measured. It refused a via beside the very pin that via is reaching, and
+    a pin is where the cell put the device's contact, so no routing choice
+    could satisfy the refusal: **18 of 18 (rows, seed) trials failed to
+    converge**, every residual fault was an mcon against a via1, and the
+    populations that do carry a rule -- via1 against via1, mcon against mcon
+    -- were empty at every iteration of every trial. A rule applied across
+    the boundary of the thing it governs, which is this project's most
+    repeated error shape, and here it did not merely mis-measure: it made the
+    block undrawable.
+    """
+    pins = {(a[1], a[2]) for a in access if a and a[0] == 0}
+    vias = set()
     for path in paths:
-        found |= {(a[1], a[2]) for a, b in itertools.pairwise(path) if a[0] != b[0]}
-    return found
+        vias |= {(a[1], a[2]) for a, b in itertools.pairwise(path) if a[0] != b[0]}
+    return pins, vias
 
 
 def own_faults(paths, access) -> list:
     """Nodes where a net breaks a rule against itself.
 
-    Two cuts within a step of each other, or two nodes touching only at a
-    corner, whose metal meets in a sliver.
+    Two cuts of one layer within a step of each other, or two nodes touching
+    only at a corner, whose metal meets in a sliver.
     """
-    cuts = cuts_of(paths, access)
-    faults = [(z, i, j) for i, j in cuts if crowded((i, j), cuts) for z in (0, 1)]
+    faults = []
+    for cuts in cut_layers(paths, access):
+        faults += [(z, i, j) for i, j in cuts if crowded((i, j), cuts) for z in (0, 1)]
     nodes = {n for path in paths for n in path} | set(access)
     for z, i, j in nodes:
         for di, dj in ((1, 1), (1, -1)):
