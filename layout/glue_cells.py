@@ -480,7 +480,7 @@ class Router:
                     heapq.heappush(queue, (total, nxt))
         return None
 
-    def net(self, net, groups, face, pressure):
+    def net(self, net, groups, face, pressure, band=None):
         """A tree joining every access group, and the face if it is a port.
 
         Returns (paths, chosen access nodes, exit node).
@@ -523,10 +523,21 @@ class Router:
                 "bottom": lambda n: n[0] == 1 and n[2] == self.jmin,
                 "top": lambda n: n[0] == 1 and n[2] == self.jmax,
             }[face]
+            where = ""
+            if band is not None:
+                low, high = band
+                axis = 2 if face in ("left", "right") else 1
+                on_face = goal
+
+                def goal(node, on_face=on_face, axis=axis, low=low, high=high):
+                    """On the face, and inside this net's own stretch of it."""
+                    return on_face(node) and low <= node[axis] <= high
+
+                where = f", between {low} and {high} along it"
             mine = cut_layers(paths, access)[1]
             path = self.search(net, tree or set(first), goal, pressure, mine)
             if path is None:
-                raise SystemExit(f"{net}: no path to the {face} face")
+                raise SystemExit(f"{net}: no path to the {face} face{where}")
             if pending:
                 access = [path[0]]
             paths.append(path)
@@ -599,7 +610,50 @@ def own_faults(paths, access) -> list:
     return faults
 
 
-def route(router: Router, pins: dict, faces: dict, iterations: int = 200, seed: int = 1):
+def ordered_bands(names, low: int, high: int) -> dict:
+    """One disjoint band of the free axis per name, in the order given.
+
+    What this buys is a port *order*, and the reason it is spelled as a
+    property of each net's goal rather than as a sequence the nets are
+    routed in is that `route` reroutes in a shuffled order and rips up
+    whatever it has: a rule that reads "leave to the right of the last one"
+    would hold or not hold depending on the shuffle, while a band is
+    honoured by every iteration and by every rip-up.
+
+    A band is at least two steps wide because two nets one step apart is a
+    conflict -- the router claims a 3x3 halo around every node it uses -- so
+    bands of one would make the negotiation decide the order after all, at
+    the boundaries.
+
+    Both edges come off the same floor for that reason. Taking the high edge
+    from `ceil` reads as the obvious way to use the whole face and makes each
+    band's last step the next band's first, so two neighbours could sit on
+    one node and the order between them would be whatever the negotiation
+    settled -- the one thing a band exists to take away from it. It drew a
+    face that happened to come out in order, which is why the control for it
+    is arithmetic and not a routed block.
+    """
+    span = high - low + 1
+    if span < 2 * len(names):
+        raise SystemExit(
+            f"{len(names)} ordered ports want {2 * len(names)} steps of face and "
+            f"the face has {span}: widen the block or drop the order"
+        )
+    share = span / len(names)
+    return {
+        name: (low + math.floor(k * share), low + math.floor((k + 1) * share) - 1)
+        for k, name in enumerate(names)
+    }
+
+
+def route(
+    router: Router,
+    pins: dict,
+    faces: dict,
+    bands: dict | None = None,
+    iterations: int = 200,
+    seed: int = 1,
+):
     rng = random.Random(seed)
     names = sorted(
         (n for n in set(pins) if len(pins[n]) > 1 or n in faces),
@@ -611,7 +665,9 @@ def route(router: Router, pins: dict, faces: dict, iterations: int = 200, seed: 
         for net in names:
             if net in found:
                 router.mark(net, {n for p in found[net][0] for n in p} | set(found[net][1]), -1)
-            found[net] = router.net(net, pins[net], faces.get(net), pressure)
+            found[net] = router.net(
+                net, pins[net], faces.get(net), pressure, (bands or {}).get(net)
+            )
             router.mark(net, {n for p in found[net][0] for n in p} | set(found[net][1]), 1)
         conflicts = []
         for net in names:
@@ -627,7 +683,16 @@ def route(router: Router, pins: dict, faces: dict, iterations: int = 200, seed: 
         pressure *= 1.3
         pressure = min(pressure, 1e3)
         rng.shuffle(names)
-    raise SystemExit(f"routing did not converge: {len(conflicts)} conflicting nodes")
+    census: dict = {}
+    for net in names:
+        nodes = {n for p in found[net][0] for n in p} | set(found[net][1])
+        count = sum(1 for node in nodes if router.others(net, node))
+        if count:
+            census[net] = count
+    raise SystemExit(
+        f"routing did not converge: {len(conflicts)} conflicting nodes, "
+        f"{sorted(census.items(), key=lambda kv: -kv[1])}"
+    )
 
 
 # --- the block ----------------------------------------------------------------
@@ -653,6 +718,10 @@ def build(
     share: bool = True,
     margin: int = 4,
     seed: int = 1,
+    port_order: dict | None = None,
+    iterations: int = 200,
+    snake: bool = True,
+    channel: int = 0,
 ) -> Built:
     import gdspy
 
@@ -661,7 +730,8 @@ def build(
     widths = {name: width_of(cells[name], share) for name in order}
     runs = glue_place.split_order(order, widths, rows, BREAK)
     stacked = [
-        [cells[name] for name in (run if k % 2 == 0 else run[::-1])] for k, run in enumerate(runs)
+        [cells[name] for name in (run if not snake or k % 2 == 0 else run[::-1])]
+        for k, run in enumerate(runs)
     ]
 
     draw = Drawing(top)
@@ -671,7 +741,7 @@ def build(
     imax = round((placed.width) / GRID) + margin
     right = node_x(imax)
     jmin = -4
-    jmax = math.ceil((placed.height - GRID_Y0) / GRID) + 3
+    jmax = math.ceil((placed.height - GRID_Y0) / GRID) + 3 + channel
     frame(draw, placed, rows, mirror, 0.0, right)
 
     router = Router(0, imax, jmin, jmax)
@@ -697,7 +767,16 @@ def build(
                 for di in (-1, 0, 1):
                     router.block((0, i + di, j), but=net)
 
-    found = route(router, placed.pins, faces, seed=seed)
+    # The straps own the three leftmost and three rightmost columns on
+    # metal2, so an ordered face is divided over what is left of it.
+    bands: dict = {}
+    for face, names in (port_order or {}).items():
+        if face in ("top", "bottom"):
+            bands.update(ordered_bands(names, min(straps.values()) + 2, max(straps.values()) - 2))
+        else:
+            bands.update(ordered_bands(names, jmin, jmax))
+
+    found = route(router, placed.pins, faces, bands, iterations=iterations, seed=seed)
 
     metal = (sky130.METAL1_GDS, sky130.METAL2_GDS)
     pin_layers = (

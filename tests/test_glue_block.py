@@ -223,7 +223,31 @@ def test_the_spacing_between_two_cuts_on_the_grid_is_a_violation_both_ways():
     assert diagonal > glue_cells.GRID
 
 
-def test_the_block_the_driver_ships_still_routes():
+@pytest.fixture(scope="module")
+def shipped():
+    """The block the driver ships, routed once for the tests that need it.
+
+    Routed rather than read, for the reason the first of those tests gives,
+    and routed once because it is a minute: two tests that each build it
+    are two minutes of pull request to answer one question about one block.
+    """
+    pytest.importorskip("gdspy")
+    driver = _glue_driver()
+    drawn = analog.force_glue_devices(scheme=driver.scheme())
+    found = comparator_layout.devices_from("\n".join(line for line in drawn if line.strip()))
+    return driver, glue_cells.build(
+        found,
+        analog.force_glue_terminals(),
+        driver.faces(),
+        driver.ROWS,
+        top="glue",
+        margin=driver.MARGIN,
+        channel=driver.CHANNEL,
+        port_order={"top": driver.top_order()},
+    )
+
+
+def test_the_block_the_driver_ships_still_routes(shipped):
     """The gate that was missing, and the reason the defect above shipped.
 
     Every other drawn-block test here is `skipif(not GDS.exists())`, so a
@@ -239,17 +263,114 @@ def test_the_block_the_driver_ships_still_routes():
     layout has to answer is worth.
 
     The other row counts are a measurement and not a gate: 2, 3 and 5 route
-    to 370.3, 360.3 and 385.4 um2 against this one's 368.0, recorded in
-    `docs/glue-layout.md`. Routing all four costs four minutes and would be
-    paid on every pull request to re-establish a figure that only moves when
-    the router does.
+    to 370.3, 360.3 and 385.4 um2 against this count's 368.0 -- all four
+    before the face was ordered, which is the comparison that was being
+    made and is recorded that way in `docs/glue-layout.md`. Routing them
+    again costs four minutes a pull request to re-establish a figure that
+    only moves when the router does.
+
+    The size here is the ordered block's, so it is 23.120 tall where the
+    unordered one is 20.240: the fan-out channel `scripts/glue-layout.py`
+    measures is 12 grid rows of metal1 between the cells and the face, and
+    the width is unchanged at 18.180.
     """
-    gdspy = pytest.importorskip("gdspy")
-    del gdspy
-    driver = _glue_driver()
-    drawn = analog.force_glue_devices(scheme=driver.scheme())
-    found = comparator_layout.devices_from("\n".join(line for line in drawn if line.strip()))
-    built = glue_cells.build(
-        found, analog.force_glue_terminals(), driver.faces(), driver.ROWS, top="glue"
+    _driver, built = shipped
+    assert (round(built.width, 3), round(built.height, 3)) == (18.180, 23.120)
+
+
+#: What the top face presented before it was ordered, left to right, as the
+#: control for the crossing count below. Measured, not invented: this is the
+#: order `make glue-layout` drew when the face predicate accepted any column
+#: of the top row.
+SCRAMBLED = (
+    "force_hi",
+    "dac_b[0]",
+    "dac_b[9]",
+    "dac_b[1]",
+    "force_en",
+    "dac_b[2]",
+    "dac_b[5]",
+    "dac_b[8]",
+    "dac_b[6]",
+    "dac_b[7]",
+    "dac_b[3]",
+    "dac_b[4]",
+)
+
+
+def crossings(have, want) -> int:
+    """How many pairs of nets must cross between two faces.
+
+    Two faces presenting the same nets in different orders force exactly one
+    crossing per inverted pair, whatever the router does in between -- so
+    this is a lower bound on the tile's crossings at this boundary and not a
+    property of any particular route.
+    """
+    rank = {net: k for k, net in enumerate(want)}
+    return sum(
+        1
+        for a in range(len(have))
+        for b in range(a + 1, len(have))
+        if rank[have[a]] > rank[have[b]]
     )
-    assert (round(built.width, 3), round(built.height, 3)) == (18.180, 20.240)
+
+
+def test_the_crossing_count_sees_the_order_this_replaced():
+    """The control, so that a zero below is a measurement and not a blind count.
+
+    A metric that cannot report a large number is indistinguishable from one
+    that reports nothing, and this repository has believed such a number
+    twice. `SCRAMBLED` is what the face really presented, so the same
+    function that grades the drawn block has to read 36 crossings of a
+    possible 66 on it -- and nothing on its own order.
+    """
+    want = _glue_driver().top_order()
+    assert sorted(SCRAMBLED) == sorted(want), "the control is not over the same twelve nets"
+    assert crossings(SCRAMBLED, want) == 36
+    assert crossings(want, want) == 0
+
+
+def test_an_ordered_face_gives_every_port_a_band_of_its_own():
+    """`ordered_bands` is what makes the order a property of the goal.
+
+    Disjoint and ascending, because that is the order itself; at least two
+    steps wide, because the router claims a 3x3 halo around every node it
+    uses, so two ports one step apart are in conflict and the negotiation
+    would end up deciding the order at the band boundaries. And a face too
+    narrow for the ports asked of it is refused rather than squeezed, which
+    is the control: the alternative is bands of one step that silently stop
+    ordering anything.
+    """
+    names = [f"n{k}" for k in range(12)]
+    bands = glue_cells.ordered_bands(names, 3, 77)
+    assert [bands[n] for n in names] == sorted(bands[n] for n in names)
+    for name, (low, high) in bands.items():
+        assert high - low + 1 >= 2, f"{name} got a band of one step"
+    for a, b in zip(names, names[1:], strict=False):
+        assert bands[a][1] < bands[b][0], f"{a} and {b} share a step"
+    with pytest.raises(SystemExit, match="ordered ports want"):
+        glue_cells.ordered_bands(names, 3, 20)
+
+
+def test_the_top_face_presents_its_ports_in_the_macros_pin_order(shipped):
+    """Zero crossings at the boundary the glue exists to serve.
+
+    The glue's twelve top ports face the hardened macro's twelve bottom
+    pins, and before this they were in two unrelated orders -- 36 of the 66
+    pairs inverted, every one of them a crossing the tile router had to
+    find a layer and a via pair for. The order is not written down at
+    either end: the macro's is read from the pin template it was hardened
+    from, and the glue's is what the drawn block emits.
+
+    This routes the block rather than reading the committed GDS, for the
+    reason `test_the_block_the_driver_ships_still_routes` gives: a
+    generator that converges on nothing writes no file, and a suite of
+    `skipif(not GDS.exists())` reads clean.
+    """
+    driver, built = shipped
+    top = {net: x for net, (face, x, _y) in built.ports.items() if face == "top"}
+    want = driver.top_order()
+    assert set(top) == set(want)
+    have = sorted(top, key=lambda net: top[net])
+    assert have == want, f"the face presents {have}"
+    assert crossings(have, want) == 0

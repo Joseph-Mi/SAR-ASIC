@@ -19,7 +19,7 @@ run both gates.
 
 ## What every gate reads
 
-All of it on `build/layout/glue.gds` at `GLUE_ROWS` 4, 18.180 x 20.240 um.
+All of it on `build/layout/glue.gds` at `GLUE_ROWS` 4, 18.180 x 23.120 um.
 
 | Gate | Result |
 |---|---|
@@ -69,9 +69,12 @@ No metal3 or metal4 is used, so both are free above the block.
 
 ## Size
 
-18.18 x 20.24 um in four rows (`GLUE_ROWS`). Measured over the whole grid the
-generator offers, at two seeds each, and the answer does not depend on the
-seed:
+18.18 x 23.12 um = 420.3 um2 in four rows (`GLUE_ROWS`), of which 2.88 um of
+height is the fan-out channel that buys the ordered top face below.
+
+The row count was measured over the whole grid the generator offers, at two
+seeds each, before the face was ordered -- so these four are a comparison
+among themselves and not with the shipped block:
 
 | rows | bbox | area | seed 1 | seed 2 |
 |---|---|---|---|---|
@@ -83,6 +86,43 @@ seed:
 Four is kept because it is the squarest, which is what a block wedged between
 two halves of a tile wants; the area argument does not choose, since the
 spread across all four is under 7%.
+
+## The top face is in the macro's pin order
+
+The twelve nets that leave the top face -- `dac_b[9:0]`, `force_en`,
+`force_hi` -- face the hardened macro's twelve bottom pins, and the two
+orders were unrelated: 36 of the 66 pairs inverted, and an inversion is a
+crossing the tile router has to find a layer and a via pair for whatever it
+does, because the count is a property of the two orders and not of the
+search.
+
+Neither order is written down. The macro's is read from the pin template its
+hardening config names (`template.macro_pins`), and the glue's is whatever
+the drawn block emits, so the fix is to make the glue's follow the macro's:
+`ordered_bands` gives each port a disjoint stretch of the face and the
+router's goal is narrowed to it, which holds under the negotiation's rip-ups
+in a way "leave to the right of the last one" would not.
+
+What it costs is routing room, and the measurement is in
+`scripts/glue-layout.py`: a wider frame and a taller fan-out channel buy the
+same thing at different prices, and the channel is cheaper by 45.1 um2 and
+by half the run time. Both numbers are three seeds, because a setting that
+routes on the shipped seed and not its neighbours is the seed's result.
+
+| setting | seeds 1, 2, 3 | bbox | area |
+|---|---|---|---|
+| margin 4, channel 0 | fail, fail, fail | -- | -- |
+| margin 12, channel 0 | ok, fail, ok | 22.020 x 20.240 | 445.7 um2 |
+| margin 14, channel 0 | ok, ok, ok | 22.980 x 20.240 | 465.1 um2 |
+| margin 20, channel 0 | ok, ok, ok | 25.860 x 20.240 | 523.4 um2 |
+| margin 4, channel 6 | fail, fail, ok | 18.180 x 21.680 | 394.1 um2 |
+| **margin 4, channel 12** | **ok, ok, ok** | **18.180 x 23.120** | **420.3 um2** |
+
+The conflict census is why the channel was tried: at 40 iterations it names
+the shared fan-out nets first -- `sel` 13, `sel_hi` 9, `bit_dac[4]` 7,
+`force_en` 7, nineteen nets in all -- which is metal1 transport over the
+cells, not width at the face. Widening the frame pays for that transport in
+both dimensions; the channel pays for it in the one it happens in.
 
 This table is the second one. The first said "five did not route", and five
 routes: it failed on the convergence defect below, as did the other three --
