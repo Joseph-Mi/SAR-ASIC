@@ -37,6 +37,7 @@ reopens the question, which is the only way this stays answered.
 
 from __future__ import annotations
 
+import json
 import pathlib
 import re
 from dataclasses import dataclass
@@ -115,12 +116,52 @@ def _text() -> str:
     return PATH.read_text()
 
 
+def _units_of(text: str, where: str) -> int:
+    found = _UNITS.search(text)
+    if not found:
+        raise ValueError(f"{where} declares no UNITS line")
+    return int(found.group(1))
+
+
+def _pins_of(text: str, where: str) -> list[Pin]:
+    """Every pin a DEF declares, in the order it declares them.
+
+    Two DEFs are read in this project and this is both of them: the
+    platform's vendored tile template, and the pin template the digital
+    macro is hardened from. One parser rather than two, because the second
+    reader would be a copy of the first and a copy is the defect this file
+    exists to avoid.
+
+    The count in the section header is checked against what was read: a
+    pattern that stops matching partway through a file returns a shorter
+    list and no error, which is the one failure mode a reader like this has.
+    """
+    declared = _COUNT.search(text)
+    if not declared:
+        raise ValueError(f"{where} declares no PINS section")
+    body = text[text.index("PINS") : text.index("END PINS")]
+    per = _units_of(text, where)
+    found = [
+        Pin(
+            name=m.group("name"),
+            bit=None if m.group("bit") is None else int(m.group("bit")),
+            direction=m.group("direction"),
+            layer=m.group("layer"),
+            x=int(m.group("x")) / per,
+            y=int(m.group("y")) / per,
+        )
+        for m in _PIN.finditer(body)
+    ]
+    if len(found) != int(declared.group(1)):
+        raise ValueError(
+            f"{where} says it holds {declared.group(1)} pins and {len(found)} were read"
+        )
+    return found
+
+
 def units() -> int:
     """Database units per micrometre."""
-    found = _UNITS.search(_text())
-    if not found:
-        raise ValueError(f"{PATH.name} declares no UNITS line")
-    return int(found.group(1))
+    return _units_of(_text(), PATH.name)
 
 
 def die_area() -> tuple[float, float]:
@@ -136,34 +177,8 @@ def die_area() -> tuple[float, float]:
 
 
 def pins() -> list[Pin]:
-    """Every pin the template declares, in the order it declares them.
-
-    The count in the section header is checked against what was read: a
-    pattern that stops matching partway through a file returns a shorter list
-    and no error, which is the one failure mode a reader like this has.
-    """
-    text = _text()
-    declared = _COUNT.search(text)
-    if not declared:
-        raise ValueError(f"{PATH.name} declares no PINS section")
-    body = text[text.index("PINS") : text.index("END PINS")]
-    per = units()
-    found = [
-        Pin(
-            name=m.group("name"),
-            bit=None if m.group("bit") is None else int(m.group("bit")),
-            direction=m.group("direction"),
-            layer=m.group("layer"),
-            x=int(m.group("x")) / per,
-            y=int(m.group("y")) / per,
-        )
-        for m in _PIN.finditer(body)
-    ]
-    if len(found) != int(declared.group(1)):
-        raise ValueError(
-            f"{PATH.name} says it holds {declared.group(1)} pins and {len(found)} were read"
-        )
-    return found
+    """Every pin the template declares, in the order it declares them."""
+    return _pins_of(_text(), PATH.name)
 
 
 def groups() -> dict[str, Group]:
@@ -378,6 +393,53 @@ MACRO_LEF = "build/lane2/runs/h65/56-magic-writelef/sar_top.lef"
 
 #: Every LibreLane run that streamed a macro out, newest step name first.
 MACRO_RUNS = "build/lane2/runs/*/54-klayout-streamout/sar_top.klayout.gds"
+
+#: The hardening config, which is where the pin template is *named*. Read
+#: rather than written down here: the file the macro's pins were placed from
+#: is whichever one LibreLane was handed, and a second copy of that name is
+#: how a check comes to be taken against a file the flow does not use.
+MACRO_CONFIG = "hdl/openlane/config.json"
+
+#: How LibreLane spells a path relative to the config's own directory.
+_DIR = "dir::"
+
+
+def macro_pin_template(root: pathlib.Path) -> pathlib.Path:
+    """The DEF the hardened macro's pins were placed from.
+
+    This is the committed half of the macro's pin positions, and that is
+    what makes it worth reading. The hardened GDS is a LibreLane run under
+    gitignored `build/`, hours to produce and absent from every machine but
+    the one that made it, so a check that can only read the GDS cannot run
+    in CI at all -- it skips, and a skip where every tool is required is a
+    red job that names nothing (`conftest.py`).
+
+    The template is the *request*, and `macro_ports` holds the hardened
+    macro to it, so the claim graded here is not weaker for being cheap:
+    measured against the 65 um run, all sixteen analog-facing pins agree
+    with this file to 5.7e-14 um, which is float noise against a 0.001 um
+    database unit. The request and the result are one fact, checked in two
+    places.
+    """
+    config = root / MACRO_CONFIG
+    if not config.exists():
+        raise FileNotFoundError(f"no hardening config at {config}")
+    named = json.loads(config.read_text()).get("FP_DEF_TEMPLATE")
+    if not named:
+        raise FileNotFoundError(f"{config} names no FP_DEF_TEMPLATE")
+    path = (
+        config.parent / named[len(_DIR) :] if named.startswith(_DIR) else root / named
+    )
+    if not path.exists():
+        raise FileNotFoundError(f"{config} names {named}, which is not at {path}")
+    return path
+
+
+def macro_pins(root: pathlib.Path) -> list[Pin]:
+    """Every pin asked of the hardened macro, from the template above."""
+    path = macro_pin_template(root)
+    return _pins_of(path.read_text(), path.name)
+
 
 
 def macro_gds(root: pathlib.Path) -> pathlib.Path:

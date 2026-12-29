@@ -298,3 +298,37 @@ def test_the_macro_is_chosen_by_its_height_and_a_near_miss_is_refused(tmp_path):
     _fake_macro(wrong, "committed", want + 5.0)
     with pytest.raises(ValueError, match=f"{want}"):
         template.macro_gds(wrong)
+
+
+def test_the_pin_template_is_the_file_the_hardening_config_names(tmp_path):
+    """Which DEF the macro's pins came from is read, never written down twice.
+
+    The name of that file is a fact the flow already holds -- LibreLane is
+    handed it as `FP_DEF_TEMPLATE` -- so a checker that carried its own copy
+    could be graded against a file the harden does not use, which is this
+    repository's most repeated defect and the one `macro_gds` above exists
+    to undo. The `dir::` prefix resolves against the config's own directory,
+    which is the half that a hand-written path gets wrong.
+
+    The controls are the two ways the pair can be broken: a config that
+    names nothing, and a config that names a file which is not there. Both
+    must raise rather than return a path, because a reader that falls back
+    to a default reports on whatever it found.
+    """
+    root = pathlib.Path(template.__file__).resolve().parent.parent
+    named = template.macro_pin_template(root)
+    assert named.exists() and named.suffix == ".def"
+    assert named.parent == (root / template.MACRO_CONFIG).parent, (
+        f"{named} was not resolved against the config's own directory"
+    )
+    assert len(template.macro_pins(root)) > 0
+
+    (tmp_path / "hdl/openlane").mkdir(parents=True)
+    config = tmp_path / template.MACRO_CONFIG
+    config.write_text('{"DESIGN_NAME": "sar_top"}')
+    with pytest.raises(FileNotFoundError, match="FP_DEF_TEMPLATE"):
+        template.macro_pin_template(tmp_path)
+
+    config.write_text('{"FP_DEF_TEMPLATE": "dir::absent.def"}')
+    with pytest.raises(FileNotFoundError, match="absent.def"):
+        template.macro_pin_template(tmp_path)
