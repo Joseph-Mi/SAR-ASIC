@@ -74,6 +74,9 @@ import template  # noqa: E402
 #:
 #: Cost is 3.2x the cells, which the O(1) A* bound pays for.
 STEP = float(os.environ.get("ROUTE_STEP", "0.28"))
+
+#: Record every drawn rectangle with the site that drew it. See `emit`.
+DUMP = os.environ.get("ROUTE_DUMP") == "1"
 GRID = sky130.LAYOUT_GRID
 
 
@@ -1908,10 +1911,28 @@ def main():
     #: reported 2 shorts -- a repair that trades a rule for a short is not
     #: a repair, and only the second gate could say so.
     drawn_by_net: dict = {}
+    #: Every port bridge's grid residual, so the span below can report itself.
+    bridged: list[float] = []
+
+    #: Every rectangle this run drew, with the net and the call site that
+    #: drew it, when ROUTE_DUMP=1. The slivers this router leaves are two
+    #: shapes whose edges miss by nanometres, and no merged layout can say
+    #: WHICH two -- so the only way to name the site is to record it as the
+    #: shape is inserted. Off by default: it is a few megabytes a run.
+    dump = []
 
     def emit(ai, shp, nm):
         routes.shapes(lay[ai]).insert(shp)
         drawn_by_net.setdefault(nm, []).append((ai, shp))
+        if DUMP:
+            b = shp if isinstance(shp, db.Box) else shp.bbox()
+            # The CALLER'S line, read from the frame rather than passed in,
+            # so every one of this function's call sites is labelled and
+            # none can be forgotten -- which is the whole point, since the
+            # site that draws a sliver is the one nobody suspected.
+            dump.append(
+                f"{nm}\t{ai}\t{sys._getframe(1).f_lineno}\t{b.left}\t{b.bottom}\t{b.right}\t{b.top}"
+            )
 
     for name, ports in jobs:
         paths = routed.get(name)
@@ -1988,10 +2009,37 @@ def main():
                         spots.append((al, v))
             for al, spot in spots:
                 tx, ty, face = spot[0], spot[1], spot[2]
+                # THE BRIDGE SPANS BOTH GRIDS, which is what keeps its edges
+                # collinear with the wire it joins.
+                #
+                # A pad is centred on its PORT, wherever the block put it; a
+                # route runs on this router's `STEP` TRACK. Drawn at the
+                # port's own axis the bridge's side lands a grid residual
+                # away from the wire's -- measured, 5 to 45 nm -- and the
+                # union of the two has a hairline spur that is under the
+                # layer's minimum width. That is 43 of the committed route's
+                # width defects, and `scripts/route-xray.py` shows one: a
+                # pad edge at 30.655 against a wire edge at 30.650.
+                #
+                # Spanning `min(px, tx) - half` to `max(px, tx) + half`
+                # makes one rectangle that contains both, so each side is a
+                # single straight edge and no residual survives. The growth
+                # is bounded by half a track, 0.14 um a side, and it is
+                # bounded by the FEATURE rather than by the shape it joins
+                # -- DD-20's rule, whose three failures all ran a fill to
+                # the far end of a trunk.
                 if face in ("left", "right"):
-                    run = (min(px, tx), py - half, max(px, tx), py + half)
+                    run = (min(px, tx), min(py, ty) - half, max(px, tx), max(py, ty) + half)
+                    residual = abs(py - ty)
                 else:
-                    run = (px - half, min(py, ty), px + half, max(py, ty))
+                    run = (min(px, tx) - half, min(py, ty), max(px, tx) + half, max(py, ty))
+                    residual = abs(px - tx)
+                # SAY WHAT THE SPAN WAS WORTH, because a patch that did not
+                # run and a patch that had nothing to do print the same
+                # nothing. The residual is the distance between the port's
+                # axis and the track's; summed, it is the metal this span
+                # added and the sliver it removed.
+                bridged.append(residual)
                 emit(al, dbox(dbu, *run), name)
                 # A PAD ONLY WHERE A VIA IS ACTUALLY BUILT.
                 #
@@ -2193,7 +2241,7 @@ def main():
         every = db.Region(blk.begin_shapes_rec(layout.layer(*spec)))
         every.insert(db.Region(routes.shapes(lay[al])))
         every = every.merged()
-        fired = refused = 0
+        fired = refused = widened = 0
         for nm, items in drawn_by_net.items():
             pads = []
             for port in by_net.get(nm, ()):
@@ -2239,15 +2287,68 @@ def main():
                     for c in cs:
                         if c[2] - c[0] <= 0 or c[3] - c[1] <= 0:
                             continue
+                        # A FILL THINNER THAN THE RULE IS THE DEFECT, NOT
+                        # THE REPAIR.
+                        #
+                        # A candidate spans from the PAD's edge to the
+                        # ROUTE's edge, and those sit on different grids --
+                        # a pad is centred on its port, wherever the block
+                        # put it, while a route runs on this router's
+                        # `STEP` track. Where the two are nearly collinear
+                        # the span between them is nanometres, so this pass
+                        # was drawing 5, 15, 35 and 45 nm wide rectangles:
+                        # measured, its own edge set holds 30.650 beside
+                        # 30.655 and 30.950 beside 30.985, which are two of
+                        # the committed route's width violations by name.
+                        #
+                        # Such a step is not a notch. A staircase between
+                        # two offset rectangles breaks no width rule --
+                        # checked, since the inner edge is interior to the
+                        # merged polygon and no rule applies to it -- so
+                        # the fill accomplishes nothing and is itself the
+                        # only illegal shape there. Refusing it is strictly
+                        # a removal, which is why it needs no collision
+                        # check of its own.
+                        if min(c[2] - c[0], c[3] - c[1]) < LEDGE_FILL:
+                            # WIDEN IT TO THE RULE, do not drop it. Dropping
+                            # was the first version and it was too blunt: it
+                            # took 151 sub-width fills out and with them the
+                            # four on met3 that were squaring a real corner,
+                            # which put two fresh `m3.1` into the deck where
+                            # the array's met3 port meets the route's with
+                            # unaligned edges. Both are true at once -- the
+                            # fill was illegal AND the corner needed one --
+                            # so the answer is a fill of legal size.
+                            #
+                            # Grown about its own centre, so it stays on the
+                            # junction it was computed for, and then put
+                            # through the same collision check as any other
+                            # candidate: a wider fill is more likely to be
+                            # refused, which is the safe direction.
+                            cx, cy = (c[0] + c[2]) / 2, (c[1] + c[3]) / 2
+                            hw = max(c[2] - c[0], LEDGE_FILL) / 2
+                            hh = max(c[3] - c[1], LEDGE_FILL) / 2
+                            c = (cx - hw, cy - hh, cx + hw, cy + hh)
+                            widened += 1
                         cand = db.Region(db.DBox(*c).to_itype(dbu))
                         if not (cand.sized(int(clear / dbu)) & others).is_empty():
                             refused += 1
                             continue
                         routes.shapes(lay[al]).insert(db.DBox(*c).to_itype(dbu))
+                        if DUMP:
+                            bb = db.DBox(*c).to_itype(dbu)
+                            dump.append(
+                                f"LEDGE:{nm}\t{al}\t{sys._getframe().f_lineno}"
+                                f"\t{bb.left}\t{bb.bottom}\t{bb.right}\t{bb.top}"
+                            )
                         fired += 1
         # SAY WHAT IT DID. A no-op and a fix that did not help read the
         # same in a DRC count, and that cost three runs here.
-        print(f"    ledge corners on {lname}: {fired} drawn, {refused} refused", flush=True)
+        print(
+            f"    ledge corners on {lname}: {fired} drawn, {refused} refused,"
+            f" {widened} widened to the rule",
+            flush=True,
+        )
 
     #: THE CLOSE IS SIZED BY THE RULE IT HAS TO SATISFY, PER LAYER.
     #:
@@ -2335,6 +2436,18 @@ def main():
                 routes.shapes(li).insert(hole)
                 filled += 1
     print(f"    hairline holes: {filled} filled, {refused} refused", flush=True)
+    if DUMP:
+        out = pathlib.Path("build/route_shapes.txt")
+        out.write_text("\n".join(dump) + "\n")
+        print(f"    dumped {len(dump)} drawn shapes to {out}", flush=True)
+    if bridged:
+        over = [r for r in bridged if r > 0]
+        print(
+            f"    port bridges spanning both grids: {len(bridged)}, "
+            f"{len(over)} off-track by up to {max(bridged):.3f} um "
+            f"(sum {sum(bridged):.3f})",
+            flush=True,
+        )
 
     # What was DRAWN, checked against what was INTENDED, before it is
     # allowed to exist.
