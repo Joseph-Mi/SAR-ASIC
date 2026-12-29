@@ -1,0 +1,147 @@
+"""The route-quality gate, and whether it can report a defect.
+
+`scripts/route-quality.py` grades the inter-block routing on three things no
+other gate here asks: every via cut covered above and below, no pair of edges
+on a layer closer than that layer's own width rule, and nothing off the
+manufacturing grid. A gate for drawing quality is only worth having if it
+fails on bad drawing, so the tests below build layouts that are wrong in each
+of those ways and require it to say so.
+
+The reason it exists is the measurement it was written to hold: the router
+works on a 0.28 um cell while every port sits where its block put it, so a
+landing's edges and its pad's edges are a few nanometres apart -- the
+committed route carries notches of 5, 20, 25, 30 and 45 nm, which is grid
+residual and not a drawing decision anyone made.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import pathlib
+
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+def _quality():
+    """`scripts/route-quality.py`, whose file name is not an identifier."""
+    pytest.importorskip("klayout.db")
+    spec = importlib.util.spec_from_file_location(
+        "route_quality", ROOT / "scripts" / "route-quality.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _tile(tmp_path, draw) -> pathlib.Path:
+    """A layout with a route cell in a top cell, for `draw` to fill."""
+    import klayout.db as db
+
+    layout = db.Layout()
+    layout.dbu = 0.001
+    top = layout.create_cell("tile")
+    route = layout.create_cell("inter_block_routes")
+    top.insert(db.CellInstArray(route.cell_index(), db.Trans()))
+    draw(layout, route)
+    out = tmp_path / "tile.gds"
+    layout.write(str(out))
+    return out
+
+
+def _box(layout, cell, spec, x0, y0, x1, y1) -> None:
+    import klayout.db as db
+
+    cell.shapes(layout.layer(*spec)).insert(db.Box(x0, y0, x1, y1))
+
+
+def test_a_clean_route_passes(tmp_path):
+    """Two wires a whole cut apart, every layer covering it."""
+    quality = _quality()
+
+    def draw(layout, cell):
+        _box(layout, cell, (70, 20), 0, 0, 2000, 400)
+        _box(layout, cell, (71, 20), 1600, 0, 3600, 400)
+        _box(layout, cell, (70, 44), 1700, 100, 1900, 300)
+
+    assert quality.report(_tile(tmp_path, draw)) == 0
+
+
+def test_a_cut_the_metal_above_does_not_cover_is_reported(tmp_path, capsys):
+    """The defect no DRC deck here grades as a connectivity failure: a via
+    with metal on one side only is legal geometry and an open circuit."""
+    quality = _quality()
+
+    def draw(layout, cell):
+        _box(layout, cell, (70, 20), 0, 0, 2000, 400)
+        _box(layout, cell, (71, 20), 3000, 0, 3600, 400)
+        _box(layout, cell, (70, 44), 1700, 100, 1900, 300)
+
+    assert quality.report(_tile(tmp_path, draw)) == 1
+    assert "uncovered below   0 | above   1" in capsys.readouterr().out
+
+
+def test_a_spur_narrower_than_the_rule_is_reported(tmp_path, capsys):
+    """A 130 nm spur off a wide wire -- the committed route's own defect.
+
+    The geometry here was arrived at by measuring rather than by reasoning,
+    and four plausible guesses were wrong first: two rectangles offset by
+    20 nm, a tab on a wire's side, and two corners overlapping in a narrow
+    strip are all *clean*, because a width rule needs two boundary edges
+    facing each other and in each of those the inner edge is interior to the
+    merged polygon. What the committed route carries is spurs and bridges
+    bounded on both sides, which is what this draws.
+    """
+    quality = _quality()
+
+    def draw(layout, cell):
+        _box(layout, cell, (71, 20), 0, 0, 1000, 500)
+        _box(layout, cell, (71, 20), 435, 500, 565, 1500)
+
+    assert quality.report(_tile(tmp_path, draw)) == 1
+    out = capsys.readouterr().out
+    assert "met4" in out
+    assert "0.130" in out, out
+
+
+def test_geometry_that_is_merely_offset_is_not_called_a_defect(tmp_path):
+    """The control for the test above, and the reason it exists.
+
+    Two segments whose edges miss each other by 20 nm look wrong and are
+    legal: the union is a staircase, not a neck. A gate that failed this
+    would flag most of a routed tile and teach a reader to ignore it.
+    """
+    quality = _quality()
+
+    def draw(layout, cell):
+        _box(layout, cell, (71, 20), 0, 0, 1000, 400)
+        _box(layout, cell, (71, 20), 900, 20, 2000, 420)
+
+    assert quality.report(_tile(tmp_path, draw)) == 0
+
+
+def test_geometry_off_the_manufacturing_grid_is_reported(tmp_path, capsys):
+    """Seen by one of five decks on the comparator, so cheap to ask here."""
+    quality = _quality()
+
+    def draw(layout, cell):
+        _box(layout, cell, (70, 20), 0, 0, 2003, 400)
+
+    quality.report(_tile(tmp_path, draw))
+    assert "met3 1" in capsys.readouterr().out
+
+
+def test_a_layout_with_no_route_cell_is_refused(tmp_path):
+    """Not reported as clean: a tile with nothing routed in it would other-
+    wise score perfectly on every axis above, which is the shape of every
+    instrument this repository has had to withdraw."""
+    import klayout.db as db
+
+    quality = _quality()
+    layout = db.Layout()
+    layout.dbu = 0.001
+    layout.create_cell("tile")
+    out = tmp_path / "bare.gds"
+    layout.write(str(out))
+    assert quality.report(out) == 1

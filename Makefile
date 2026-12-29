@@ -977,12 +977,22 @@ route-draw:
 route-two-layer:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/route-two-layer.py
 
+## route-quality: how well the routing is drawn -- cuts, notches, grid
+## 	Whether each via cut is covered above and below, whether any pair of
+## 	edges on a layer is closer than that layer's width rule, and whether
+## 	anything sits off the manufacturing grid. Measured on the route cell
+## 	AND on the merged tile, because a notch in the route can be healed by a
+## 	block's wider metal under it -- 43 against 8 on the committed route --
+## 	so one number says how it is drawn and the other whether it is legal.
+route-quality:
+	@TILE=$${TILE:-$(BUILD_DIR)/tile/sar_tile_routed.gds} $(PYTHON) scripts/route-quality.py
+
 ## route-connected: is each routed net ONE conductor holding all its ports?
 ## 	With the unrouted draft as the control, which reads 0 whole of 16.
 route-connected:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/route-connected.py
 
-.PHONY: extract-check pex-tile tile-draft tile-lvs tile-stripes tile-nets route-space route-check route-draw route-two-layer route-connected
+.PHONY: extract-check pex-tile tile-draft tile-lvs tile-stripes tile-nets route-space route-check route-draw route-two-layer route-connected route-quality
 
 ## pex-dac-switch: extract the DAC switches' parasitics -- PEX_R=1 adds R
 ## 	The wire half of DD-18's boundary figure. The gate the bus reaches is
