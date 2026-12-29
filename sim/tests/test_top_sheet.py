@@ -31,20 +31,32 @@ import subprocess
 import pytest
 
 import analog
+import dac_switches
+import glue
+import input_switches
+import phase_gen
 import sheet
 import strongarm
+import top_switch
+from devices import Sky130
 
 needs_xschem = pytest.mark.skipif(shutil.which("xschem") is None, reason="xschem not on PATH")
 
 SHEET = "sar_analog.sch"
 
-#: Nets that reach one thing because what else would reach them is not a block:
-#: the forced-input gates (`analog.force_glue_devices`) are devices in the
-#: netlist with no symbol, so the line and bus they make for the DAC switches
-#: arrive from nowhere on the tile's sheet. Listed by name for the reason the
-#: other waiting terminals are -- a name here that is not in this set is a
-#: mistake.
-UNDRAWN = set(analog.dac_switch_nets().values()) - set(analog.dac_switch_terminals())
+#: Nets that reach one thing because what else would reach them is not a
+#: block. **Empty, and that is the whole of this sheet's progress**: it held
+#: the line and bus the forced-input gates make for the DAC switches, which
+#: arrived from nowhere while those gates were devices in the netlist with no
+#: symbol. `glue.sym` is that block now, so the expression evaluates to
+#: nothing -- kept as an expression rather than deleted, because a net that
+#: goes back to arriving from nowhere should reappear here rather than fail
+#: somewhere a reader has to work out why.
+UNDRAWN = (
+    set(analog.dac_switch_nets().values())
+    - set(analog.dac_switch_terminals())
+    - set(analog.force_glue_terminals())
+)
 
 #: The header the editor writes for the sheet it was asked for: commented,
 #: because a top-level sheet is a deck rather than a subcircuit, and carrying
@@ -53,6 +65,29 @@ HEADER = re.compile(r"^\*\*\.subckt\s+(?P<name>\S+)\s+(?P<ports>.+)$", re.M)
 
 #: How the editor separates the bits of a bus in that header.
 BITS = ","
+
+
+#: A block's subcircuit on this sheet, header to `.ends`. Written rather than
+#: assumed because of what it measured: **a symbol whose sheet is missing
+#: netlists as an EMPTY subcircuit, not as an error** (`sheet.netlist` says
+#: so, and this is the number). Deleting `xschem/glue.sch` leaves
+#: `.subckt glue` in place with 2 body lines and 0 devices, against 176 and
+#: 148 with it -- so the six tests below, which counted the header, passed on
+#: a block that had vanished. They assert the devices now, from one
+#: definition, which is the rule the authority file states: the failure mode
+#: is a fix applied to one of several callers.
+BODY = "^\\.subckt {name} .*?^\\.ends"
+
+
+def subcircuit(netlisted: str, name: str, devices: int) -> None:
+    """Assert the sheet descended into `name`'s own sheet and got its devices."""
+    found = re.findall(BODY.format(name=re.escape(name)), sheet.joined(netlisted), re.M | re.S)
+    assert len(found) == 1, f"{name} is defined {len(found)} times on this sheet"
+    drawn = sum(line.startswith("X") for line in found[0].splitlines())
+    assert drawn == devices, (
+        f"{name}'s subcircuit holds {drawn} devices where its block builds {devices}"
+        " -- a symbol whose sheet is missing netlists as an empty subcircuit"
+    )
 
 
 #: Elements and how many of their leading fields are nets. A subcircuit call
@@ -186,8 +221,9 @@ def test_the_comparator_on_the_sheet_is_the_comparators_own_sheet(netlisted):
     is the measured circuit by construction, and that chain is what makes a
     drawing of the whole tile worth trusting rather than just worth reading.
     """
-    assert f".subckt {strongarm.NAME} " in netlisted
-    assert netlisted.count(f".subckt {strongarm.NAME} ") == 1
+    subcircuit(
+        netlisted, strongarm.NAME, len(sheet.calls(strongarm.subckt(strongarm.DESIGNED, Sky130())))
+    )
 
 
 @needs_xschem
@@ -207,7 +243,11 @@ def test_the_array_is_wired_the_way_the_benches_are(netlisted):
 @needs_xschem
 def test_the_array_on_the_sheet_is_the_arrays_own_sheet(netlisted):
     """The instance resolves to the drawing that is held to the netlist."""
-    assert netlisted.count(f".subckt {analog.ARRAY_NAME} ") == 1
+    subcircuit(
+        netlisted,
+        analog.ARRAY_NAME,
+        len(sheet.calls("\n".join(analog.array_capacitors(analog.N_BITS, analog.Mim())))),
+    )
 
 
 @needs_xschem
@@ -226,7 +266,11 @@ def test_the_generator_is_wired_the_way_the_benches_are(netlisted):
 @needs_xschem
 def test_the_generator_on_the_sheet_is_the_generators_own_sheet(netlisted):
     """The instance resolves to the drawing that is held to the netlist."""
-    assert netlisted.count(f".subckt {analog.GENERATOR_NAME} ") == 1
+    subcircuit(
+        netlisted,
+        analog.GENERATOR_NAME,
+        len(sheet.calls("\n".join(analog.generator_devices(phase_gen.DRAWN_WITH)))),
+    )
 
 
 @needs_xschem
@@ -246,7 +290,11 @@ def test_the_top_switch_is_wired_the_way_the_benches_are(netlisted):
 @needs_xschem
 def test_the_top_switch_on_the_sheet_is_the_top_switchs_own_sheet(netlisted):
     """The instance resolves to the drawing that is held to the netlist."""
-    assert netlisted.count(f".subckt {analog.TOP_SWITCH_NAME} ") == 1
+    subcircuit(
+        netlisted,
+        analog.TOP_SWITCH_NAME,
+        len(sheet.calls("\n".join(analog.top_switch_devices(top_switch.DRAWN_WITH)))),
+    )
 
 
 @needs_xschem
@@ -262,7 +310,11 @@ def test_the_input_switches_are_wired_the_way_the_benches_are(netlisted):
 @needs_xschem
 def test_the_input_switches_on_the_sheet_are_the_input_switches_own_sheet(netlisted):
     """One subcircuit, from the block's own drawing, not a second copy of it."""
-    assert netlisted.count(f".subckt {analog.INPUT_SWITCHES_NAME} ") == 1
+    subcircuit(
+        netlisted,
+        analog.INPUT_SWITCHES_NAME,
+        len(sheet.calls("\n".join(analog.input_switch_devices(scheme=input_switches.DRAWN_WITH)))),
+    )
 
 
 @needs_xschem
@@ -281,7 +333,42 @@ def test_the_dac_switches_are_wired_the_way_the_benches_are(netlisted):
 @needs_xschem
 def test_the_dac_switches_on_the_sheet_are_the_dac_switches_own_sheet(netlisted):
     """One subcircuit, from the block's own drawing, not a second copy of it."""
-    assert netlisted.count(f".subckt {analog.DAC_SWITCHES_NAME} ") == 1
+    subcircuit(
+        netlisted,
+        analog.DAC_SWITCHES_NAME,
+        len(sheet.calls("\n".join(analog.dac_switch_devices(scheme=dac_switches.DRAWN_WITH)))),
+    )
+
+
+@needs_xschem
+def test_the_glue_is_wired_the_way_the_benches_are(netlisted):
+    """Every terminal of the forced-input glue, against the order it declares.
+
+    No table of nets for this one, as there is none for the array: the glue's
+    terminals carry the nets they are named after, because those nets exist
+    for it and nothing else connects them. So the check is against
+    `analog.force_glue_terminals()` itself, which is also the order its
+    symbol published its pin records in -- the two have to agree, since a
+    SPICE instance wires by position and a bus bit wired to its neighbour's
+    gate is a converter whose code is a permutation.
+    """
+    assert instance(netlisted, analog.FORCE_GLUE) == analog.force_glue_terminals()
+
+
+@needs_xschem
+def test_the_glue_on_the_sheet_is_the_glues_own_sheet(netlisted):
+    """The instance resolves to the drawing that is held to the netlist.
+
+    `glue.sym` is `type=subcircuit`, so the editor descends into `glue.sch`
+    and writes its devices out as a subcircuit here -- which is what makes
+    this sheet a netlist of the whole analog half rather than a picture of
+    one. A symbol with no sheet behind it netlists as a call to nothing.
+    """
+    subcircuit(
+        netlisted,
+        analog.FORCE_GLUE_NAME,
+        len(sheet.calls("\n".join(analog.force_glue_devices(scheme=glue.DRAWN_WITH)))),
+    )
 
 
 @needs_xschem
@@ -314,14 +401,13 @@ def test_nothing_floats_but_the_switches_that_are_not_drawn_yet(netlisted):
     itself, because a net stops being listed the moment something else on the
     sheet connects to it.
 
-    What is left is `UNDRAWN`, which waits on something that is not a switch
-    at all. The top plate stopped floating when the array arrived, `sample`
-    and `phi_top` when the top switch did, every bottom plate and both
-    sampling phases when the input switches did -- eleven nets and two at
-    once -- and `phi_conv` when the DAC switches did, which is the last of
-    the switch blocks. So every switch is drawn and this set is exactly
-    `UNDRAWN`: when the forced-input gates are a block too it is empty,
-    and that is the assertion to leave behind.
+    **Nothing is left.** The top plate stopped floating when the array
+    arrived, `sample` and `phi_top` when the top switch did, every bottom
+    plate and both sampling phases when the input switches did -- eleven nets
+    and two at once -- `phi_conv` when the DAC switches did, and the line and
+    bus they are driven by when the forced-input glue did. `UNDRAWN` is the
+    empty set, which is the assertion this docstring said to leave behind,
+    and every block of the analog half is on the sheet.
 
     Every net that has stopped floating is subtracted by naming the *block*
     that reaches it rather than the net, so that drawing the next block moves
@@ -345,6 +431,7 @@ def test_nothing_floats_but_the_switches_that_are_not_drawn_yet(netlisted):
         set(analog.top_switch_terminals())
         | set(analog.input_switch_nets().values())
         | set(analog.dac_switch_nets().values())
+        | set(analog.force_glue_terminals())
     )
     bottoms -= driven
     phases = set(analog.generator_terminals()) - {"vdd", "vss", "sample", "force_en"} - driven
@@ -360,12 +447,13 @@ def test_every_terminal_the_block_declares_is_a_net_or_waits_for_its_block(netli
     touches yet are listed by name: each belongs to a block that is not drawn,
     and a name appearing here that is not in that list is a mistake.
     """
-    # `dac_b` left this set when the DAC switches arrived: ten bits at once,
-    # which is the same tightening the eleven plates did when the input
-    # switches did. `vin` arrived on the input switches and `force_en` on the
-    # generator; the bus and `force_hi` go to the forced-input gates, which
-    # are not a block on this sheet.
-    waiting = {"force_hi", "dac_b"}
+    # Empty, for the first time. `dac_b` left this set when the DAC switches
+    # arrived -- ten bits at once, the same tightening the eleven plates did
+    # on the input switches -- `vin` on the input switches, `force_en` on the
+    # generator, and the bus and `force_hi` on the forced-input glue, which
+    # was the last block the sheet was missing. A name reappearing here is a
+    # terminal that stopped being read, not a block waiting to be drawn.
+    waiting: set[str] = set()
     connected = set(_connections(netlisted))
     loose = {port for port in _ports(netlisted) if port not in connected}
     assert {port.split("[")[0] for port in loose} == waiting

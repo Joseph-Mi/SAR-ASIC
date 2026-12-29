@@ -103,17 +103,27 @@ def test_the_glue_renames_exactly_the_nets_the_dac_switches_are_given():
     assert boundary <= set(analog.force_glue_terminals())
 
 
-def test_the_glue_is_reachable_by_name_without_being_on_the_sheet():
-    """The registry that lets the router read its ports, and its control.
+def test_the_glue_is_a_block_of_the_tile_and_wired_as_itself():
+    """On the sheet's own list, with the identity wiring.
 
-    The glue has a netlist and a layout and no sheet, so it cannot join
+    This test was the other way round for as long as the block had a netlist
+    and a layout and no sheet: it asserted the glue was *absent* from
     `INSTANCES` -- that set is the sheet's, and a block in it with no instance
-    fails `test_every_block_on_the_sheet_is_wired_as_declared`. The control is
-    that it really is absent from `INSTANCES`: a registry that duplicated the
-    sheet's would pass while asserting nothing.
+    fails `test_every_block_on_the_sheet_is_wired_as_declared` -- and present
+    in `UNSHEETED`, which is what let the tile router read its ports anyway.
+    `xschem/glue.sch` and its instance exist now, so the holding pen is empty
+    and the claim is the plain one.
+
+    The wiring is asserted as the identity rather than against a table, the
+    way the array's is: every terminal is named after the net it carries,
+    because those nets exist for this block and nothing else connects them.
+    A table could be written to agree with a mistake.
     """
-    assert "glue" not in crossing_nets.INSTANCES
-    assert "glue" in crossing_nets.UNSHEETED
+    assert "glue" in crossing_nets.INSTANCES
+    assert not crossing_nets.UNSHEETED, (
+        f"{sorted(crossing_nets.UNSHEETED)} are drawn ahead of their sheets;"
+        " the router reads their ports, and nothing asserts their drawings"
+    )
     wiring = crossing_nets.terminals("glue")
     assert list(wiring) == analog.force_glue_terminals()
     assert all(terminal == net for terminal, net in wiring.items())

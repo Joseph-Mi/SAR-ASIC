@@ -1,8 +1,13 @@
 #!/bin/sh
 # Device LVS on the forced-input glue: Magic extracts the layout, netgen
-# compares it with the netlist the benches build (`analog.force_glue_devices`;
-# the block has no sheet). Port order is asserted as well as the match, since
-# netgen matches pins by name and a SPICE instance wires by position.
+# compares it with the netlist the benches build (`analog.force_glue_devices`).
+# Port order is asserted as well as the match, since netgen matches pins by
+# name and a SPICE instance wires by position.
+#
+# Not the sheet, though `xschem/glue.sch` exists now: the sheet is held to
+# this same netlist device by device (`sim/tests/test_glue_sheet.py`), so
+# extracting it here would compare the layout against the netlist by a longer
+# route, through a second tool, and call the result a different check.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)

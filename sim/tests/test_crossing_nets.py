@@ -52,21 +52,24 @@ def test_the_boundary_is_the_sheets_ports(tile):
 
 
 @needs_xschem
-def test_what_the_forced_input_gates_reach_is_absent_from_the_sheet(tile):
-    """`force_hi` and the DAC's bus reach nothing that is **on the sheet**.
+def test_every_port_of_the_tile_reaches_a_block_on_the_sheet(tile):
+    """Nothing the tile declares arrives at a block that is not drawn.
 
-    That is a statement about `xschem/sar_analog.sch`, where the glue has no
-    instance, and it stays true. What it used to say as well -- that those
-    nets reach nothing *drawn* -- stopped being true when the block was
-    drawn, and the module said so by filing them under a party called
-    `forced_input_mux`. The consequence was not cosmetic: the tile router
-    skips a net it cannot give two endpoints, so twelve nets with geometry
-    at both ends were unroutable by construction. They have terminals now,
-    which is the assertion below.
+    This test used to assert the opposite of its own name's successor:
+    `force_hi` and the ten bus bits reached nothing on the sheet, because the
+    glue had no instance there. That was a statement about the drawing and it
+    was true; what it hid is that the tile router skips a net it cannot give
+    two endpoints, so twelve nets wholly inside the strip -- with geometry at
+    both ends -- were unroutable by construction and reported only as having
+    "fewer than two drawn terminals".
+
+    With the glue an instance, the difference is empty, which is a stronger
+    claim than the set this once compared against and the reason to keep the
+    test rather than delete it with the finding.
     """
     header, instances = tile
     on_blocks = {net for nets in instances.values() for net in nets}
-    assert set(header) - on_blocks == {"force_hi"} | {f"dac_b[{k}]" for k in range(N_BITS)}
+    assert set(header) - on_blocks == set()
     nets = crossing.crossing_nets()
     assert nets["vin"].blocks == ("input_switches",)
     assert "glue" in nets["force_en"].blocks
