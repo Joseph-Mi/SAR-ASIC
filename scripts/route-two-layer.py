@@ -2241,7 +2241,7 @@ def main():
         every = db.Region(blk.begin_shapes_rec(layout.layer(*spec)))
         every.insert(db.Region(routes.shapes(lay[al])))
         every = every.merged()
-        fired = refused = widened = 0
+        fired = refused = hairline = 0
         for nm, items in drawn_by_net.items():
             pads = []
             for port in by_net.get(nm, ()):
@@ -2310,26 +2310,33 @@ def main():
                         # a removal, which is why it needs no collision
                         # check of its own.
                         if min(c[2] - c[0], c[3] - c[1]) < LEDGE_FILL:
-                            # WIDEN IT TO THE RULE, do not drop it. Dropping
-                            # was the first version and it was too blunt: it
-                            # took 151 sub-width fills out and with them the
-                            # four on met3 that were squaring a real corner,
-                            # which put two fresh `m3.1` into the deck where
-                            # the array's met3 port meets the route's with
-                            # unaligned edges. Both are true at once -- the
-                            # fill was illegal AND the corner needed one --
-                            # so the answer is a fill of legal size.
+                            # DROPPED, not widened, and that is a measured
+                            # choice rather than the obvious one.
                             #
-                            # Grown about its own centre, so it stays on the
-                            # junction it was computed for, and then put
-                            # through the same collision check as any other
-                            # candidate: a wider fill is more likely to be
-                            # refused, which is the safe direction.
-                            cx, cy = (c[0] + c[2]) / 2, (c[1] + c[3]) / 2
-                            hw = max(c[2] - c[0], LEDGE_FILL) / 2
-                            hh = max(c[3] - c[1], LEDGE_FILL) / 2
-                            c = (cx - hw, cy - hh, cx + hw, cy + hh)
-                            widened += 1
+                            # Widening the candidate to the rule is the
+                            # repair that keeps the corner, and it was
+                            # built and run: rounded outward onto the grid
+                            # it draws 113 legal fills and takes `m4.1` to
+                            # zero. It also puts three new `m3.2` into the
+                            # BEOL deck and seventeen more into Magic --
+                            # a thin fill grown to 0.30 um now stands too
+                            # close to a NEIGHBOUR, which is the three-
+                            # relationships trap in docs/routing-lessons.md:
+                            # the collision check it passes is route-to-
+                            # route, and what it then breaks is route-to-
+                            # block. Graded on the pair of decks the
+                            # dropping rule wins, 22 BEOL and 85 Magic
+                            # against 23 and 102.
+                            #
+                            # What dropping costs is two `m3.1` where the
+                            # array's met3 port meets the route's, and
+                            # those are named in the findings rather than
+                            # papered over. Fixing them wants the port and
+                            # the route to share an axis, which is a
+                            # change to where the route lands and not to
+                            # what is drawn afterwards.
+                            hairline += 1
+                            continue
                         cand = db.Region(db.DBox(*c).to_itype(dbu))
                         if not (cand.sized(int(clear / dbu)) & others).is_empty():
                             refused += 1
@@ -2346,7 +2353,7 @@ def main():
         # same in a DRC count, and that cost three runs here.
         print(
             f"    ledge corners on {lname}: {fired} drawn, {refused} refused,"
-            f" {widened} widened to the rule",
+            f" {hairline} thinner than the rule and dropped",
             flush=True,
         )
 
