@@ -971,9 +971,16 @@ route-check:
 route-draw:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/route-draw.py
 
-## route-two-layer: route on metal3 and metal4 with via3 between
-## 	Connects 15 of 16 settled nets, and is NOT DRC clean: 702 violations,
-## 	all of them the router's. See docs/tile-fit.md.
+## route-two-layer: route every crossing net, on all four metals
+## 	Negotiated-congestion rounds, then a connectivity self-check that is
+## 	the bulk of the run (~1 h: every via cut against every polygon;
+## 	ROUTE_SELFCHECK=0 skips it and says the artifact is uncertified).
+## 	It REFUSES TO WRITE a layout whose nets are drawn but not connected;
+## 	ROUTE_FORCE=1 writes it anyway, for inspection. Grade the result with
+## 	route-quality AND the DRC decks AND LVS -- never one of the three.
+## 	It names no net count here on purpose: the last one in this file said
+## 	15 of 16 for a run that had become 47 of 47, and a number in prose
+## 	cannot be checked by anything.
 route-two-layer:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/route-two-layer.py
 
