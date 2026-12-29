@@ -44,12 +44,7 @@ limits.png  model  9949fcb7934927ee
 limits.png  tech/sky130.py  c3f3b97805b9d86d
 limits.png  reference/interface.py  96647c273d0760d8
 
-floorplan.png  studies/floorplan_diagram.py  fb6f633802d49036
+floorplan.png  studies/floorplan_diagram.py  a21d7244bc402f97
 floorplan.png  figures/house.py  7f24afb8341e2160
-floorplan.png  model  9949fcb7934927ee
-floorplan.png  tech/sky130.py  c3f3b97805b9d86d
-floorplan.png  reference/interface.py  96647c273d0760d8
-floorplan.png  tech/floorplan.py  edb37fb3edf33cab
-floorplan.png  tech/template.py  b778dbd2031b28d6
-floorplan.png  layout/tt_analog_2x2.def  7ee9052f4f8485ad
+floorplan.png  facts:studies.floorplan_facts  386ff89c283d83a4
 floorplan.png  hdl/openlane/area_baseline.txt  7d42336ea33b006c

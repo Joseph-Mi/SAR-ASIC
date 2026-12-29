@@ -35,6 +35,7 @@ import re
 import floorplan
 import house
 import template
+from floorplan_facts import ANALOG_PINS, boundary_signals
 
 OUT_DIR = pathlib.Path("build/figures")
 
@@ -46,16 +47,6 @@ AREA_BASELINE = pathlib.Path(__file__).resolve().parents[1] / "hdl/openlane/area
 #: from `interface.PORTS` at draw time so a change to the interface redraws
 #: rather than contradicting the picture.
 SUPPLY = ("vdd", "vss")
-ANALOG_PINS = ("vin", "vref", "vcm")
-
-
-def boundary_signals() -> tuple[int, int]:
-    """Wires down to the analog half and back up, from the interface."""
-    from interface import PORTS
-
-    down = sum(p.width for p in PORTS if p.direction == "in" and p.name not in ANALOG_PINS)
-    up = sum(p.width for p in PORTS if p.direction == "out")
-    return down, up
 
 
 def digital_modules() -> list[tuple[str, float, float]]:
