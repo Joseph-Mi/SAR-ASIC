@@ -59,8 +59,39 @@ def _extracting_targets() -> set[str]:
     name-based rule reported it as a block with no registry entry.
     What makes a target an extraction is that its recipe runs a
     `*-pex.sh` script.
+
+    Scope is a second property and not a name either: this registry is about
+    extractions that write a **committed baseline for a drawn block**, and
+    what disqualifies one is extracting an *assembly* -- a layout under
+    `build/tile/`, where blocks have been placed together. `pex-tile` is
+    that case, a measurement taken on demand for the `set_load` the macro's
+    SDC wants, with nothing to commit while the tile is unconnected and has
+    no LVS of its own. Derived from what the recipe reads rather than from a
+    list of names, so a per-block target added later is still caught and a
+    second tile-scope one is still exempt.
     """
-    return {name for name in _TARGET.findall(MAKEFILE) if "-pex.sh" in _recipe(name)}
+    return {
+        name
+        for name in _TARGET.findall(MAKEFILE)
+        if "-pex.sh" in _recipe(name) and "$(BUILD_DIR)/tile/" not in _recipe(name)
+    }
+
+
+def test_the_tile_extraction_is_outside_the_registry_and_says_so():
+    """The exclusion above, stated rather than silent.
+
+    A scope rule that quietly drops a target looks exactly like a target
+    nobody wrote, so the one exemption is asserted: `pex-tile` must exist,
+    must run an extraction, and must not be a drawn block -- and the day the
+    tile earns a committed baseline this test is what has to be deleted to
+    give it one.
+    """
+    recipe = _recipe("pex-tile")
+    assert "-pex.sh" in recipe, "pex-tile no longer extracts anything"
+    assert "$(BUILD_DIR)/tile/" in recipe, (
+        "pex-tile no longer extracts an assembly, so it belongs in the registry"
+    )
+    assert "pex-tile" not in {block.target for block in pex_table.BLOCKS.values()}
 
 
 def test_the_registry_and_the_makefile_name_the_same_blocks():

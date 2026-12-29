@@ -93,7 +93,58 @@ def floating(top) -> None:
     rectangle(top, (4.0, 0.0), (6.0, 2.0), sky130.METAL2_GDS)
 
 
-CONTROLS = {"antenna": antenna, "density": density, "floating": floating}
+#: Comfortably over met1's spacing, so the gap is a gap and not a DRC
+#: question: what is under test is how many nodes Magic counts.
+DUP_GAP = 2.0
+DUP_SIDE = 2.0
+
+#: How far the second `vss` square sits from the first. Three quarters of a
+#: side rather than a half, so the two overlap by half a micrometre and each
+#: square's centre -- where the label goes -- lies strictly inside that
+#: square and outside the other. At a half the two centres land on each
+#: other's edge, which leaves "which square does this name sit on" to a
+#: boundary convention.
+DUP_OFFSET = DUP_SIDE * 0.75
+
+
+def _labelled(top, lower, name: str) -> None:
+    x, y = lower
+    rectangle(top, (x, y), (x + DUP_SIDE, y + DUP_SIDE), sky130.METAL1_GDS)
+    top.add(
+        gdspy.Label(
+            name,
+            (x + DUP_SIDE / 2, y + DUP_SIDE / 2),
+            layer=sky130.METAL1_LABEL_GDS[0],
+            texttype=sky130.METAL1_LABEL_GDS[1],
+        )
+    )
+
+
+def duplicate(top) -> None:
+    """Two metal1 squares apart carrying one name, and two joined carrying another.
+
+    The control for `scripts/extract-check.sh`. One name on two conductors
+    is an OPEN that the layout calls a net, and no other gate here can see
+    it: DRC grades shapes, and LVS sees it only where the net reaches the
+    schematic, so an internal one passes. `extract warn dup` prints nothing
+    even then -- Magic reports it by RENAMING, as `vdd` and `vdd_uq0` in the
+    `.ext` -- which is why the check greps for the suffix.
+
+    The joined `vss` pair is the control's own control: a check that counts
+    shapes with a label warns here too, and must not.
+    """
+    _labelled(top, (0.0, 0.0), "vdd")
+    _labelled(top, (DUP_SIDE + DUP_GAP, 0.0), "vdd")
+    _labelled(top, (0.0, DUP_SIDE + DUP_GAP), "vss")
+    _labelled(top, (DUP_OFFSET, DUP_SIDE + DUP_GAP), "vss")
+
+
+CONTROLS = {
+    "antenna": antenna,
+    "density": density,
+    "floating": floating,
+    "duplicate": duplicate,
+}
 
 
 def main(argv: list[str]) -> int:

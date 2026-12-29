@@ -767,7 +767,7 @@ LAYOUT_TARGET_glue           = glue-layout
 ## 	that were missing, so the coverage was not bought with runtime.
 layouts: $(foreach b,$(DRAWN_BLOCKS),$(LAYOUT_TARGET_$(b)))
 
-## check-controls: draw the three layouts built to fail
+## check-controls: draw the four layouts built to fail
 ## 	Each check below refuses to report a pass until the same command has
 ## 	been seen to report a failure. The controls used to live in gitignored
 ## 	build/, which made the antenna gate's control a phantom: the script
@@ -776,7 +776,7 @@ layouts: $(foreach b,$(DRAWN_BLOCKS),$(LAYOUT_TARGET_$(b)))
 ## 	because its layout was MISSING -- the very failure a control is for.
 check-controls:
 	@mkdir -p $(BUILD_DIR)/controls
-	@for c in antenna density floating; do \
+	@for c in antenna density floating duplicate; do \
 	    PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):layout $(PYTHON) \
 	        scripts/check-controls.py $$c $(BUILD_DIR)/controls/$$c.gds || exit 1; \
 	done
@@ -822,6 +822,42 @@ antenna: check-controls
 	done; \
 	$(PYTHON) scripts/antenna-baseline.py \
 	    studies/antenna_baseline.txt $(BUILD_DIR)/antenna $(DRAWN_BLOCKS)
+
+## extract-check: ask Magic's extractor the four questions LVS never asks
+## 	A duplicate node is one name on two conductors -- an OPEN that the
+## 	layout calls a net -- and nothing else here can see it: DRC grades
+## 	shapes, and LVS sees it only where the net reaches the schematic, so an
+## 	internal one passes. Not `erc`, which is the KLayout decks' floating
+## 	metal; sky130 ships no ERC deck at all, so neither is named for one.
+extract-check: check-controls
+	@OUT=$(BUILD_DIR)/controls/extract GDS=$(BUILD_DIR)/controls/duplicate.gds \
+	    sh scripts/extract-check.sh \
+	    > $(BUILD_DIR)/controls/extract.out 2>&1; \
+	  if [ $$? -eq 0 ]; then \
+	    echo "the duplicate-node control passed, so the check is not checking"; \
+	    cat $(BUILD_DIR)/controls/extract.out; exit 1; \
+	  elif grep -q "extract-check on duplicate: [1-9]" $(BUILD_DIR)/controls/extract.out; then \
+	    echo "control: $$(grep 'extract-check on duplicate' $(BUILD_DIR)/controls/extract.out)"; \
+	  else \
+	    echo "the duplicate-node control did not run at all:"; \
+	    cat $(BUILD_DIR)/controls/extract.out; exit 1; \
+	  fi
+	@bad=""; for b in $(DRAWN_BLOCKS); do \
+	    [ -f $(BUILD_DIR)/layout/$$b.gds ] || { echo "$$b: not drawn"; continue; }; \
+	    OUT=$(BUILD_DIR)/extract/$$b GDS=$(BUILD_DIR)/layout/$$b.gds \
+	        sh scripts/extract-check.sh || bad="$$bad $$b"; \
+	done; \
+	[ -z "$$bad" ] || { echo "nodes sharing a name in:$$bad"; exit 1; }
+
+## pex-tile: extract the routed tile's parasitics -- PEX_R=1 adds resistance
+## 	The inter-block wires are the only parasitics in this design that no
+## 	block extraction can see, and two open findings want exactly them: the
+## 	`set_load` on `dac_b_o`, whose gate term is measured and whose wire term
+## 	is not, and DD-18's ordering race, which is two delays separated by
+## 	hundreds of picoseconds with no wire in either figure.
+pex-tile:
+	@BLOCK=sar_tile_routed GDS=$(BUILD_DIR)/tile/sar_tile_routed.gds \
+	 OUT=$(BUILD_DIR)/tile/pex sh scripts/comparator-pex.sh
 
 ## density: the maximum metal pattern density, with a stamped boundary
 ## 	The only density rule answerable at block scope. The minimum -- 35% for
@@ -945,7 +981,7 @@ route-two-layer:
 route-connected:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/route-connected.py
 
-.PHONY: tile-draft tile-lvs tile-stripes tile-nets route-space route-check route-draw route-two-layer route-connected
+.PHONY: extract-check pex-tile tile-draft tile-lvs tile-stripes tile-nets route-space route-check route-draw route-two-layer route-connected
 
 ## pex-dac-switch: extract the DAC switches' parasitics -- PEX_R=1 adds R
 ## 	The wire half of DD-18's boundary figure. The gate the bus reaches is
