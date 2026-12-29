@@ -39,20 +39,26 @@ INSTANCES = {
     "top_switch": analog.TOP_SWITCH,
     "input_switches": analog.INPUT_SWITCHES,
     "dac_switches": analog.DAC_SWITCHES,
+    "glue": analog.FORCE_GLUE,
 }
 
 
 #: Blocks that are drawn but are not yet instances on the tile's sheet.
 #:
-#: `INSTANCES` is the sheet's, so a block cannot join it before an instance
-#: of it exists there -- and the forced-input glue has a verified netlist, a
-#: layout and no sheet. Keeping it out of `INSTANCES` is what stops
-#: `test_every_block_on_the_sheet_is_wired_as_declared` from asserting a
-#: drawing that does not exist; putting it here is what lets the tile router
-#: read its ports the same way it reads every other block's. Each terminal
-#: of the glue is named after the tile net it carries, so the wiring is the
-#: identity and there is no table to disagree with.
-UNSHEETED: dict[str, object] = {"glue": analog.force_glue_terminals}
+#: **Empty**, and the glue leaving it is why. `INSTANCES` is the sheet's, so
+#: a block cannot join it before an instance of it exists there, and the
+#: glue had a verified netlist and a layout and no sheet; this held it in the
+#: meantime so the tile router could read its ports the same way it reads
+#: every other block's. `xschem/glue.sch` and its instance exist now, so the
+#: block is in `INSTANCES` where it belongs and the wiring is the identity --
+#: each terminal is named after the net it carries, so there is no table to
+#: disagree with.
+#:
+#: Kept rather than deleted because the next block drawn ahead of its sheet
+#: wants it, and because what it is for is a measurement: a net whose only
+#: other party is `elsewhere` has one drawn terminal, and the tile router
+#: skips a net it cannot give two endpoints.
+UNSHEETED: dict[str, object] = {}
 
 
 def terminals(block: str, n_bits: int = N_BITS) -> dict[str, str]:
@@ -80,13 +86,18 @@ def wiring(n_bits: int = N_BITS) -> dict[str, dict[str, str]]:
     found["strongarm"] = {t: analog.COMPARATOR_NETS[t] for t in strongarm.TERMINALS}
     found["input_switches"] = analog.input_switch_nets(n_bits)
     found["dac_switches"] = analog.dac_switch_nets(n_bits)
+    found["glue"] = {t: t for t in analog.force_glue_terminals(n_bits)}
     return {block: found[block] for block in INSTANCES}
 
 
 def mux_nets() -> set[str]:
     """What the forced-input gates touch: their own boundary, less supplies.
 
-    They are devices in the netlist and on no sheet and in no GDS.
+    Named for what they were -- devices in the netlist with no sheet and no
+    layout -- and kept because the set is still the glue's own boundary and
+    several callers want it under that name. They are a block on all three
+    now: `xschem/glue.sch`, `build/layout/glue.gds`, and an instance in
+    `sar_analog.sch`.
     """
     return set(analog.force_glue_terminals()) - {"vdd", "vss"}
 
