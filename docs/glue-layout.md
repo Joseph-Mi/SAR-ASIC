@@ -67,6 +67,47 @@ gencell a device:
 
 No metal3 or metal4 is used, so both are free above the block.
 
+## The sheet, and what holds it
+
+`xschem/glue.sch` is this block as a drawing, generated from
+`analog.force_glue_devices` by `sim/glue.py` and netlisted back against it
+device by device -- the same chain the comparator, the array, the generator
+and the two switch blocks are on. It is a logic sheet: every gate is a stack,
+the lines between gates are carried by name, and thirteen rows read the way
+the signal travels. Three shared rows make `phi_dac`, `sel` and `sel_hi`; then
+one row a bit.
+
+**The ten bit rows are identical, which is the one thing a drawing of this
+block can get wrong while looking right.** So the row a cell goes in is
+derived from the bit in the cell's own name rather than written out, and the
+check on top of it reads each bit's two ends out of the netlisted sheet.
+What that adds over the device comparison was measured, because the first
+version of its docstring asserted something false:
+
+```
+  two bus labels swapped in the sheet          both tests fail
+  two bits swapped in force_glue_devices,
+    the sheet regenerated from it              only the bit-gating test fails
+```
+
+The second row is the point. The comparison is sheet against netlist, so when
+the netlist is wrong the sheet agrees with it; the bit-gating test is netlist
+against the naming convention, and bit `k` has to begin at `dac_b[k]` and end
+at `bit_dac[k]` whatever either side says.
+
+**And one gate of the tile's sheet could not fail, which this found.** A
+symbol whose sheet is missing netlists as an **empty subcircuit, not an
+error** -- deleting `glue.sch` leaves `.subckt glue` in place with 0 devices
+against 148 with it. Six tests on `sar_analog.sch` asserted that each block's
+subcircuit appeared exactly once, which that passes. They assert the devices
+now, from one definition, and the mutation that was invisible fails.
+
+The block has both gates a block here gets: this sheet, held to the netlist,
+and the layout, held to the same netlist by `make lvs-glue`. They are
+deliberately not chained -- extracting the sheet into the LVS would compare
+the layout against the netlist by a longer route through a second tool and
+call it a different check.
+
 ## An ordered top face, available and not shipped
 
 The glue's twelve top ports -- `dac_b[9:0]`, `force_en`, `force_hi` -- face

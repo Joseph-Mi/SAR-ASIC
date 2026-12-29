@@ -123,5 +123,38 @@ T {the DAC switches and their drivers: each branch's bottom plate held at the
 reference or at ground during a conversion, by a driver as deep as that branch's
 own load (DD-18). The 512-to-1 spread across dac_b lives inside this block, so the
 bus carries one load per bit. `cnv_n` is internal to it. phi_dac and bit_dac come
-from the forced-input gates (analog.force_glue_devices), which are not drawn yet.}
+from the forced-input gates below, which are drawn now.}
 -180 1100 0 0 0.25 0.25 {}
+C {glue.sym} -30 1420 0 0 {name=Xglue}
+C {lab_pin.sym} -180 1280 0 0 {name=lg0 lab=force_en}
+C {lab_pin.sym} -180 1300 0 0 {name=lg1 lab=force_hi}
+C {lab_pin.sym} -180 1320 0 0 {name=lg2 lab=phi_conv}
+C {lab_pin.sym} -180 1340 0 0 {name=lg3 lab=vdd}
+C {lab_pin.sym} -180 1360 0 0 {name=lg4 lab=vss}
+C {lab_pin.sym} -180 1380 0 0 {name=lg5 lab=dac_b[0]}
+C {lab_pin.sym} -180 1400 0 0 {name=lg6 lab=dac_b[1]}
+C {lab_pin.sym} -180 1420 0 0 {name=lg7 lab=dac_b[2]}
+C {lab_pin.sym} -180 1440 0 0 {name=lg8 lab=dac_b[3]}
+C {lab_pin.sym} -180 1460 0 0 {name=lg9 lab=dac_b[4]}
+C {lab_pin.sym} -180 1480 0 0 {name=lg10 lab=dac_b[5]}
+C {lab_pin.sym} -180 1500 0 0 {name=lg11 lab=dac_b[6]}
+C {lab_pin.sym} -180 1520 0 0 {name=lg12 lab=dac_b[7]}
+C {lab_pin.sym} -180 1540 0 0 {name=lg13 lab=dac_b[8]}
+C {lab_pin.sym} -180 1560 0 0 {name=lg14 lab=dac_b[9]}
+C {lab_pin.sym} 120 1320 0 0 {name=lg15 lab=phi_dac}
+C {lab_pin.sym} 120 1340 0 0 {name=lg16 lab=bit_dac[0]}
+C {lab_pin.sym} 120 1360 0 0 {name=lg17 lab=bit_dac[1]}
+C {lab_pin.sym} 120 1380 0 0 {name=lg18 lab=bit_dac[2]}
+C {lab_pin.sym} 120 1400 0 0 {name=lg19 lab=bit_dac[3]}
+C {lab_pin.sym} 120 1420 0 0 {name=lg20 lab=bit_dac[4]}
+C {lab_pin.sym} 120 1440 0 0 {name=lg21 lab=bit_dac[5]}
+C {lab_pin.sym} 120 1460 0 0 {name=lg22 lab=bit_dac[6]}
+C {lab_pin.sym} 120 1480 0 0 {name=lg23 lab=bit_dac[7]}
+C {lab_pin.sym} 120 1500 0 0 {name=lg24 lab=bit_dac[8]}
+C {lab_pin.sym} 120 1520 0 0 {name=lg25 lab=bit_dac[9]}
+T {the forced-input glue (DFT mode 4): phi_dac is the conversion line or force_en,
+and bit_dac[k] is dac_b[k] unless the select is up, and then force_hi. So the array
+samples a rail through the switches that already exist and nothing is added in
+series with vin. Every terminal carries the net it is named after, which is why
+this block needs no table of nets: sel_hi is made from sel and lags it, so a bit
+high in both does not dip as conversion starts.} -180 1580 0 0 0.25 0.25 {}
