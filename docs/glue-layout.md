@@ -67,6 +67,60 @@ gencell a device:
 
 No metal3 or metal4 is used, so both are free above the block.
 
+## An ordered top face, available and not shipped
+
+The glue's twelve top ports -- `dac_b[9:0]`, `force_en`, `force_hi` -- face
+the hardened macro's twelve bottom pins, and the two orders are unrelated:
+**36 of the 66 pairs are inverted**, and an inversion forces one crossing
+whatever the tile router does, because the count is a property of the two
+orders and not of the search. Neither order is written down. The macro's is
+in the pin template its hardening config names; the glue's is whatever the
+block emits.
+
+`glue_cells.ordered_bands` can fix that -- it gives each port a disjoint
+stretch of the face and narrows the router's goal to it, which survives the
+negotiation's rip-ups in a way "leave to the right of the last one" would
+not. Asking for it costs routing room, and which room was measured over
+three seeds, because a setting that routes on the shipped seed and not its
+neighbours is the seed's result as much as the design's:
+
+| setting | seeds 1, 2, 3 | bbox | area |
+|---|---|---|---|
+| **margin 4, channel 0 (shipped)** | **n/a -- no order asked** | **18.180 x 20.240** | **368.0 um2** |
+| margin 4, channel 0, ordered | fail, fail, fail | -- | -- |
+| margin 12, channel 0, ordered | ok, fail, ok | 22.020 x 20.240 | 445.7 um2 |
+| margin 14, channel 0, ordered | ok, ok, ok | 22.980 x 20.240 | 465.1 um2 |
+| margin 20, channel 0, ordered | ok, ok, ok | 25.860 x 20.240 | 523.4 um2 |
+| margin 4, channel 6, ordered | fail, fail, ok | 18.180 x 21.680 | 394.1 um2 |
+| margin 4, channel 12, ordered | ok, ok, ok | 18.180 x 23.120 | 420.3 um2 |
+
+The conflict census is why the channel was tried rather than the frame: at
+40 iterations it names the shared fan-out nets first -- `sel` 13, `sel_hi`
+9, `bit_dac[4]` 7, `force_en` 7, nineteen nets in all -- which is metal1
+transport over the cells and not width at the face. Widening the frame pays
+for that transport in both dimensions; the channel pays for it in the one it
+happens in, and is cheaper by 45.1 um2 and by half the run time. Two cheaper
+ideas were measured and are dead: three-step bands centred on each port
+(fail on all three seeds), and dropping the snake that reverses every other
+cell row, which turns out never to have been what scrambled the face --
+unsnaked and unordered it still crosses 32 times.
+
+**It is not shipped, and the reason is that a crossing is nearly free here.**
+sky130's `max` technology LEF gives via2 and via3 **8.0 ohm a cut**, so one
+crossing is two cuts, 16 ohm. Against the load `analog.dac_bit_load`
+measures at the far end -- 4.00 um of gate, 3.07 to 4.15 fF -- plus a
+generous 20 fF of wire, that is a time constant of **386 fs** against a
+225 ns conversion clock, 1.7 parts in a million. Even all 36 crossings on
+one net would be about 7 ps. So an inverted pair costs routability and DRC
+risk and nothing else, and 52.3 um2 of block -- 0.097% of the analog strip
+-- is not obviously the cheaper side of that trade while the tile router
+draws all 47 of its nets either way.
+
+What would reopen it is the tile route needing the room: if the channel
+between the strip and the macro turns out to be what refuses, an ordered
+face is one `channel=12, port_order={"top": ...}` away, and the table above
+says what it costs.
+
 ## Size
 
 18.18 x 20.24 um in four rows (`GLUE_ROWS`). Measured over the whole grid the

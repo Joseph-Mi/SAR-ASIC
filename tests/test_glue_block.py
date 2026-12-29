@@ -253,3 +253,91 @@ def test_the_block_the_driver_ships_still_routes():
         found, analog.force_glue_terminals(), driver.faces(), driver.ROWS, top="glue"
     )
     assert (round(built.width, 3), round(built.height, 3)) == (18.180, 20.240)
+
+
+#: What the top face presented before it was ordered, left to right, as the
+#: control for the crossing count below. Measured, not invented: this is the
+#: order `make glue-layout` drew when the face predicate accepted any column
+#: of the top row.
+SCRAMBLED = (
+    "force_hi",
+    "dac_b[0]",
+    "dac_b[9]",
+    "dac_b[1]",
+    "force_en",
+    "dac_b[2]",
+    "dac_b[5]",
+    "dac_b[8]",
+    "dac_b[6]",
+    "dac_b[7]",
+    "dac_b[3]",
+    "dac_b[4]",
+)
+
+
+def crossings(have, want) -> int:
+    """How many pairs of nets must cross between two faces.
+
+    Two faces presenting the same nets in different orders force exactly one
+    crossing per inverted pair, whatever the router does in between -- so
+    this is a lower bound on the tile's crossings at this boundary and not a
+    property of any particular route.
+    """
+    rank = {net: k for k, net in enumerate(want)}
+    return sum(
+        1
+        for a in range(len(have))
+        for b in range(a + 1, len(have))
+        if rank[have[a]] > rank[have[b]]
+    )
+
+
+def macro_order() -> list:
+    """The twelve nets the macro presents to the glue, left to right.
+
+    Read from the pin template the macro was hardened from, which is where
+    the order lives -- `scripts/glue-layout.py` reads the same thing when the
+    face is asked for in this order.
+    """
+    import crossing_nets
+    import template
+
+    asked = {pin.declaration: pin for pin in template.macro_pins(REPO)}
+    return sorted(SCRAMBLED, key=lambda net: asked[crossing_nets.macro_port(net)].x)
+
+
+def test_the_crossing_count_sees_the_order_this_replaced():
+    """The control, so that a zero below is a measurement and not a blind count.
+
+    A metric that cannot report a large number is indistinguishable from one
+    that reports nothing, and this repository has believed such a number
+    twice. `SCRAMBLED` is what the face really presented, so the same
+    function that grades the drawn block has to read 36 crossings of a
+    possible 66 on it -- and nothing on its own order.
+    """
+    want = macro_order()
+    assert sorted(SCRAMBLED) == sorted(want), "the control is not over the same twelve nets"
+    assert crossings(SCRAMBLED, want) == 36
+    assert crossings(want, want) == 0
+
+
+def test_an_ordered_face_gives_every_port_a_band_of_its_own():
+    """`ordered_bands` is what makes the order a property of the goal.
+
+    Disjoint and ascending, because that is the order itself; at least two
+    steps wide, because the router claims a 3x3 halo around every node it
+    uses, so two ports one step apart are in conflict and the negotiation
+    would end up deciding the order at the band boundaries. And a face too
+    narrow for the ports asked of it is refused rather than squeezed, which
+    is the control: the alternative is bands of one step that silently stop
+    ordering anything.
+    """
+    names = [f"n{k}" for k in range(12)]
+    bands = glue_cells.ordered_bands(names, 3, 77)
+    assert [bands[n] for n in names] == sorted(bands[n] for n in names)
+    for name, (low, high) in bands.items():
+        assert high - low + 1 >= 2, f"{name} got a band of one step"
+    for a, b in zip(names, names[1:], strict=False):
+        assert bands[a][1] < bands[b][0], f"{a} and {b} share a step"
+    with pytest.raises(SystemExit, match="ordered ports want"):
+        glue_cells.ordered_bands(names, 3, 20)
