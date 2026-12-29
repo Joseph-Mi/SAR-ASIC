@@ -884,6 +884,18 @@ DAC_SWITCHES_NAME = "dac_switches"
 #: spelled that way and the editor writes an instance's name verbatim.
 DAC_SWITCHES = "Xdacsw"
 
+#: The forced-input glue, which is one block because it is one idea: DFT mode
+#: 4 reaches the array through the switches that already exist, so nothing is
+#: added in series with `vin`. It sits between the digital bus and the DAC
+#: switches and gates both the bus and the conversion line
+#: (`force_glue_devices`), which is why the tile's sheet shows the bus
+#: arriving as `dac_b` and leaving as `bit_dac`.
+FORCE_GLUE_NAME = "glue"
+
+#: The glue, as the tile's sheet names its instance. The leading X for the
+#: reason the two switch blocks carry it.
+FORCE_GLUE = "Xglue"
+
 
 def terminals(n_bits: int = N_BITS) -> list[str]:
     """Every terminal, in declaration order, the bus expanded MSB first.

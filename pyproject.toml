@@ -26,6 +26,7 @@ select = ["E", "F", "I", "UP", "B"]
 [tool.ruff.lint.isort]
 known-first-party = [
     "analog",
+    "glue",
     "glue_cells",
     "array_bottom",
     "array_check",
