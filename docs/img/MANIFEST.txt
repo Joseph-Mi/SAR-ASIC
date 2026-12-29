@@ -46,5 +46,5 @@ limits.png  reference/interface.py  96647c273d0760d8
 
 floorplan.png  studies/floorplan_diagram.py  a21d7244bc402f97
 floorplan.png  figures/house.py  7f24afb8341e2160
-floorplan.png  facts:studies.floorplan_facts  386ff89c283d83a4
+floorplan.png  facts:studies.floorplan_facts  f5ea7833906fdd43
 floorplan.png  hdl/openlane/area_baseline.txt  7d42336ea33b006c

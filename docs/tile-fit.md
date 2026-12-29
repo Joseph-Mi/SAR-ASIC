@@ -612,12 +612,15 @@ Ticked here only when the number is beside it, and only against a named file.
       an extraction's net count disagreed.
 - [x] The floorplan holds the DFT glue. It did not when the glue was drawn a
       gencell a device at 114.355 x 80.160 um; drawn as two-rail cells it is
-      18.180 x 20.240 = 368.0 um2, and **seven blocks are 89.1% of the
+      18.180 x 23.120 = 420.3 um2, and **seven blocks are 89.2% of the
       strip** against the seven-block 102.2% this line used to carry. It is
-      placed at (281.945, 134.070), chosen by ranking the 67 positions that
+      placed at (281.945, 132.625), chosen by ranking the 67 positions that
       hold it at the full implant clearance and then centred in the gap
-      above the comparator, which leaves about ten met4 tracks either side
-      instead of the zero that being flush with the strip's edge gave.
+      above the comparator, which leaves about eight met4 tracks either side
+      instead of the zero that being flush with the strip's edge gave. It
+      was 368.0 um2 and 89.1% until its top face was put in the hardened
+      macro's pin order, which cost 2.88 um of height and takes 36 crossings
+      out of the tile's analog-to-digital routing.
 - [ ] `dac_switches` carries **2 antenna violations**, which is why
       `make antenna` is red: metal4 at a ratio of 7649.07 against a limit of
       2786.92, and metal3 at 434.72 against 400. Found when the per-block

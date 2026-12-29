@@ -113,7 +113,7 @@ BLOCKS: tuple[Block, ...] = (
     # 114.355 x 80.160 to this; DRC clean on five decks, LVS clean at 148
     # devices and 89 nets matching uniquely, extracted, and clean on antenna,
     # maximum density and the floating-metal rules.
-    Block("glue", (18.180, 20.240), "build/layout/glue.gds bounding box; make glue-layout"),
+    Block("glue", (18.180, 23.120), "build/layout/glue.gds bounding box; make glue-layout"),
 )
 
 
@@ -240,13 +240,21 @@ PLACEMENT: dict[str, tuple[float, float, str]] = {
     # spacing does not fit a lane in it.
     #
     # So it is centred in its gap instead: the comparator tops out at
-    # 127.615 and the strip ends at 160.760, which leaves 6.455 um below and
-    # 6.450 above, about ten met4 tracks either way. It costs the twelve
-    # macro-bound nets 6.45 um each, and it is the deliberate trade.
+    # 127.615 and the strip ends at 160.760, a gap of 33.145, and the block
+    # is 23.120 tall, which leaves 5.010 um below and 5.015 above -- about
+    # eight met4 tracks either way. It costs the twelve macro-bound nets
+    # 5.015 um each, and it is the deliberate trade.
     # Horizontally nothing moved: still 0.380 from the DAC switches' right
     # edge, so the eleven that leave pay one clearance, and `phi_conv` pays
     # 52.685 um and is one net.
-    "glue": (281.945, 134.070, "R0"),
+    #
+    # The gap each way was 6.45 um while the block was 20.240 tall, before
+    # its top face was put in the macro's pin order. That cost 2.88 um of
+    # height -- a channel of metal1 between the cells and the face, which is
+    # what `scripts/glue-layout.py` measures as the cheapest way to buy the
+    # order -- and it is bought back many times over at the tile, where the
+    # twelve nets were crossing 36 times and now cross not at all.
+    "glue": (281.945, 132.625, "R0"),
 }
 
 

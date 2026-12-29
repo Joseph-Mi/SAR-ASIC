@@ -37,7 +37,7 @@ import template  # noqa: E402
 #: which is drawn, is 39.1 um2, and had no row. Both are now read as the
 #: written GDS's bounding box, which is the only figure a floorplan question
 #: can use.
-UTILISATION = 0.891
+UTILISATION = 0.892
 
 
 def test_the_analog_half_holds_the_blocks_now_drawn_again():
@@ -67,9 +67,11 @@ def test_the_analog_half_holds_the_blocks_now_drawn_again():
     the same terms it asked for.
 
     **And a seventh block arrived, which is the +0.7 point here**: the
-    forced-input glue, 18.180 x 20.240 = 368.0 um2, drawn and placed. It is
-    0.68% of the strip, so 88.4% -> 89.1%, and nothing else moved -- the sum
-    of the other six is unchanged to the square micrometre. That is the row
+    forced-input glue, 18.180 x 23.120 = 420.3 um2, drawn and placed. It is
+    0.78% of the strip, so 88.4% -> 89.2%, and nothing else moved -- the sum
+    of the other six is unchanged to the square micrometre. It was 368.0 um2
+    and 89.1% until its top face was put in the hardened macro's pin order,
+    which cost 2.88 um of height and took 36 crossings out of the tile. That is the row
     arriving rather than creeping, the same distinction the DAC's note draws,
     and it is the last of the analog half's blocks: `floorplan.BLOCKS` and
     `PLACEMENT` now hold every block the strip is made of.
@@ -99,10 +101,10 @@ def test_the_split_the_area_alone_would_need():
 
     Area is a lower bound no packing can beat, so this is the first thing any
     floorplan scheme has to clear and the cheapest to check. The drawn blocks
-    need 143.198 um of strip height, which leaves **82.562 um** for the
-    digital half against a declared 70.00 -- clear by 12.562 um. The glue's
-    368.0 um2 is 1.099 um of that height (368.0 / 334.880, the die's width),
-    which is the whole of the 1.099 this figure moved by.
+    need 143.354 um of strip height, which leaves **82.406 um** for the
+    digital half against a declared 70.00 -- clear by 12.406 um. The glue's
+    420.3 um2 is 1.255 um of that height (420.3 / 334.880, the die's width),
+    which is the whole of the 1.255 this figure moved by.
 
     **That figure is not a split the tile closes at**, and the distinction is
     the whole reason this test says "area alone". A corner-point search over
@@ -134,8 +136,8 @@ def test_the_split_the_area_alone_would_need():
     """
     die_width, die_height = template.die_area()
     need = floorplan.drawn_area() / die_width
-    assert need == pytest.approx(143.198, abs=0.01)
-    assert die_height - need == pytest.approx(82.562, abs=0.01)
+    assert need == pytest.approx(143.354, abs=0.01)
+    assert die_height - need == pytest.approx(82.406, abs=0.01)
     assert die_height - need > template.DIGITAL_HEIGHT, (
         "the declared split no longer clears even the area bound, which is "
         "the weakest of the three -- say which block grew"
@@ -278,9 +280,9 @@ def test_the_split_is_the_lever_it_is_claimed_to_be():
         "strip means the reserve is not needed at all, above 80's means no "
         "split closes it -- see test_the_split_the_area_alone_would_need"
     )
-    # 1,226.0 until the glue was drawn and its 368.0 um2 joined the ledger,
-    # which is the entire difference: 1,226.0 - 368.0 = 858.0.
-    assert at_80 - floorplan.drawn_area() == pytest.approx(858.1, abs=5.0), (
+    # 1,226.0 until the glue was drawn and its 420.3 um2 joined the ledger,
+    # which is the entire difference: 1,226.0 - 420.3 = 805.7.
+    assert at_80 - floorplan.drawn_area() == pytest.approx(805.7, abs=5.0), (
         "the area margin at the hardened split has moved; it is the figure a "
         "reader will weigh against the packing's needing 70"
     )
@@ -430,9 +432,12 @@ def test_the_glue_keeps_a_routing_gap_above_and_below_it():
     fit a lane in it.
 
     So the glue is centred in its gap instead. Below it is the comparator,
-    topping out at 127.615; above is the strip's edge. Centred leaves 6.455
-    and 6.450 um, about ten met4 tracks either way, and costs the macro-bound
-    nets 6.45 um each -- which is the trade, taken deliberately.
+    topping out at 127.615; above is the strip's edge, 33.145 um away.
+    Centred leaves 5.010 and 5.015 um, about eight met4 tracks either way,
+    and costs the macro-bound nets 5.015 um each -- which is the trade,
+    taken deliberately. It was 6.45 um each way while the block was 20.240
+    tall; ordering its top face made it 23.120 and spent 1.44 um of each
+    channel, against 36 crossings it takes out of the tile's routing.
     """
     _, height = template.analog_strip()
     placed = dict((p[0], p) for p in floorplan.placed())
