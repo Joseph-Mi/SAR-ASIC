@@ -65,8 +65,18 @@ inflated fourfold until that line was read.
   KLayout beol 0, feol 0, pincheck 0, zeroarea 0
 ```
 
+**That block does not say which run produced it**, and it is now a memory
+rather than a measurement: `docs/tile-routing.md` was last written at #112
+and the router was changed at #113, after the figures were taken, so the
+length and the via count belong to an artifact the tree no longer produces.
+Recording a state without the input it was measured on is the
+committed-artifact defect `.claude/CLAUDE.md` keeps a list of, and DD-17's
+`block_baseline.txt` carries a digest of its inputs for exactly this reason.
+Re-measure before quoting these two numbers.
+
 Not run on the tile, and therefore not claimed: **PEX, antenna, ERC,
-density**. Routing, DRC and LVS being clean is three gates of about six.
+density, extraction**. Routing, DRC and LVS being clean is three gates of
+about six.
 
 All four run **per block** now -- `make pex-*`, `make antenna`, `make erc`,
 `make density`, each with a layout built to fail beside it -- and that is
@@ -76,6 +86,35 @@ tile is where blocks meet, so it is exactly the scope a per-block pass
 cannot speak for. `docs/glue-layout.md` has what each of the three newer
 checks turned out to be, which is less than the names suggest in two cases
 and more in one.
+
+Each gate asks something no deck in this project's DRC flow asks, and each
+reports a clean layout by printing nothing -- which is why each has a
+control that must fail first:
+
+| gate | command | what no deck here asks |
+|---|---|---|
+| antenna | `make antenna` | Magic's ten rules, reached by `antennacheck`, which the DRC flow never issues |
+| floating metal | `make erc` | `m1.x`..`m5.x`, behind `-rd floating_met=true`, which the deck defaults to false |
+| extraction | `make extract-check` | `extract warn` and `labelcheck` -- a duplicate node is an OPEN that LVS sees only where the net reaches the schematic |
+| density | `make density` | the PDK's deck, which `sak-drc.sh` runs only at `-l regular` and every call here takes `macro` |
+| PEX | `make pex-tile` | the inter-block wire, the one parasitic no block extraction can see |
+
+Neither of the first two is ERC, and nothing here is: sky130 ships **no ERC
+deck at all** -- five DRC decks and one LVS deck, none stating an electrical
+rule, `erc` in magic returns "invalid command name", and the nineteen
+matches for "erc" in `sky130A.tech` are the word "interconnect".
+
+Three cautions, each of which cost a measurement. **`antennacheck`'s
+feedback is the outline of each violating region, one box an edge** --
+counting entries there reports 34 where `antennacheck debug` reports 2.
+**The density deck does not clip its numerator to its denominator**: it
+divides metal summed over the whole layout by the area of layer 235/4,
+which in this tile belongs to the imported digital macro, so it answers with
+the analog strip's metal over the digital half's area. And **the cell Magic
+loads is not the file's name** -- `load` on a name the GDS does not carry
+creates an EMPTY cell and the run reports nothing to extract, which is
+indistinguishable from a clean block, so `extract-check.sh` and
+`comparator-pex.sh` read the top cell out of the file.
 
 ## Geometry the router has to respect, and why each is not obvious
 

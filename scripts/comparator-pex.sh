@@ -44,6 +44,29 @@ OUT=${OUT:-build/cmp/pex}
 GDS=${GDS:-build/layout/strongarm.gds}
 BLOCK=${BLOCK:-strongarm}
 
+# **The cell Magic loads is not the file's name**, and getting that wrong
+# does not fail: `load` on a name the GDS does not carry creates an EMPTY
+# cell and the extraction goes on to report "nothing here to extract". The
+# routed tile is `sar_tile_routed.gds` holding a top cell `sar_tile_draft`,
+# so a run keyed on the filename extracts an empty cell -- which is the same
+# trap `docs/tile-routing.md` records for the DRC decks, where four of five
+# got quoted as five. So the top cell is read out of the file, and CELL
+# overrides it for a layout with more than one.
+if [ -z "${CELL:-}" ]; then
+    CELL=$(${PYTHON:-python3} - "$GDS" <<'TOPCELL' || true
+import sys
+
+import klayout.db as db
+
+layout = db.Layout()
+layout.read(sys.argv[1])
+tops = [c.name for c in layout.top_cells()]
+print(tops[0] if len(tops) == 1 else "")
+TOPCELL
+)
+fi
+CELL=${CELL:-$BLOCK}
+
 #: The smallest capacitance written out, in femtofarads. Magic's own default
 #: in `ext2spice lvs` is infinity -- every capacitance dropped -- so this is
 #: not a tightening of a default but the whole difference between a parasitic
@@ -62,13 +85,13 @@ rm -f "$OUT/$BLOCK.pex.spice" "$OUT/$BLOCK.dev.spice"
 # A *.mag in the tree is loaded in preference to the GDS, so an edited cell
 # left behind is extracted instead of what was generated. Named rather than
 # tolerated: this cost the array a day.
-stray=$(find . -name "$BLOCK.mag" -not -path "./build/*" 2>/dev/null | head -1)
+stray=$(find . -name "$CELL.mag" -not -path "./build/*" 2>/dev/null | head -1)
 test -z "$stray" || { echo "a stray $stray would be loaded instead of the GDS"; exit 1; }
 
 extract_to() {   # $1 output, $2 extra extract lines, $3 extra ext2spice lines
     cat > "$OUT/extract.tcl" <<EOF
 gds read $GDS
-load $BLOCK
+load $CELL
 select top cell
 extract do local
 $2
@@ -101,15 +124,15 @@ else
     extract_to "$OUT/$BLOCK.pex.spice" "" "ext2spice cthresh $CTHRESH"
 fi
 
-grep -q "^.subckt $BLOCK " "$OUT/$BLOCK.pex.spice" || {
+grep -q "^.subckt $CELL " "$OUT/$BLOCK.pex.spice" || {
     echo "   extraction has no ports: labels are not pins"; exit 1; }
 
 # The port order, for the reason `comparator-lvs.sh` gives: netgen matches
 # the top cell's pins by name and is blind to this, while the bench wires by
 # position. An extracted netlist is substituted straight into a deck, so this
 # is the one place it can be caught.
-dev_ports=$(grep -E "^.subckt $BLOCK " "$OUT/$BLOCK.dev.spice" | head -1)
-pex_ports=$(grep -E "^.subckt $BLOCK " "$OUT/$BLOCK.pex.spice" | head -1)
+dev_ports=$(grep -E "^.subckt $CELL " "$OUT/$BLOCK.dev.spice" | head -1)
+pex_ports=$(grep -E "^.subckt $CELL " "$OUT/$BLOCK.pex.spice" | head -1)
 if [ "$dev_ports" != "$pex_ports" ]; then
     echo "   the two extractions disagree on port order, so one of them is"
     echo "   not a drop-in for the bench's deck:"
@@ -118,7 +141,7 @@ if [ "$dev_ports" != "$pex_ports" ]; then
     exit 1
 fi
 
-body() { sed -n "/^.subckt $BLOCK /,/^.ends/p" "$1"; }
+body() { sed -n "/^.subckt $CELL /,/^.ends/p" "$1"; }
 devices=$(body "$OUT/$BLOCK.pex.spice" | grep -c '^X' || true)
 dev_devices=$(body "$OUT/$BLOCK.dev.spice" | grep -c '^X' || true)
 caps=$(body "$OUT/$BLOCK.pex.spice" | grep -c '^C' || true)
