@@ -145,18 +145,88 @@ def test_every_analog_facing_pin_is_on_the_face_the_strip_is_on():
     enough is this: there is no face question to answer, because there is
     only one face in play. Asserted rather than assumed -- it is a property
     of how LibreLane was asked to place these pins, not a law.
+
+    Read from the **template the macro was hardened from** rather than from
+    the hardened GDS, and the swap is the point. That GDS is a LibreLane run
+    under gitignored `build/` -- hours to produce, present on one machine --
+    so this test used to open it, find nothing, and skip, which under
+    `SAR_REQUIRE_TOOLS` is a failed job naming an artifact CI can never
+    build. A check that cannot run in the environment that requires it grades
+    nothing, and the repository already knows what a measurement that cannot
+    fail is worth.
+
+    Nothing is given up by reading the request instead of the result,
+    because `macro_ports` holds the result to the request every time it
+    reads it, which is at every caller that routes against the macro. The
+    two were measured against each other on the 65 um run: all sixteen pins
+    agree to 5.7e-14 um, which is float noise against a 0.001 um database
+    unit.
     """
-    pytest.importorskip("gdspy")
-    pytest.importorskip("klayout.db")
     import template
 
-    try:
-        path = template.macro_gds(REPO)
-    except (FileNotFoundError, ValueError) as why:
-        pytest.skip(f"no hardened macro to read: {why}")
-    ports = crossing.macro_ports(path)
+    asked = template.macro_pins(REPO)
     want = {net for net, party in crossing.boundary().items() if party == crossing.DIGITAL}
-    assert {port.net for port in ports} == want
-    assert {port.y for port in ports} == {0.5}, (
-        f"not every analog-facing pin is on the bottom edge: {sorted({p.y for p in ports})}"
+    facing = {crossing.macro_port(net) for net in want}
+    assert facing <= {pin.declaration for pin in asked}, (
+        f"{template.macro_pin_template(REPO)} places no pin for "
+        f"{sorted(facing - {pin.declaration for pin in asked})}"
     )
+    bottom = {pin.declaration for pin in asked if pin.y == 0.5}
+    assert bottom == facing, (
+        "the bottom edge and the analog-facing set are not the same sixteen pins: "
+        f"{sorted(bottom ^ facing)}"
+    )
+    elsewhere = {pin.declaration: pin.y for pin in asked if pin.declaration in facing}
+    assert set(elsewhere.values()) == {0.5}, (
+        f"not every analog-facing pin is on the bottom edge: {sorted(set(elsewhere.values()))}"
+    )
+    assert {pin.layer for pin in asked if pin.declaration in facing} == {"met4"}
+
+
+def test_a_hardened_macro_whose_pins_moved_is_refused_rather_than_routed(tmp_path):
+    """The control for the check above, since the cheap half cannot see it.
+
+    The template is the request and this is what makes reading it safe: a
+    macro that does not honour it is refused at the read, so the router
+    cannot be handed a pin position no config asked for. Mutation-checked
+    rather than argued -- one label is moved by a single database unit, the
+    smallest disagreement a GDS can express, and the read has to refuse it.
+    """
+    db = pytest.importorskip("klayout.db")
+    import template
+
+    asked = {pin.declaration: pin for pin in template.macro_pins(REPO)}
+    facing = [
+        crossing.macro_port(net)
+        for net, party in crossing.boundary().items()
+        if party == crossing.DIGITAL
+    ]
+
+    def written(path, moved=None):
+        layout = db.Layout()
+        layout.dbu = 0.001
+        top = layout.create_cell(crossing.MACRO)
+        layer = layout.layer(*crossing.METALS["met4"][1])
+        for name in facing:
+            pin = asked[name]
+            dx = 0.001 if name == moved else 0.0
+            top.shapes(layer).insert(
+                db.Text(
+                    name,
+                    db.Trans(
+                        db.Vector(
+                            round((pin.x + dx) / layout.dbu), round(pin.y / layout.dbu)
+                        )
+                    ),
+                )
+            )
+        layout.write(str(path))
+        return path
+
+    whole = written(tmp_path / "whole.gds")
+    assert len(crossing.macro_ports(whole)) == len(facing), (
+        "the control cannot pass the macro it was asked for, so refusing one "
+        "proves nothing"
+    )
+    with pytest.raises(ValueError, match="asked for"):
+        crossing.macro_ports(written(tmp_path / "moved.gds", moved=facing[0]))

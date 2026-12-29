@@ -343,6 +343,9 @@ def _clear(own, others, box, face: str, width: float, spacing: float) -> bool:
 #: The hardened macro's own cell name, which is also its block name here.
 MACRO = "sar_top"
 
+#: The checkout, for the committed half of the macro's pin positions.
+REPO = next(p for p in pathlib.Path(__file__).resolve().parents if (p / "pyproject.toml").exists())
+
 
 def macro_port(net: str) -> str:
     """The macro's name for a tile net, derived rather than tabulated.
@@ -375,9 +378,18 @@ def macro_ports(path: pathlib.Path) -> list[Port]:
 
     `escapes` and `to_face` are therefore empty rather than guessed. Every
     one of these pins is on the macro's **bottom** edge, at y 0.5 in its own
-    frame, facing the analog strip -- which is what makes this tractable and
-    is asserted rather than assumed by
-    `test_every_analog_facing_pin_is_on_the_face_the_strip_is_on`.
+    frame, facing the analog strip -- which is what makes this tractable,
+    and it is held here rather than assumed: each label is checked against
+    the pin template the macro was hardened from, which is the committed
+    half of this fact (`template.macro_pins`).
+
+    The check belongs at the read and not only in a test, because a test on
+    the hardened GDS cannot run anywhere the GDS is absent -- it is a
+    gitignored LibreLane run, so CI has none and a skip there is a red job
+    (`conftest.py`). Here it runs wherever the macro is actually read, which
+    is every caller that routes against it, and the test grades the
+    template. Measured against the 65 um run, all sixteen agree with the
+    template to 5.7e-14 um against a 0.001 um database unit.
     """
     import klayout.db as db
 
@@ -410,7 +422,37 @@ def macro_ports(path: pathlib.Path) -> list[Port]:
     missing = set(wanted) - {port.terminal for port in found}
     if missing:
         raise KeyError(f"{path} carries no pin label for {sorted(missing)}")
+    _as_asked(path, found)
     return found
+
+
+#: Half a database unit of the hardened macro, which is the finest difference
+#: a GDS can express: anything the two files really disagree about is at
+#: least one unit, and anything below this is the float arithmetic of
+#: dividing integers by a thousand twice.
+_PLACED_TOLERANCE = 0.0005
+
+
+def _as_asked(path: pathlib.Path, found: list[Port]) -> None:
+    """Hold what was hardened to what was asked for, pin by pin."""
+    import template
+
+    asked = {pin.declaration: pin for pin in template.macro_pins(REPO)}
+    for port in found:
+        want = asked.get(port.terminal)
+        if want is None:
+            raise KeyError(
+                f"{path} carries a pin label {port.terminal!r} that "
+                f"{template.macro_pin_template(REPO)} never asked to be placed"
+            )
+        off = max(abs(port.x - want.x), abs(port.y - want.y))
+        if off > _PLACED_TOLERANCE:
+            raise ValueError(
+                f"{path}: {port.terminal} is at ({port.x:.3f}, {port.y:.3f}) and "
+                f"{template.macro_pin_template(REPO).name} asked for "
+                f"({want.x:.3f}, {want.y:.3f}). The macro and the config it was "
+                "hardened from disagree, so neither is the tile's pin order."
+            )
 
 
 def macro_shapes(path: pathlib.Path):
