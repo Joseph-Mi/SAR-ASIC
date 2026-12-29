@@ -70,13 +70,10 @@ def facts() -> list[str]:
         f"drawn_area {floorplan.drawn_area():.{PLACES}f}",
         f"utilisation {floorplan.utilisation():.6f}",
         "wires {} down {} up".format(*boundary_signals()),
-        "dac_estimate "
-        + " ".join(f"{v:.{PLACES}f}" for v in floorplan.DAC_ESTIMATE_UM2),
+        "dac_estimate " + " ".join(f"{v:.{PLACES}f}" for v in floorplan.DAC_ESTIMATE_UM2),
     ]
     for block in floorplan.drawn():
-        out.append(
-            f"block {block.name} {block.drawn[0]:.{PLACES}f} x {block.drawn[1]:.{PLACES}f}"
-        )
+        out.append(f"block {block.name} {block.drawn[0]:.{PLACES}f} x {block.drawn[1]:.{PLACES}f}")
     for pin in template.pins():
         out.append(
             f"pin {pin.declaration} {pin.direction} {pin.layer} "

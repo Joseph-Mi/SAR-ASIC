@@ -427,9 +427,7 @@ def macro_pin_template(root: pathlib.Path) -> pathlib.Path:
     named = json.loads(config.read_text()).get("FP_DEF_TEMPLATE")
     if not named:
         raise FileNotFoundError(f"{config} names no FP_DEF_TEMPLATE")
-    path = (
-        config.parent / named[len(_DIR) :] if named.startswith(_DIR) else root / named
-    )
+    path = config.parent / named[len(_DIR) :] if named.startswith(_DIR) else root / named
     if not path.exists():
         raise FileNotFoundError(f"{config} names {named}, which is not at {path}")
     return path
@@ -439,7 +437,6 @@ def macro_pins(root: pathlib.Path) -> list[Pin]:
     """Every pin asked of the hardened macro, from the template above."""
     path = macro_pin_template(root)
     return _pins_of(path.read_text(), path.name)
-
 
 
 def macro_gds(root: pathlib.Path) -> pathlib.Path:

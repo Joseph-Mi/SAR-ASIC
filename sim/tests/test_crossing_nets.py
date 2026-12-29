@@ -214,9 +214,7 @@ def test_a_hardened_macro_whose_pins_moved_is_refused_rather_than_routed(tmp_pat
                 db.Text(
                     name,
                     db.Trans(
-                        db.Vector(
-                            round((pin.x + dx) / layout.dbu), round(pin.y / layout.dbu)
-                        )
+                        db.Vector(round((pin.x + dx) / layout.dbu), round(pin.y / layout.dbu))
                     ),
                 )
             )
@@ -225,8 +223,7 @@ def test_a_hardened_macro_whose_pins_moved_is_refused_rather_than_routed(tmp_pat
 
     whole = written(tmp_path / "whole.gds")
     assert len(crossing.macro_ports(whole)) == len(facing), (
-        "the control cannot pass the macro it was asked for, so refusing one "
-        "proves nothing"
+        "the control cannot pass the macro it was asked for, so refusing one proves nothing"
     )
     with pytest.raises(ValueError, match="asked for"):
         crossing.macro_ports(written(tmp_path / "moved.gds", moved=facing[0]))
