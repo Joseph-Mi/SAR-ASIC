@@ -108,6 +108,32 @@ def cuts_whole(found: dict[str, db.Region]) -> list[tuple]:
     return rows
 
 
+def via_layers(found: dict[str, db.Region]) -> list[tuple]:
+    """Every cut, against the ONLY pair of metals it is allowed to join.
+
+    A cut is a hole between two named layers and nothing else, so a via2 with
+    met4 over it and no met3 is not a via to met4 -- it is an open circuit
+    that looks like a connection, and no deck here calls it an error because
+    each shape is legal on its own. Checked both ways: the cut has its own
+    two metals, and the cut is not sitting under a layer that is not its pair
+    while its own pair is missing, which is a route that changed layer
+    without building the via to get there.
+    """
+    rows = []
+    for name, (_, below, above) in CUTS.items():
+        cuts = found[name]
+        if not cuts.count():
+            continue
+        proper = cuts & found[below] & found[above]
+        strayed = 0
+        for other in WIRES:
+            if other in (below, above):
+                continue
+            strayed += (cuts & found[other]).not_interacting(proper).count()
+        rows.append((name, below, above, cuts.count(), proper.count(), strayed))
+    return rows
+
+
 def notches(found: dict[str, db.Region]) -> dict[str, list[float]]:
     """Per layer, every pair of edges closer than that layer's width rule.
 
@@ -172,6 +198,15 @@ def report(path: pathlib.Path) -> int:
         naked += below + above
         print(f"     {name:5s} {total:4d} cuts | uncovered below {below:3d} | above {above:3d}")
 
+    print("\n   each cut between the two metals it is allowed to join")
+    wrong = 0
+    for name, below, above, total, proper, strayed in via_layers(route):
+        wrong += (total - proper) + strayed
+        print(
+            f"     {name:5s} {below}->{above} | {proper:4d}/{total} properly sandwiched"
+            f" | under a foreign layer {strayed:3d}"
+        )
+
     print("\n   notches: edges closer than the layer's own width rule")
     route_notches = notches(route)
     tile_notches = notches(tile)
@@ -193,10 +228,11 @@ def report(path: pathlib.Path) -> int:
 
     worst_tile = sum(len(v) for v in tile_notches.values())
     print(
-        f"\n   VERDICT  {naked} cuts not whole, {sum(len(v) for v in route_notches.values())}"
-        f" notches in the route, {worst_tile} surviving the merge"
+        f"\n   VERDICT  {naked} cuts not whole, {wrong} on the wrong layers,"
+        f" {sum(len(v) for v in route_notches.values())} notches in the route,"
+        f" {worst_tile} surviving the merge"
     )
-    return 0 if naked == 0 and worst_tile == 0 else 1
+    return 0 if naked == 0 and wrong == 0 and worst_tile == 0 else 1
 
 
 if __name__ == "__main__":

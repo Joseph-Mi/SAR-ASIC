@@ -145,3 +145,35 @@ def test_a_layout_with_no_route_cell_is_refused(tmp_path):
     out = tmp_path / "bare.gds"
     layout.write(str(out))
     assert quality.report(out) == 1
+
+
+def test_a_via_to_the_wrong_layer_is_reported(tmp_path, capsys):
+    """A via2 with met4 over it and no met3 is an open circuit that reads as
+    a connection, and every DRC deck here calls it clean: each shape is legal
+    on its own, and `width`, `spacing` and `area` have nothing to say about a
+    cut whose partner is one layer too high."""
+    quality = _quality()
+
+    def draw(layout, cell):
+        _box(layout, cell, (69, 20), 0, 0, 2000, 400)
+        _box(layout, cell, (71, 20), 1600, 0, 3600, 400)
+        _box(layout, cell, (69, 44), 1700, 100, 1900, 300)
+
+    assert quality.report(_tile(tmp_path, draw)) == 1
+    out = capsys.readouterr().out
+    assert "0/1 properly sandwiched" in out, out
+    assert "under a foreign layer   1" in out, out
+
+
+def test_a_via_between_its_own_two_layers_is_accepted(tmp_path, capsys):
+    """The control: the same cut with met3 instead of met4 is the via it is
+    named for, so the check must not simply dislike cuts."""
+    quality = _quality()
+
+    def draw(layout, cell):
+        _box(layout, cell, (69, 20), 0, 0, 2000, 400)
+        _box(layout, cell, (70, 20), 1600, 0, 3600, 400)
+        _box(layout, cell, (69, 44), 1700, 100, 1900, 300)
+
+    assert quality.report(_tile(tmp_path, draw)) == 0
+    assert "1/1 properly sandwiched" in capsys.readouterr().out
