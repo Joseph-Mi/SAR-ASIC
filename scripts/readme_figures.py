@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib
 import pathlib
 import sys
 
@@ -58,6 +59,17 @@ HOUSE = ["figures/house.py"]
 #: The model layer the computed figures evaluate. Hashed as a directory: a
 #: law that moves moves the picture of it.
 MODEL = ["model", "tech/sky130.py", "reference/interface.py"]
+
+#: How a source that is a set of *answers* rather than a file is spelled.
+#: Everything after the colon is a module with a `text()`, imported with the
+#: repository's own layers on the path and hashed on what it returns. The one
+#: use is the floorplan diagram, and `studies/floorplan_facts.py` says why.
+FACTS = "facts:"
+
+#: Where a facts module may be imported from. Only layers that are standard
+#: library on their own, because `--check` runs in every CI job and most of
+#: them have neither a plotting stack nor the PDK.
+FACTS_PATH = ["tech", "reference", "studies"]
 
 
 class Figure:
@@ -132,9 +144,19 @@ FIGURES = [
     ),
     # Every quantity this one draws is read at draw time from whatever
     # measured it, so its inputs are those measurements rather than the
-    # drawing alone: the ledger and the vendored DEF carry the geometry, and
-    # the hardened baseline carries the digital half, and the model layer
-    # arrives through MODEL.
+    # drawing alone -- and they are *answers* rather than files, which is why
+    # this is the one figure whose geometry is a `facts:` source. The ledger,
+    # the vendored DEF and the split reach it through
+    # `studies/floorplan_facts.py`, which records what the figure reads
+    # instead of the three files it reads them from; that module says what
+    # hashing those files whole cost, and `tests/test_readme_figures.py`
+    # holds the facts to what the drawing actually reaches for.
+    #
+    # `MODEL` is deliberately absent, where it was once listed: this module
+    # imports `floorplan`, `house` and `template` and nothing else, and
+    # neither of the first and third imports the model layer either. A source
+    # that is not an input is the same defect as an input that is not a
+    # source, and the same test refuses both.
     Figure(
         "floorplan.png",
         "studies.floorplan_diagram",
@@ -143,14 +165,27 @@ FIGURES = [
         [
             "studies/floorplan_diagram.py",
             *HOUSE,
-            *MODEL,
-            "tech/floorplan.py",
-            "tech/template.py",
-            "layout/tt_analog_2x2.def",
+            f"{FACTS}studies.floorplan_facts",
             "hdl/openlane/area_baseline.txt",
         ],
     ),
 ]
+
+
+def answers(spec: str) -> str:
+    """What a `facts:` source currently answers, as text.
+
+    Imported here rather than at module scope so that a figure which has no
+    facts module costs nothing, and so that an import error names the figure
+    being checked instead of killing the script before it starts.
+    """
+    name = spec[len(FACTS) :].split(".")[-1]
+    for layer in FACTS_PATH:
+        path = str(ROOT / layer)
+        if path not in sys.path:
+            sys.path.insert(0, path)
+    module = importlib.import_module(name)
+    return module.text()
 
 
 def _files(spec: str) -> list[pathlib.Path]:
@@ -171,6 +206,8 @@ def digest(spec: str) -> str:
     The path goes into the hash as well as the bytes, so that renaming a file
     registers as a change rather than as nothing.
     """
+    if spec.startswith(FACTS):
+        return hashlib.sha256(answers(spec).encode()).hexdigest()[:DIGEST_CHARS]
     h = hashlib.sha256()
     for path in _files(spec):
         h.update(path.relative_to(ROOT).as_posix().encode())

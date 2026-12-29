@@ -250,6 +250,27 @@ jobs:
         timeout-minutes: 5
         run: sh scripts/in-image.sh make array-layout PYTHON=python3
 
+      # Every drawn block, not the three this job used to build. The gates
+      # below loop over DRAWN_BLOCKS and print "not drawn" for what is
+      # missing, so `antenna`, `density` and `erc` -- added precisely because
+      # no deck asks those questions -- were each grading three of seven, and
+      # one of the four they skipped is the only block with real antenna
+      # violations. `test_every_terminal_of_a_block_is_labelled_on_its_metal_once`
+      # was failing for the same reason: it skips a block it cannot find, and
+      # under SAR_REQUIRE_TOOLS a skip is a failure.
+      #
+      # It also stops a stale artifact being graded. Measured on this branch,
+      # the blocks on a developer's disk had drifted from what the generators
+      # produce -- input_switches by 22.295 um2 of met4 and strongarm by
+      # 11.597 um2 of met2 and met3, both routing layers, both with the
+      # footprint unchanged so nothing in the ledger could notice.
+      #
+      # 74 s for all seven: 2 + 11 + 44 + 15 for the four that were missing,
+      # and 2 + 49 for the comparator and the glue.
+      - name: Generate every block layout
+        timeout-minutes: 8
+        run: sh scripts/in-image.sh make layouts PYTHON=python3
+
       - name: Saved array validation and DRC
         timeout-minutes: 10
         run: sh scripts/in-image.sh make validate-layout LAYOUT=build/layout/cap_array.gds ARGS="--report build/layout/validation.json" PYTHON=python3

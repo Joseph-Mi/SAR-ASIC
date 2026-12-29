@@ -1,0 +1,61 @@
+# Magic `antennacheck` on every drawn block: one row per violation it reports.
+#
+# These are KNOWN AND UNFIXED, recorded so the gate can tell change from
+# steady state. `scripts/antenna-baseline.py` passes exactly these and fails
+# anything else: a new violation, a worse ratio, a block that stops being
+# measured, and a row here that no longer reproduces -- which means it was
+# fixed and this file is stale. A baseline that silently keeps a repaired
+# defect is a memory of a layout that no longer exists.
+#
+# Taken with: `make antenna`, which draws every block through `make layouts`
+# first, in hpretl/iic-osic-tools:2026.07, Magic 8.3 rev 678, sky130A.
+# The rules are the tech file's own, `antenna m1,m2,m3 sidewall 400 2200 400`
+# and `antenna m4,m5 sidewall 400 2200 400`; the limit column is per gate and
+# rises with the diffusion already on the net, which is why metal4's is 2786.92
+# where metal3's is the bare 400. Ratios are pure geometry and reproduce
+# exactly -- two runs on this tree gave these digits twice.
+#
+# WHAT THE TWO ARE, measured (poly-to-met4 extraction with diffusion excluded
+# as a conductor, because the rule is about metal hanging on a gate with no
+# path to a junction; 83 gate nets totalling 428.327 um2, which matches the
+# netlist's channel area):
+#
+#   dnd  the terminating dummy branch's switch to ground. Gate 0.0750 um2 --
+#        0.15 x 0.5 um, one unit, the smallest gate in the block. Its gate net
+#        carries 111.639 um2 of met4 in three trunks (162.365, 115.215 and
+#        60.720 um at 0.330 um wide) spanning x 25.720..256.345, which is
+#        230.6 um of a 281.565 um block, plus 17.341 um2 of met3 over the same
+#        span. The driver is one unit inverter: DD-18 sizes each taper to its
+#        branch's GATE load, and this one is driving about 28x that in wire.
+#   dn0  the LSB's switch to ground. The same 0.0750 um2 gate, but a local
+#        net -- 7.3 um wide bbox -- carrying 14.691 um2 of met3 as it climbs
+#        32.5 um between rows. Over by 1.087x, where dnd is over by 2.74x.
+#
+# WHY, and it is DD-17's argument one layer up. The ratio is conductor over
+# gate. The switches are binary-sized, so branch k's gate area goes as 2^k
+# while the wire that reaches it does not shrink at all. The two one-unit
+# branches -- the LSB and the dummy -- carry a full branch's worth of routing
+# on 1/512 of the MSB's gate. DD-17 chose `PLACEMENT_BLOCK` by exactly this
+# reasoning for the plates and the trunk; the antenna ratio is the same kind
+# of per-branch quantity that does not scale with the branch's weight, and it
+# was never chosen either.
+#
+# WHY IT IS NOT FIXED HERE. The block places every `d[pn]*` switch in ladder
+# rows and all logic in logic rows, so `dnd` and its driver `tnd` are in
+# different row groups BY CONSTRUCTION -- putting the driver beside its switch
+# changes that separation. The block already carries an open finding that it
+# must be split and re-placed, so that geometry is going to be rebuilt. The
+# three candidate repairs, cheapest first: shorten the span by ordering the
+# dummy's taper to the right end of its logic row (clears metal4, not metal3);
+# an antenna diode on each net (local and robust, but it adds devices, so the
+# netlist and LVS move with it); or place each light branch's driver beside
+# its own switch (root cause, and what the split wants anyway).
+#
+# NOT a DRC question: the running KLayout decks carry no antenna rule at all,
+# and `sak-drc.sh` never issues `antennacheck`, so all five decks are clean on
+# a question none of them asks. The control in `build/controls/antenna.gds` is
+# a layout built to violate, so a clean result means the check ran.
+#
+# block         device  plane   ratio    limit
+  dac_switches  dnd     metal4  7649.07  2786.92
+  dac_switches  dn0     metal3  434.721  400

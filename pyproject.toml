@@ -55,6 +55,7 @@ known-first-party = [
     "dynamic",
     "floorplan",
     "floorplan_diagram",
+    "floorplan_facts",
     "gate_rc",
     "glue_place",
     "glue_route",

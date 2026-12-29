@@ -29,9 +29,6 @@ from interface import ANALOG_ONLY, N_BITS, TO_ANALOG, TO_DIGITAL
 DIGITAL = "digital"
 PAD = "pad"
 
-#: What the netlist has and no sheet, symbol or GDS does.
-MUX = "forced_input_mux"
-
 SUPPLY, SIGNAL, PIN = "supply", "signal", "pin"
 
 #: Each drawn block, by the stem of its GDS, against its instance on the sheet.
@@ -134,19 +131,97 @@ class Net:
 
 
 def crossing_nets() -> dict[str, Net]:
-    """Every net with more than one party on it."""
+    """Every net with more than one party on it.
+
+    A party is drawn if it has geometry, which is not the same question as
+    whether it is on the sheet. The forced-input glue was counted as
+    `elsewhere` under the name `forced_input_mux` on the grounds that it was
+    "what the netlist has and no sheet, symbol or GDS does" -- true when it
+    was written and false once the block was drawn. The cost was not
+    cosmetic: a net whose only other party is `elsewhere` has one drawn
+    terminal, and the tile router skips a net it cannot give two endpoints.
+    So `bit_dac[9:0]`, `phi_conv` and `phi_dac` -- twelve nets wholly inside
+    the analog strip, with geometry at both ends -- were unroutable by
+    construction, and the router reported them among its "fewer than two
+    drawn terminals" rather than as anything wrong.
+
+    `UNSHEETED` says this is the intent in its own words: putting a block
+    there "is what lets the tile router read its ports the same way it reads
+    every other block's". It now does. Supplies come with it, so the glue's
+    `vdd` and `vss` join those nets too, which is correct -- the block needs
+    them routed like any other.
+    """
     drawn: dict[str, list[tuple[str, str]]] = {}
-    for block, terminals in wiring().items():
-        for terminal, net in terminals.items():
+    for block, terms in wiring().items():
+        for terminal, net in terms.items():
+            drawn.setdefault(net, []).append((block, terminal))
+    for block in UNSHEETED:
+        for terminal, net in terminals(block).items():
             drawn.setdefault(net, []).append((block, terminal))
     other: dict[str, list[str]] = {net: [party] for net, party in boundary().items()}
-    for net in mux_nets():
-        other.setdefault(net, []).append(MUX)
     return {
         net: Net(net, kind(net), tuple(drawn.get(net, ())), tuple(other.get(net, ())))
         for net in sorted(set(drawn) | set(other))
         if len(drawn.get(net, ())) + len(other.get(net, ())) > 1
     }
+
+
+SETTLED = (
+    *(f"b{i}" for i in range(10)),
+    "bd",
+    "top",
+    "vcm",
+    "phi_top",
+    "phi_bot",
+    "phi_bot_n",
+    # `vref` and `vdd` were absent, so two of the five open nets were nets
+    # THE ROUTER NEVER ATTEMPTED rather than nets it failed. `vref` is a pin
+    # across dac_switches and strongarm; `vdd` is the analog supply across
+    # four blocks. An open that was never tried reads identically to an open
+    # that was tried and lost, which is why they sat in the column for weeks.
+    #
+    # `vss` stays out deliberately: it already reads whole, carried by the
+    # blocks' own guard rings, and routing over a net that is already
+    # connected can only add metal that might short it.
+    "vref",
+    "vdd",
+    "vss",
+)
+
+#: Which parties count as something a route can reach.
+_DRAWN = set(INSTANCES) | set(UNSHEETED)
+
+
+def _attemptable(net) -> bool:
+    """Two or more parties that a route can actually land on."""
+    reachable = len([t for t in net.terminals if t[0] in _DRAWN])
+    if DIGITAL in net.elsewhere:
+        reachable += 1
+    return reachable >= 2
+
+
+def crossings() -> tuple[str, ...]:
+    """Everything beyond `SETTLED` with two ends a route can reach: the
+    glue's own nets and the crossings to the hardened macro.
+
+    Derived rather than listed, because a list is the thing that goes stale.
+    `SETTLED` records that inside itself -- two of its nets spent weeks in
+    the open column because they were never in it, and a net that was never
+    attempted reads exactly like one that was tried and lost.
+
+    A function rather than a module constant so that importing this module
+    stays free; it reads the netlist, and every test here imports it.
+    """
+    return tuple(
+        name
+        for name, net in sorted(crossing_nets().items())
+        if name not in SETTLED and _attemptable(net)
+    )
+
+
+def routed() -> tuple[str, ...]:
+    """Every net the tile router is asked to draw."""
+    return SETTLED + crossings()
 
 
 # --- geometry ---------------------------------------------------------------
@@ -263,6 +338,171 @@ def _clear(own, others, box, face: str, width: float, spacing: float) -> bool:
         if at <= hi:
             return True
     return False
+
+
+#: The hardened macro's own cell name, which is also its block name here.
+MACRO = "sar_top"
+
+#: The checkout, for the committed half of the macro's pin positions.
+REPO = next(p for p in pathlib.Path(__file__).resolve().parents if (p / "pyproject.toml").exists())
+
+
+def macro_port(net: str) -> str:
+    """The macro's name for a tile net, derived rather than tabulated.
+
+    The RTL suffixes every port of the analog boundary by the direction it
+    has **from the macro's side**: what the analog half takes in is an
+    output there and ends `_o`, what the analog half drives is an input
+    there and ends `_i`. So `dac_b[3]` is `dac_b_o[3]` and `cmp_out` is
+    `cmp_out_i`, and the rule needs no table -- which matters, because a
+    table can be written to agree with a mistake and this one would have
+    sixteen chances to. Checked against both authorities: every derived
+    name is a label in the hardened GDS, and every unindexed one is a port
+    declaration in `hdl/rtl/sar_top.v`.
+    """
+    base, bracket, index = net.partition("[")
+    tail = "_o" if base in {port.name for port in TO_ANALOG} else "_i"
+    return f"{base}{tail}{bracket}{index}"
+
+
+def macro_ports(path: pathlib.Path) -> list[Port]:
+    """The macro's analog-facing pins, from its pin labels.
+
+    Deliberately not `ports()`. That function runs a conductor extraction to
+    work out which faces a net can escape by, which is the right question
+    for a block this project draws and the wrong one for a block LibreLane
+    hardened: the macro is finished, its pins are declared on the met4 pin
+    layer, and what a tile router needs from it is where they are. Running
+    an extraction over a whole digital half to rediscover that would cost
+    minutes and answer a question nobody asked.
+
+    `escapes` and `to_face` are therefore empty rather than guessed. Every
+    one of these pins is on the macro's **bottom** edge, at y 0.5 in its own
+    frame, facing the analog strip -- which is what makes this tractable,
+    and it is held here rather than assumed: each label is checked against
+    the pin template the macro was hardened from, which is the committed
+    half of this fact (`template.macro_pins`).
+
+    The check belongs at the read and not only in a test, because a test on
+    the hardened GDS cannot run anywhere the GDS is absent -- it is a
+    gitignored LibreLane run, so CI has none and a skip there is a red job
+    (`conftest.py`). Here it runs wherever the macro is actually read, which
+    is every caller that routes against it, and the test grades the
+    template. Measured against the 65 um run, all sixteen agree with the
+    template to 5.7e-14 um against a 0.001 um database unit.
+    """
+    import klayout.db as db
+
+    layout = db.Layout()
+    layout.read(str(path))
+    top = layout.top_cell()
+    wanted = {macro_port(net): net for net, party in boundary().items() if party == DIGITAL}
+    pin_layer = layout.layer(*METALS["met4"][1])
+    found = []
+    for shape in top.shapes(pin_layer).each():
+        if not shape.is_text():
+            continue
+        label = shape.text.string
+        if label not in wanted:
+            continue
+        x, y = shape.text.x * layout.dbu, shape.text.y * layout.dbu
+        found.append(
+            Port(
+                block=MACRO,
+                terminal=label,
+                net=wanted[label],
+                layer="met4",
+                x=x,
+                y=y,
+                size=(0.0, 0.0),
+                to_face={},
+                escapes={},
+            )
+        )
+    missing = set(wanted) - {port.terminal for port in found}
+    if missing:
+        raise KeyError(f"{path} carries no pin label for {sorted(missing)}")
+    _as_asked(path, found)
+    return found
+
+
+#: Half a database unit of the hardened macro, which is the finest difference
+#: a GDS can express: anything the two files really disagree about is at
+#: least one unit, and anything below this is the float arithmetic of
+#: dividing integers by a thousand twice.
+_PLACED_TOLERANCE = 0.0005
+
+
+def _as_asked(path: pathlib.Path, found: list[Port]) -> None:
+    """Hold what was hardened to what was asked for, pin by pin."""
+    import template
+
+    asked = {pin.declaration: pin for pin in template.macro_pins(REPO)}
+    for port in found:
+        want = asked.get(port.terminal)
+        if want is None:
+            raise KeyError(
+                f"{path} carries a pin label {port.terminal!r} that "
+                f"{template.macro_pin_template(REPO)} never asked to be placed"
+            )
+        off = max(abs(port.x - want.x), abs(port.y - want.y))
+        if off > _PLACED_TOLERANCE:
+            raise ValueError(
+                f"{path}: {port.terminal} is at ({port.x:.3f}, {port.y:.3f}) and "
+                f"{template.macro_pin_template(REPO).name} asked for "
+                f"({want.x:.3f}, {want.y:.3f}). The macro and the config it was "
+                "hardened from disagree, so neither is the tile's pin order."
+            )
+
+
+def macro_shapes(path: pathlib.Path):
+    """What a route may land on at the macro: its published pin stubs.
+
+    Same contract as `net_shapes` -- a closure from a port to
+    `{layer: [rects]}` in the block's own frame -- and deliberately not the
+    same method. `net_shapes` extracts the whole conductor because for a
+    block this project draws, the whole conductor is what the net is, and
+    landing on the label's rectangle alone was the difference between 3 of
+    19 nets reachable and 19 of 19.
+
+    **For a hardened macro that reasoning inverts.** Its internal net is
+    LibreLane's, routed to its own rules and signed off by its own STA; the
+    stub on the pin layer is the contract it publishes, and landing anywhere
+    else on that net would be drawing inside a finished block. So this
+    returns the met4 drawing interacting with the pin label and nothing
+    further, which is a narrower answer than an extraction would give and
+    the correct one. It also costs milliseconds instead of minutes, which
+    is a consequence and not the reason.
+
+    Measured, every one of these stubs runs down to y = 0 in the macro's own
+    frame -- the boundary it is placed on -- so at `DIGITAL_HEIGHT` each is
+    reachable from the analog strip without entering the macro at all.
+    """
+    import klayout.db as db
+
+    layout = db.Layout()
+    layout.read(str(path))
+    top = layout.top_cell()
+    dbu = layout.dbu
+    drawing = db.Region(top.begin_shapes_rec(layout.layer(*METALS["met4"][0]))).merged()
+    labels = {
+        shape.text.string: shape.text
+        for shape in top.shapes(layout.layer(*METALS["met4"][1])).each()
+        if shape.is_text()
+    }
+
+    def of(port) -> dict[str, list[tuple[float, float, float, float]]]:
+        text = labels.get(port.terminal)
+        if text is None:
+            return {}
+        at = db.Region(db.Box(text.x - 1, text.y - 1, text.x + 1, text.y + 1))
+        found = []
+        for piece in drawing.interacting(at).each():
+            box = piece.bbox().to_dtype(dbu)
+            found.append((box.left, box.bottom, box.right, box.top))
+        return {"met4": found} if found else {}
+
+    return of
 
 
 def ports(block: str, path: pathlib.Path) -> list[Port]:

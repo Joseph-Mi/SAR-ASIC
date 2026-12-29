@@ -745,6 +745,28 @@ dac-switch-layout:
 #: left out of one of them.
 DRAWN_BLOCKS = strongarm top_switch phase_gen input_switches dac_switches cap_array glue
 
+#: Which target draws each of those. A map rather than a naming rule, because
+#: two of the stems do not match their target: the comparator's GDS is
+#: `strongarm.gds`, and the array's target is `array-layout`.
+#: `test_every_drawn_block_has_a_target_that_draws_it` holds the two together.
+LAYOUT_TARGET_strongarm      = comparator-layout
+LAYOUT_TARGET_top_switch     = top-switch-layout
+LAYOUT_TARGET_phase_gen      = phase-gen-layout
+LAYOUT_TARGET_input_switches = input-switch-layout
+LAYOUT_TARGET_dac_switches   = dac-switch-layout
+LAYOUT_TARGET_cap_array      = array-layout
+LAYOUT_TARGET_glue           = glue-layout
+
+## layouts: draw every block of DRAWN_BLOCKS
+## 	So that a gate which loops over them grades the DESIGN rather than
+## 	whichever blocks happen to be on disk. CI built three of the seven, so
+## 	`antenna`, `density` and `erc` -- the three checks added precisely
+## 	because no deck asks them -- were each reporting on three blocks and
+## 	saying "not drawn" for the rest, including the one block with real
+## 	antenna violations. Measured: 2 s + 11 s + 44 s + 15 s for the four
+## 	that were missing, so the coverage was not bought with runtime.
+layouts: $(foreach b,$(DRAWN_BLOCKS),$(LAYOUT_TARGET_$(b)))
+
 ## check-controls: draw the three layouts built to fail
 ## 	Each check below refuses to report a pass until the same command has
 ## 	been seen to report a failure. The controls used to live in gitignored
@@ -759,12 +781,17 @@ check-controls:
 	        scripts/check-controls.py $$c $(BUILD_DIR)/controls/$$c.gds || exit 1; \
 	done
 
-## antenna: Magic's antenna check on every drawn block, plus its control
+## antenna: Magic's antenna check on every drawn block, graded by the baseline
 ## 	Never run on this project before 2026-12-26, and not by sak-drc.sh: the
 ## 	running KLayout decks carry no antenna rule at all and Magic's ten are
 ## 	reached by a command the DRC flow never issues. The control is a layout
 ## 	built to violate, so a clean result means the check ran rather than that
 ## 	nothing was asked.
+## 	The verdict is studies/antenna_baseline.txt, which records the two known
+## 	and unfixed violations in dac_switches -- the one-unit LSB and dummy
+## 	branches, whose gate area is 1/512 of the MSB's while the wire reaching
+## 	them does not shrink at all. A new violation, a worse ratio, a recorded
+## 	row that no longer reproduces, or a block with no log are each red.
 antenna: check-controls
 	@OUT=$(BUILD_DIR)/controls/antenna GDS=$(BUILD_DIR)/controls/antenna.gds \
 	    sh scripts/antenna-check.sh > $(BUILD_DIR)/controls/antenna.out 2>&1; \
@@ -776,12 +803,25 @@ antenna: check-controls
 	    echo "the antenna control did not run at all:"; \
 	    cat $(BUILD_DIR)/controls/antenna.out; exit 1; \
 	  fi
-	@bad=""; for b in $(DRAWN_BLOCKS); do \
-	    [ -f $(BUILD_DIR)/layout/$$b.gds ] || { echo "$$b: not drawn"; continue; }; \
+#: The measurement runs for every block and the VERDICT is the baseline's.
+#: `antenna-check.sh` fails on any violation at all, which is the right gate
+#: for a block with none and the wrong one for a block whose violations are
+#: known and recorded: it reports the same red whether the design moved or not.
+#: So its status is deliberately dropped here and `antenna-baseline.py` grades
+#: the logs instead -- a new violation, a worse ratio, a stale baseline row or
+#: a block it cannot find are each a failure.
+#:
+#: `|| true` is safe only because the grader requires `antennacheck finished`
+#: in every block's log. A block that is absent is an error there rather than
+#: the "not drawn" line this loop used to print and pass, which is exactly how
+#: the two dac_switches violations went unseen while a green gate reported on
+#: three blocks of seven.
+	@for b in $(DRAWN_BLOCKS); do \
 	    OUT=$(BUILD_DIR)/antenna GDS=$(BUILD_DIR)/layout/$$b.gds \
-	        sh scripts/antenna-check.sh || bad="$$bad $$b"; \
+	        sh scripts/antenna-check.sh || true; \
 	done; \
-	[ -z "$$bad" ] || { echo "antenna violations in:$$bad"; exit 1; }
+	$(PYTHON) scripts/antenna-baseline.py \
+	    studies/antenna_baseline.txt $(BUILD_DIR)/antenna $(DRAWN_BLOCKS)
 
 ## density: the maximum metal pattern density, with a stamped boundary
 ## 	The only density rule answerable at block scope. The minimum -- 35% for
@@ -944,6 +984,7 @@ lvs-top-switch: top-switch-layout
 .PHONY: top-switch-layout drc-top-switch lvs-top-switch
 .PHONY: dac-switch-layout drc-dac-switch lvs-dac-switch
 .PHONY: antenna density erc check-controls glue-layout drc-glue lvs-glue pex-glue glue-pex-table verify-glue
+.PHONY: layouts
 
 
 ## harden: place and route the digital macro at the committed die height

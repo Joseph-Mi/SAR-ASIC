@@ -115,7 +115,7 @@ W, H = template.die_area()
 #: not a condition this project is in. The macro's own 63 met4 pins are the
 #: designed way in.
 MACRO_Y = template.analog_strip()[1]
-MACRO_GDS = pathlib.Path("build/lane2/runs/h65/final/klayout_gds/sar_top.klayout.gds")
+MACRO_GDS = template.macro_gds(ROOT)
 MACRO_OPEN = "met4"
 #: The die, which every drawn shape must stay inside.
 DIE_W, DIE_H = template.die_area()
@@ -229,6 +229,11 @@ HISTORY = 1.0
 #: Keyed by the ledger's names, so the comparator is `comparator` here; its
 #: GDS is `strongarm.gds` and `floorplan.gds_stem` is what knows that.
 PLACE = {name: (x, y) for name, (x, y, _) in floorplan.PLACEMENT.items()}
+#: The hardened macro, placed by the split rather than by the ledger. Without
+#: it every analog-to-digital net has one terminal, and a net with one
+#: terminal is not attempted -- which reads identically to a net that was
+#: attempted and lost. Sixteen crossings sat in that gap.
+PLACE[crossing_nets.MACRO] = (0.0, MACRO_Y)
 
 
 def _array_box():
@@ -252,27 +257,14 @@ ARRAY_BOX = _array_box()
 #: it, because that rule is about what may sit NEAR this node, not about
 #: the node reaching its own comparator.
 TOP_PLATE_NET = "top"
-SETTLED = (
-    *(f"b{i}" for i in range(10)),
-    "bd",
-    "top",
-    "vcm",
-    "phi_top",
-    "phi_bot",
-    "phi_bot_n",
-    # `vref` and `vdd` were absent, so two of the five open nets were nets
-    # THE ROUTER NEVER ATTEMPTED rather than nets it failed. `vref` is a pin
-    # across dac_switches and strongarm; `vdd` is the analog supply across
-    # four blocks. An open that was never tried reads identically to an open
-    # that was tried and lost, which is why they sat in the column for weeks.
-    #
-    # `vss` stays out deliberately: it already reads whole, carried by the
-    # blocks' own guard rings, and routing over a net that is already
-    # connected can only add metal that might short it.
-    "vref",
-    "vdd",
-    "vss",
-)
+#: The nets this run draws, from the module that owns which nets exist.
+#: Three scripts each carried their own copy of this and the third was
+#: grading 16 of the 19 the router drew -- `vref`, `vdd` and `vss` have
+#: never been checked for being one conductor, because the grader did not
+#: know they were routed.
+SETTLED = crossing_nets.SETTLED
+CROSSINGS = crossing_nets.crossings()
+ROUTED = crossing_nets.routed()
 
 
 #: Routing layers, lowest first, with alternating preferred directions.
@@ -418,9 +410,36 @@ def rasterise(layout, nx, ny, own=None):
         shift = db.DTrans(0.0, MACRO_Y).to_itype(ml.dbu)
         for lname, lspec in LAYER_SPEC.items():
             if lname == MACRO_OPEN:
-                # real geometry, grown by its own spacing: DRC-legal to abut
+                # Real geometry, grown by its own spacing: DRC-legal to abut.
+                #
+                # SUBTRACT THE NET'S OWN PIN BEFORE GROWING, NOT AFTER.
+                #
+                # Growing and then subtracting is not the same operation as
+                # subtracting and then growing, and the difference is a halo
+                # of the net's own pin left standing as an obstacle to that
+                # pin. `rasterise` subtracts `own` further down, after this
+                # region has already been sized, so every macro pin was
+                # walled in by itself: measured on `dac_b[0]`, a block 8
+                # cells wide centred on the stub, every cell of it blocked
+                # from y 160.16 upward INCLUDING the pin's own, with every
+                # other cell at those heights free. met4 over the macro was
+                # never the problem -- 79.7% of it is open.
+                #
+                # This is `docs/routing-lessons.md` row 1 at the macro
+                # boundary: "a net cannot leave its own port -- the net's own
+                # metal was an obstacle to itself". It cost 8 of 47 nets, and
+                # it reported as "no path", which reads as congestion and is
+                # a claim about the graph.
+                #
+                # The macro's OTHER metal still grows toward this pin, which
+                # is a real spacing requirement between two different nets.
+                # Only the net's own stub stops walling itself.
                 r = db.Region(mt.begin_shapes_rec(ml.layer(*lspec)))
-                r = r.sized(int(sky130.METAL4_SPACING / ml.dbu)).merged()
+                r = r.transformed(shift)
+                if own is not None:
+                    r = r - own[lname]
+                macro[lname] = r.sized(int(sky130.METAL4_SPACING / ml.dbu)).merged()
+                continue
             else:
                 # blanket: LibreLane's routing and cells, not ours to enter
                 b = mt.dbbox()
@@ -916,19 +935,39 @@ def self_check(path, jobs):
 
     bad = []
     for name, ports in jobs:
-        seen, lost = set(), []
+        shared, lost, first = None, [], True
         for prt in ports:
             ox, oy = PLACE[prt.block]
             x, y = prt.x + ox, prt.y + oy
             probe = db.Region(db.DBox(x - 0.2, y - 0.2, x + 0.2, y + 0.2).to_itype(dbu))
-            hit = [k for k, c in enumerate(joined) if not c.interacting(probe).is_empty()]
+            hit = {k for k, c in enumerate(joined) if not c.interacting(probe).is_empty()}
             if not hit:
                 lost.append(f"{prt.block}.{prt.terminal}")
-            seen.update(hit)
+            # A NET IS CONNECTED IF ITS PORTS SHARE A CONDUCTOR -- the
+            # INTERSECTION of what they touch, never the union.
+            #
+            # The probe is a 0.4 um box on the port's point, so it grazes
+            # whatever else is within 0.2 um of it, and it is the UNION of
+            # those that this counted. At an array port the neighbour is
+            # `vss`, one conductor spanning the whole strip
+            # (0.0,0.1)..(334.5,153.5), so every bottom-plate net picked up
+            # a second "piece" by being correctly routed next to a guard
+            # ring. Measured on the forced artifact: 35 nets reported in 2
+            # to 4 pieces, 34 of them with a conductor common to every
+            # port, i.e. connected. The union counted the probe's radius;
+            # the intersection counts the net.
+            #
+            # It does not weaken the gate. A net really in two pieces has
+            # each port on its own conductor and no conductor in common, so
+            # the intersection is empty and it still fails -- which is how
+            # `dac_b[8]`, the one net that genuinely never routed, was the
+            # single survivor of the 35.
+            shared = hit if first else (shared & hit)
+            first = False
         if lost:
             bad.append(f"{name}: no conductor at {', '.join(lost)}")
-        elif len(seen) > 1:
-            bad.append(f"{name}: {len(seen)} pieces")
+        elif not shared:
+            bad.append(f"{name}: ports share no conductor")
     return bad
 
 
@@ -961,6 +1000,11 @@ def main():
                 else port
             )
 
+    # The macro's pins, read rather than extracted -- see `macro_ports`.
+    if MACRO_GDS.exists():
+        for port in crossing_nets.macro_ports(MACRO_GDS):
+            by_net.setdefault(port.net, []).append(port)
+
     # One extraction per block, reused for every port in it. `net_shapes`
     # runs KLayout's netlist extractor, which is seconds a block, so doing
     # it per port would be minutes of the run.
@@ -971,6 +1015,9 @@ def main():
         gds = ROOT / "build/layout" / f"{floorplan.gds_stem(block)}.gds"
         if gds.exists():
             shaped[block.name] = crossing_nets.net_shapes(floorplan.gds_stem(block), gds)
+
+    if MACRO_GDS.exists():
+        shaped[crossing_nets.MACRO] = crossing_nets.macro_shapes(MACRO_GDS)
 
     def SHAPES(port):
         fn = shaped.get(port.block)
@@ -1220,12 +1267,20 @@ def main():
     #: one net on an otherwise empty tile separates them in one run, because
     #: whatever blocks it then is geometry by construction.
     only = {n for n in os.environ.get("ROUTE_ONLY", "").split(",") if n}
-    for name in SETTLED:
+    dropped = []
+    for name in ROUTED:
         if only and name not in only:
             continue
         ports = [p for p in by_net.get(name, []) if p.block in PLACE]
         if len(ports) >= 2:
             jobs.append((name, ports))
+        else:
+            dropped.append((name, len(ports)))
+    # A net asked for and not attempted is reported. Silence here is how a
+    # net comes to sit in the open column having never been tried.
+    if dropped:
+        print(f"  not attempted, fewer than two ports found: {dropped}")
+    print(f"  {len(jobs)} nets to route ({len(SETTLED)} settled + {len(CROSSINGS)} crossings)")
 
     history = [[0.0] * (nx * ny) for _ in LAYERS]
     present = [[0] * (nx * ny) for _ in LAYERS]
@@ -1527,6 +1582,31 @@ def main():
         order = list(jobs)
         if hard:
             order.sort(key=lambda j: (j[0] in routed, -trouble.get(j[0], 0)))
+        #: THE BLOCKERS ARE RELEASED BEFORE THE STUCK NET SEARCHES, NOT AS
+        #: THE LOOP REACHES THEM.
+        #:
+        #: `rip_for` is computed so that a net which failed last round may
+        #: displace whatever is in its way, and the sort above puts that net
+        #: FIRST so it picks from the whole die. Those two were in direct
+        #: contradiction: the release below used to happen inside the loop,
+        #: one net at a time, so the stuck net -- being first -- searched a
+        #: grid on which every blocker was still standing. The rip-up ran,
+        #: and it helped every net except the one it was computed for.
+        #:
+        #: Measured on dac_b[8], the only net the tile could not close: it
+        #: routes ALONE in one round, 116 um and 2 vias with nothing
+        #: contested, so its wall is other nets' metal and not geometry.
+        #: Rounds 1-12 (soft) routed all 47; only the hard rounds lost it,
+        #: and contested churned 18150 -> 19830 while it stayed stuck --
+        #: movement without benefit, which is the signature of a rip-up
+        #: that frees the grid for everyone but the net that needed it.
+        #:
+        #: Releasing up front makes this a real rip-up-and-reroute: the
+        #: blockers come out, the victim searches a grid it can solve, and
+        #: the blockers then negotiate around the path it took.
+        for other in list(rip_for):
+            if other in routed:
+                occupy(routed.pop(other), -1)
         for name, ports in order:
             # COMMIT: a net that is already routed and contends with nobody
             # is left alone in the hard rounds.
@@ -2212,6 +2292,50 @@ def main():
     tops = [c for c in layout.top_cells() if c.cell_index() != routes.cell_index()]
     tops[0].insert(db.CellInstArray(routes.cell_index(), db.Trans()))
 
+    #: HAIRLINE HOLES, FILLED -- AND ONLY REACHABLE FROM HERE.
+    #:
+    #: Where a route lands on a macro pin, the route's metal, the macro's
+    #: 0.300 stub and the macro's own via cell (0.330) leave a slot 0.015
+    #: wide and 6.585 tall between their edges, closed at both ends. That
+    #: is 0.0988 um2 against m4.7's 0.2 minimum, and its two long edges are
+    #: sub-width, so ONE slot raises m4.1, m4.2 and m4.7 together. Measured
+    #: on the tile: 15 landings, 45 of 69 KLayout BEOL violations and 55 of
+    #: 144 Magic ones, removed in full by filling them.
+    #:
+    #: The close pass above cannot see this and no tuning of it could: it
+    #: merges the ROUTES CELL, and the slot does not exist there. It is
+    #: formed BETWEEN the router's metal and the macro's, so it appears
+    #: only in the union -- which is why this sits after the instantiation
+    #: and not with the other geometry passes.
+    #:
+    #: Safe by construction, and checked anyway. A hole in a MERGED polygon
+    #: is enclosed entirely by that one polygon, so metal placed inside it
+    #: is adjacent to that polygon and to nothing else, and can short
+    #: nothing that is not already one net. DD-20 says a repair that adds
+    #: metal is collision-checked before it is drawn rather than argued
+    #: safe, so each candidate is tested against every shape outside its
+    #: own enclosing polygon, and it reports what it did -- a repair that
+    #: silently did not run reports the count of no repair at all.
+    MIN_HOLE_AREA = 0.2  # m4.7, um2; the strictest hole rule in the stack
+    filled = refused = 0
+    for al, (_spec, _, _) in enumerate(LAYERS):
+        li = lay[al]
+        whole = db.Region(tops[0].begin_shapes_rec(li)).merged()
+        for poly in whole.each():
+            for h in range(poly.holes()):
+                hole = db.Polygon(list(poly.each_point_hole(h)))
+                if hole.area() * layout.dbu * layout.dbu >= MIN_HOLE_AREA:
+                    continue
+                others = (whole - db.Region(poly)).merged()
+                if not (db.Region(hole).sized(1) & others).is_empty():
+                    refused += 1
+                    continue
+                # the routes cell is instantiated at identity, just above,
+                # so a tile-coordinate polygon needs no back-transform
+                routes.shapes(li).insert(hole)
+                filled += 1
+    print(f"    hairline holes: {filled} filled, {refused} refused", flush=True)
+
     # What was DRAWN, checked against what was INTENDED, before it is
     # allowed to exist.
     #
@@ -2228,6 +2352,20 @@ def main():
     out = ROOT / "build/tile/sar_tile_routed.gds"
     draft = ROOT / "build/tile/.candidate.gds"
     draft.parent.mkdir(parents=True, exist_ok=True)
+    # THE TOP CELL IS NAMED AFTER THE FILE, because the DRC gate requires it.
+    #
+    # The layout is read from `sar_tile_draft.gds`, so without this its top
+    # cell keeps the draft's name and the routed artifact claims to be the
+    # unrouted one. `sak-drc.sh` takes a CELLNAME and derives the file from
+    # it, so a mismatch is not cosmetic: it refuses outright --
+    #
+    #   [ERROR] GDS top cell does not match <sar_tile_routed>!
+    #   [ERROR] GDS top cell(s) found: <(UNNAMED) sar_tile_draft>
+    #
+    # -- which is the whole tile going ungraded by five decks, reported as
+    # a naming complaint. Renaming is safe: nothing reads this cell by
+    # name, checked across every script and the Makefile.
+    layout.top_cell().name = out.stem
     layout.write(str(draft))
     # SKIPPABLE, LOUDLY, because the check costs about an hour -- it tests
     # every via cut against every polygon, some 1.66e8 tests -- and that is

@@ -34,9 +34,14 @@ sys.path[:0] = [str(ROOT / part) for part in ("tech", "reference", "model", "lay
 
 import floorplan  # noqa: E402
 import sky130  # noqa: E402
+import template  # noqa: E402
 
 TILE = ROOT / "build/tile/sar_tile_draft.gds"
-MACRO = ROOT / "build/lane2/runs/committed/54-klayout-streamout/sar_top.klayout.gds"
+#: Chosen by height, not by name. This was a literal naming the `committed`
+#: run, which is **70 um** tall against a declared split of 65 -- so this
+#: instrument was counting conductors on a macro 5 um taller than the tile
+#: it reports about, and at y 160.76 that macro runs past the top of the die.
+MACRO = template.macro_gds(ROOT)
 BLOCKS = ROOT / "build/layout"
 
 #: What `make lvs-array` reports for the array, independently of anything

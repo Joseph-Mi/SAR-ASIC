@@ -255,3 +255,80 @@ def test_the_floorplan_document_resolves_the_supply_naming_rather_than_deferring
         "the resolution rests on what the DEF declares and does not place, so "
         "the document has to show the block rather than assert a conclusion"
     )
+
+
+def _fake_macro(root: pathlib.Path, run: str, height: float) -> None:
+    """A GDS with one rectangle, so only its height is under test."""
+    gdspy = pytest.importorskip("gdspy")
+    where = root / "build/lane2/runs" / run / "54-klayout-streamout"
+    where.mkdir(parents=True)
+    # `exclude_from_current` keeps gdspy's global registry out of it, so the
+    # cell can carry the macro's real name in every fake rather than a
+    # unique one -- the name is not what is under test, and a test whose
+    # fixture differs from the real article in a second way is a worse test.
+    cell = gdspy.Cell("sar_top", exclude_from_current=True)
+    cell.add(gdspy.Rectangle((0.0, 0.0), (334.88, height)))
+    library = gdspy.GdsLibrary()
+    library.add(cell)
+    library.write_gds(str(where / "sar_top.klayout.gds"))
+
+
+def test_the_macro_is_chosen_by_its_height_and_a_near_miss_is_refused(tmp_path):
+    """Three callers each carried a literal path and two named the 70 um run.
+
+    A path that exists, opens, and has sixty pins on it looks exactly like
+    the right one, which is why this is chosen by the declared height instead
+    of by a name. The control is the second half: a tree holding only a run
+    of the wrong height must **raise** rather than return the nearest thing,
+    because returning a near miss is how the wrong macro got read for a
+    month.
+    """
+    want = template.DIGITAL_HEIGHT
+    _fake_macro(tmp_path, "right", want)
+    _fake_macro(tmp_path, "committed", want + 5.0)
+    chosen = template.macro_gds(tmp_path)
+    assert "right" in str(chosen), f"chose {chosen} over the run at the declared height"
+
+    empty = tmp_path / "none"
+    empty.mkdir()
+    with pytest.raises(FileNotFoundError):
+        template.macro_gds(empty)
+
+    wrong = tmp_path / "wrong"
+    _fake_macro(wrong, "committed", want + 5.0)
+    with pytest.raises(ValueError, match=f"{want}"):
+        template.macro_gds(wrong)
+
+
+def test_the_pin_template_is_the_file_the_hardening_config_names(tmp_path):
+    """Which DEF the macro's pins came from is read, never written down twice.
+
+    The name of that file is a fact the flow already holds -- LibreLane is
+    handed it as `FP_DEF_TEMPLATE` -- so a checker that carried its own copy
+    could be graded against a file the harden does not use, which is this
+    repository's most repeated defect and the one `macro_gds` above exists
+    to undo. The `dir::` prefix resolves against the config's own directory,
+    which is the half that a hand-written path gets wrong.
+
+    The controls are the two ways the pair can be broken: a config that
+    names nothing, and a config that names a file which is not there. Both
+    must raise rather than return a path, because a reader that falls back
+    to a default reports on whatever it found.
+    """
+    root = pathlib.Path(template.__file__).resolve().parent.parent
+    named = template.macro_pin_template(root)
+    assert named.exists() and named.suffix == ".def"
+    assert named.parent == (root / template.MACRO_CONFIG).parent, (
+        f"{named} was not resolved against the config's own directory"
+    )
+    assert len(template.macro_pins(root)) > 0
+
+    (tmp_path / "hdl/openlane").mkdir(parents=True)
+    config = tmp_path / template.MACRO_CONFIG
+    config.write_text('{"DESIGN_NAME": "sar_top"}')
+    with pytest.raises(FileNotFoundError, match="FP_DEF_TEMPLATE"):
+        template.macro_pin_template(tmp_path)
+
+    config.write_text('{"FP_DEF_TEMPLATE": "dir::absent.def"}')
+    with pytest.raises(FileNotFoundError, match="absent.def"):
+        template.macro_pin_template(tmp_path)
