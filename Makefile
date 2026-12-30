@@ -999,7 +999,31 @@ route-quality:
 route-connected:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/route-connected.py
 
-.PHONY: extract-check pex-tile tile-draft tile-lvs tile-stripes tile-nets route-space route-check route-draw route-two-layer route-connected route-quality
+## route-repair: square off the landings the router's grid leaves ragged
+## 	Fills the notch where route metal overlaps a port without lining up with
+## 	it, and slides or drops a cut the router put too near one of the block's.
+## 	On the committed route it takes BEOL 22 -> 1 and Magic 85 -> 8, leaves
+## 	FEOL, the pin check and zero-area at nil, and keeps LVS matching
+## 	uniquely at 234 nets with every net whole.
+## 	Judge it on DRC *and* LVS, never one: the guard that refuses to bridge
+## 	two conductors is the only thing between this pass and a short, which
+## 	every deck would call clean. IN= and OUT= override the two files.
+route-repair:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/route-repair.py \
+		$${IN:-$(BUILD_DIR)/tile/sar_tile_routed.gds} \
+		$${OUT:-$(BUILD_DIR)/tile/repair/sar_tile_routed.gds}
+
+## route-markers: draw every marker a DRC run reported, on the layout
+## 	The picture a rule name cannot give. Each marker is drawn with the two
+## 	edges the deck measured between, and translated out of the cell the
+## 	hierarchical run blamed -- without which two of this tile's markers point
+## 	hundreds of micrometres away, at clean layout.
+## 	DB= is the report database, TILE= the layout it was run on.
+route-markers:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout:figures $(PYTHON) \
+		scripts/route-xray.py --markers $${DB} $${TILE:-$(BUILD_DIR)/tile/sar_tile_routed.gds}
+
+.PHONY: extract-check pex-tile tile-draft tile-lvs tile-stripes tile-nets route-space route-check route-draw route-two-layer route-connected route-quality route-repair route-markers
 
 ## pex-dac-switch: extract the DAC switches' parasitics -- PEX_R=1 adds R
 ## 	The wire half of DD-18's boundary figure. The gate the bus reaches is
