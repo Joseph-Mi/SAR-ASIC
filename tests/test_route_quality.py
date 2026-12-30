@@ -177,3 +177,51 @@ def test_a_via_between_its_own_two_layers_is_accepted(tmp_path, capsys):
 
     assert quality.report(_tile(tmp_path, draw)) == 0
     assert "1/1 properly sandwiched" in capsys.readouterr().out
+
+
+def test_enclosure_discriminates_a_tight_cut_from_a_generous_one(tmp_path):
+    """The control the first version of `enclosure` could not have passed.
+
+    It asked `not_outside` -- which polygons TOUCH the shrunken metal --
+    where the question is which lie WHOLLY within it, so every cut answered
+    yes at every probe depth and the column came back 61 of 61 out to
+    0.2 um. A perfectly flat column is this repository's own tell for an
+    instrument reporting itself, and the fix is only worth anything if a
+    thin cut and a fat one read differently.
+
+    So: two via1 cuts the same size, one with 0.25 um of met1 around it and
+    one with 0.05 um. At a 0.12 um probe the generous one must survive and
+    the tight one must not.
+    """
+    import klayout.db as db
+
+    quality = _quality()
+
+    def draw(layout, route):
+        # Generous: 0.25 um of metal on every side of a 0.15 um cut.
+        _box(layout, route, (68, 20), 0, 0, 650, 650)
+        _box(layout, route, (69, 20), 0, 0, 650, 650)
+        _box(layout, route, (68, 44), 250, 250, 400, 400)
+        # Tight: 0.05 um of metal on every side of the same cut.
+        _box(layout, route, (68, 20), 2000, 2000, 2250, 2250)
+        _box(layout, route, (69, 20), 2000, 2000, 2250, 2250)
+        _box(layout, route, (68, 44), 2050, 2050, 2200, 2200)
+
+    path = _tile(tmp_path, draw)
+    layout = db.Layout()
+    layout.read(str(path))
+    cell = next(c for c in layout.each_cell() if c.name == quality.ROUTE_CELL)
+    rows = {
+        (n, side): dict(d) for n, side, _, _, d in quality.enclosure(quality.regions(layout, cell))
+    }
+
+    for side in ("met1", "met2"):
+        depths = rows[("via1", side)]
+        assert depths[0.0] == 2, f"{side}: both cuts start inside their own metal"
+        assert depths[0.03] == 2, f"{side}: 0.05 um survives a 0.03 um probe"
+        assert depths[0.12] == 1, (
+            f"{side}: at a 0.12 um probe only the generous cut may remain. "
+            "Two is the `not_outside` defect back -- the instrument "
+            "reporting its own bracket; zero means the probe ate the cut "
+            "it was meant to keep."
+        )

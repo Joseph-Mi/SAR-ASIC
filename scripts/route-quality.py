@@ -134,6 +134,58 @@ def via_layers(found: dict[str, db.Region]) -> list[tuple]:
     return rows
 
 
+#: The enclosure each cut's two metals owe it, per side, from the PDK.
+#: A cut may legally sit with the minimum on one side and plenty on the
+#: other; what that costs is contact area, so both the rule and the spread
+#: are reported.
+ENCLOSURE = {
+    "via1": (sky130.VIA1_METAL1_ENCLOSURE, sky130.VIA1_METAL2_ENCLOSURE_MIN),
+    "via2": (sky130.VIA2_METAL2_ENCLOSURE, sky130.VIA2_METAL3_ENCLOSURE),
+    "via3": (sky130.VIA3_METAL3_ENCLOSURE, sky130.VIA3_METAL4_ENCLOSURE),
+}
+
+#: How far past the rule to look when grading a cut's enclosure, in um.
+#: A cut centred in a landing pad has `PAD_HALF - VIA_SIDE/2` on every side,
+#: about 0.15, so this reaches past the best case rather than stopping at it.
+ENCLOSURE_PROBE = (0.0, 0.03, 0.06, 0.085, 0.12, 0.16, 0.20)
+
+
+def enclosure(found: dict[str, db.Region]) -> list[tuple]:
+    """For each cut layer, how much metal surrounds its cuts on every side.
+
+    Measured by shrinking the metal and asking which cuts still fit inside
+    it: a cut inside `metal.sized(-e)` has at least `e` of metal on all four
+    sides. That is the quantity a via's resistance and its yield both turn
+    on, and it is NOT what a DRC deck reports -- the deck asks only whether
+    the rule is met, so a cut with the bare minimum on one side and 0.15 um
+    on the other passes exactly as a centred one does, while carrying less
+    contact and sitting one mask shift from an open.
+
+    Returned per layer as the rule and the count of cuts at each probe
+    depth, so a run says how many of its vias are comfortable rather than
+    merely legal.
+    """
+    rows = []
+    for name, (_, below, above) in CUTS.items():
+        cuts = found[name]
+        if not cuts.count():
+            continue
+        rule = min(ENCLOSURE[name])
+        for side, layer in ((below, found[below]), (above, found[above])):
+            depths = []
+            for probe in ENCLOSURE_PROBE:
+                shrunk = layer.sized(-int(round(probe * 1000))) if probe else layer
+                # `inside`, not `not_outside`: the first asks which cuts
+                # lie wholly within the shrunk metal, which is the
+                # question; the second asks which merely touch it, and
+                # answered 61 of 61 at every depth out to 0.2 um -- a
+                # perfectly flat column, which is this repository's own
+                # tell for an instrument reporting itself.
+                depths.append((probe, cuts.inside(shrunk).count()))
+            rows.append((name, side, rule, cuts.count(), depths))
+    return rows
+
+
 def notches(found: dict[str, db.Region]) -> dict[str, list[float]]:
     """Per layer, every pair of edges closer than that layer's width rule.
 
@@ -206,6 +258,14 @@ def report(path: pathlib.Path) -> int:
             f"     {name:5s} {below}->{above} | {proper:4d}/{total} properly sandwiched"
             f" | under a foreign layer {strayed:3d}"
         )
+
+    print("\n   metal around each cut, by depth (cuts with at least this on all sides)")
+    tight = 0
+    for name, side, rule, total, depths in enclosure(route):
+        cells = "  ".join(f"{p:.3f}:{n:3d}" for p, n in depths)
+        at_rule = next(n for p, n in depths if p >= rule - 1e-9)
+        tight += total - at_rule
+        print(f"     {name:5s} in {side:5s} rule {rule:.3f} | {cells}")
 
     print("\n   notches: edges closer than the layer's own width rule")
     route_notches = notches(route)
