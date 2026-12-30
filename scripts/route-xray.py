@@ -26,29 +26,38 @@ import pathlib
 import sys
 
 import klayout.db as db
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.patches as mpatches  # noqa: E402
-import matplotlib.pyplot as plt  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / p) for p in ("tech", "reference", "model", "sim", "layout", "figures")]
 
 import house  # noqa: E402
 
+# The backend and the drawing defaults are the house style's to choose, and
+# this is a figure like any other. `house.use()` must run before pyplot is
+# imported, which is why it sits between the two import blocks.
+house.use()
+
+import matplotlib.patches as mpatches  # noqa: E402
+import matplotlib.pyplot as plt  # noqa: E402
+
 TILE = pathlib.Path(os.environ.get("TILE", ROOT / "build" / "tile" / "sar_tile_routed.gds"))
 OUT = ROOT / "build" / "xray"
 
-#: Drawn back to front, so a cut sits on top of the metal it pierces.
+#: Drawn back to front, so a cut sits on top of the metal it pierces. The
+#: colours are `house.STACK`'s, not this script's: an x-ray and a route
+#: picture that disagree about which line is met3 are two pictures of what
+#: reads as two different sites.
 LAYERS = [
-    ("met1", (68, 20), "#4c6ef5"),
-    ("via1", (68, 44), "#91a7ff"),
-    ("met2", (69, 20), "#12b886"),
-    ("via2", (69, 44), "#63e6be"),
-    ("met3", (70, 20), "#fab005"),
-    ("via3", (70, 44), "#ffd43b"),
-    ("met4", (71, 20), "#fa5252"),
+    (name, spec, house.STACK[name])
+    for name, spec in (
+        ("met1", (68, 20)),
+        ("via1", (68, 44)),
+        ("met2", (69, 20)),
+        ("via2", (69, 44)),
+        ("met3", (70, 20)),
+        ("via3", (70, 44)),
+        ("met4", (71, 20)),
+    )
 ]
 
 
@@ -91,9 +100,9 @@ def draw(layout, x, y, half, tag, edges=()) -> pathlib.Path:
                 )
             )
     for e in edges:
-        ax.plot([e[0], e[2]], [e[1], e[3]], color="#ffffff", linewidth=3.0, zorder=10)
-        ax.plot([e[0], e[2]], [e[1], e[3]], color="#000000", linewidth=1.2, zorder=11)
-        ax.plot([e[0], e[2]], [e[1], e[3]], "o", color="#ffffff", markersize=2.6, zorder=12)
+        ax.plot([e[0], e[2]], [e[1], e[3]], color=house.MARK, linewidth=3.0, zorder=10)
+        ax.plot([e[0], e[2]], [e[1], e[3]], color=house.MARK_CORE, linewidth=1.2, zorder=11)
+        ax.plot([e[0], e[2]], [e[1], e[3]], "o", color=house.MARK, markersize=2.6, zorder=12)
     if len(edges) == 2:
         # The span the deck measured, drawn as the dashed line between the two
         # edges' nearest points, so the number in the title has a picture.
@@ -109,7 +118,7 @@ def draw(layout, x, y, half, tag, edges=()) -> pathlib.Path:
             [best[1], best[3]],
             [best[2], best[4]],
             "--",
-            color="#ffffff",
+            color=house.MARK,
             linewidth=1.0,
             zorder=13,
         )
