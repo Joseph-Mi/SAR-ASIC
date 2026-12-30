@@ -34,6 +34,8 @@ confidently argued from a real measurement of the wrong quantity.
 | A patch clears BEOL and draws FEOL errors nothing else sees | It inherited the deck's off-grid coordinates |
 | A trim clears a spacing error and draws width errors | It cut along a grown outline instead of a straight line |
 | A repair refuses a site and the site looks repairable | The refusal is right and the REPAIR was the wrong shape |
+| One deck reports 8 errors and another reports 1 | Magic paints the shortfall outward from BOTH edges of one defect |
+| A local check reports 0 where the deck reports 1 | The window filter was built from an edge's zero-width bbox |
 
 ---
 
@@ -284,6 +286,24 @@ indistinguishable in a table of coordinates and need opposite repairs: the
 first wants metal added BESIDE the neck, and filling the span between its
 edges adds nothing at all, because that span is already solid.
 
+**Magic's error count is not a defect count, and it says so.** It paints the
+SHORTFALL outward from each of the two violating edges, so one spacing defect
+comes back as two groups of rectangles. The surviving m2.2 here read as eight
+Magic errors against KLayout's one, and the two agree exactly once the paint
+is read: both groups are 0.0750 um wide, which is the rule's 0.140 minus the
+measured 0.065 gap, and they face each other across that gap. The report's own
+footer says "Should be divided by 3 or 4" and had been going unread for weeks
+while the raw count was quoted as a number of problems. Before concluding that
+two decks disagree, check whether one of them is drawing the same defect twice.
+
+**A filter built from an edge's bounding box drops everything.** A vertical
+edge's bbox has zero width, so `Region#interacting` against it returns nothing
+and every defect is silently filtered out -- a local re-check of the one
+surviving violation reported 0 where the deck reported 1, and the "0" looked
+like the repair working. Filter by comparing coordinates, or filter the edge
+pairs rather than regions built from them. This is the file's own rule again:
+the instrument had no path from the quantity swept to the quantity reported.
+
 **Ask the rule the way the deck asks it, or do not ask.** `m2.2` is not a
 spacing check on a region; it is
 
@@ -307,6 +327,15 @@ adjacent nodes break the rule by construction.** `STEP` is 0.28 um; via1
 needs 0.15 + 0.17 = 0.32 and via2 and via3 need 0.20 + 0.17 = 0.37. This is
 arithmetic, not a tuning parameter, and it is why cut-spacing violations at
 block boundaries are systematic rather than unlucky.
+
+**An instrument that disagrees with direct measurement on TWO numbers at once
+is not slightly wrong, it is measuring something else.** An offset sweep over
+the surviving site reported the landing pad as touching 2 conductors with
+0.0000 um2 of overlap, and both were false -- it touches 1, and overlaps it by
+0.0833 um2. From those two wrong numbers it produced 65 "clean" offsets and a
+recommended move, which was quoted as a result. A sweep's verdict is worth
+nothing until its zero-offset row reproduces what a direct query of the same
+geometry says; the zero row is free and it is the control.
 
 **A repair's collision guard has to be able to refuse.** The first one here
 asked whether a candidate patch could reach a "stranger", where a stranger
