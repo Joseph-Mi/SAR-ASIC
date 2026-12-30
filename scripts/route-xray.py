@@ -9,6 +9,14 @@ the violating edges.
 
     python3 scripts/route-xray.py <x> <y> [half-width um] [tile.gds]
     python3 scripts/route-xray.py --worst [n]      the n worst width defects
+    python3 scripts/route-xray.py --markers <db.xml> [tile.gds]
+
+The third mode is the one to use on a deck's verdict, and the first two are not
+enough on their own: a coordinate crops the right neighbourhood and draws NO
+marker, so the picture shows what is near the defect and leaves the defect to be
+inferred -- which is how a diagnosis gets made from a rule name after all. The
+marker database carries the two edges the deck measured between, so drawing
+those is drawing the violation itself rather than its address.
 """
 
 from __future__ import annotations
@@ -83,8 +91,28 @@ def draw(layout, x, y, half, tag, edges=()) -> pathlib.Path:
                 )
             )
     for e in edges:
-        ax.plot([e[0], e[2]], [e[1], e[3]], color="#ffffff", linewidth=2.2, zorder=10)
-        ax.plot([e[0], e[2]], [e[1], e[3]], color="#000000", linewidth=0.9, zorder=11)
+        ax.plot([e[0], e[2]], [e[1], e[3]], color="#ffffff", linewidth=3.0, zorder=10)
+        ax.plot([e[0], e[2]], [e[1], e[3]], color="#000000", linewidth=1.2, zorder=11)
+        ax.plot([e[0], e[2]], [e[1], e[3]], "o", color="#ffffff", markersize=2.6, zorder=12)
+    if len(edges) == 2:
+        # The span the deck measured, drawn as the dashed line between the two
+        # edges' nearest points, so the number in the title has a picture.
+        (ax1, ay1, ax2, ay2), (bx1, by1, bx2, by2) = edges[0], edges[1]
+        best = min(
+            (
+                ((px - qx) ** 2 + (py - qy) ** 2, px, py, qx, qy)
+                for px, py in ((ax1, ay1), (ax2, ay2), ((ax1 + ax2) / 2, (ay1 + ay2) / 2))
+                for qx, qy in ((bx1, by1), (bx2, by2), ((bx1 + bx2) / 2, (by1 + by2) / 2))
+            )
+        )
+        ax.plot(
+            [best[1], best[3]],
+            [best[2], best[4]],
+            "--",
+            color="#ffffff",
+            linewidth=1.0,
+            zorder=13,
+        )
     ax.set_xlim(x - half, x + half)
     ax.set_ylim(y - half, y + half)
     ax.set_aspect("equal")
@@ -136,11 +164,40 @@ def worst(layout, count):
     return made
 
 
+def markers(layout, xml, tile, half=1.2):
+    """Every marker in a deck's report, each drawn with the edges it reported.
+
+    The placement map is not optional. A hierarchical DRC run reports a marker
+    in the frame of the cell it blamed, and two of this tile's cells are not at
+    the origin -- so two of the twenty-two markers were, before this, drawn
+    hundreds of micrometres from the defect, on clean layout.
+    """
+    from drc_markers import placement_of, read
+
+    rows = read(pathlib.Path(xml), placement_of(tile))
+    made = []
+    for i, r in enumerate(sorted(rows, key=lambda q: (q["rule"], q["x"], q["y"]))):
+        gap = "" if r["gap"] != r["gap"] else f"-{r['gap']:.4f}um"
+        tag = f"drc-{r['rule'].replace('.', '_')}{gap}-{i:02d}-{r['cell'][:9]}"
+        made.append(draw(layout, r["x"], r["y"], half, tag, r["edges"]))
+        print(
+            f"  {r['rule']:<10} {r['kind']:<8} gap={r['gap']:.4f} "
+            f"at ({r['x']:.3f}, {r['y']:.3f}) -> {made[-1].name}"
+        )
+    print(f"  drew {len(made)} markers from {xml}")
+    return made
+
+
 if __name__ == "__main__":
     args = sys.argv[1:]
     tile = TILE
     layout = db.Layout()
-    if args and args[0] == "--worst":
+    if args and args[0] == "--markers":
+        if len(args) > 2:
+            tile = pathlib.Path(args[2])
+        layout.read(str(tile))
+        markers(layout, args[1], tile)
+    elif args and args[0] == "--worst":
         n = int(args[1]) if len(args) > 1 else 6
         layout.read(str(tile))
         worst(layout, n)
