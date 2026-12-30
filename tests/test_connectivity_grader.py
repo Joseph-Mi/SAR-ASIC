@@ -224,3 +224,48 @@ def test_a_conductor_is_not_found_under_metal_that_merely_passes_overhead(tmp_pa
         "as one conductor: the probe is reading a 2D shadow rather than the "
         "layer the port is actually on"
     )
+
+
+def test_the_macro_is_in_the_placement_frame():
+    """The fifteen nets this grader could not see, and did not say so.
+
+    `floorplan.PLACEMENT` lists the blocks this project draws; the hardened
+    digital macro is not one. With it absent from `PLACE`, every net with one
+    end on it had fewer than two reachable ports and was `continue`d -- so
+    the ten `dac_b` bits, both comparator outputs, `cmp_clk`, `sample` and
+    `force_hi` left the DENOMINATOR. 32 of 47 graded, printed as "32 nets
+    whole": the entire analog-to-digital interface, uncounted, behind a
+    number that reads like a complete pass.
+    """
+    assert route_connected.crossing_nets.MACRO in route_connected.PLACE, (
+        "the digital macro is not in this grader's placement frame, so every "
+        "net crossing to it has one reachable end and is dropped rather than "
+        "failed"
+    )
+
+
+def test_the_probe_box_cannot_reach_a_neighbouring_macro_pin():
+    """A macro pin is a label, so its probe is a box -- a guess, and this is
+    what makes it a safe one.
+
+    Every other port carries extracted metal and is probed with that. The
+    macro's pins come from labels (`macro_ports` says why), so there is
+    nothing to probe but a box around the point, and a box wide enough to
+    touch the next pin would report two nets in one conductor -- a short that
+    is the instrument's.
+    """
+    template = pytest.importorskip("template")
+    crossing_nets = route_connected.crossing_nets
+    gds = template.macro_gds(ROOT)
+    if not gds.exists():
+        pytest.skip("the hardened macro is not built here")
+    pins = crossing_nets.macro_ports(gds)
+    assert len(pins) > 1, "fewer than two macro pins: nothing to be close to"
+    closest = min(
+        max(abs(a.x - b.x), abs(a.y - b.y)) for i, a in enumerate(pins) for b in pins[i + 1 :]
+    )
+    assert closest > 2 * route_connected.PIN_PROBE, (
+        f"two macro pins are {closest:.3f} um apart and the probe reaches "
+        f"{route_connected.PIN_PROBE:.3f} um, so one pin's probe can touch "
+        "another pin's metal and invent a short"
+    )

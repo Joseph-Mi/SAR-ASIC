@@ -54,12 +54,25 @@ sys.path[:0] = [str(ROOT / p) for p in ("tech", "reference", "model", "sim", "la
 import crossing_nets  # noqa: E402
 import floorplan  # noqa: E402
 import sky130  # noqa: E402
+import template  # noqa: E402
 
 #: Read from the ledger, never copied. A second copy of a placement is a
 #: second thing to forget to update, and this one was stale for three of the
 #: six blocks.
 _GDS_NAME = {"comparator": "strongarm"}
 PLACE = {_GDS_NAME.get(name, name): (x, y) for name, (x, y, _) in floorplan.PLACEMENT.items()}
+
+#: The hardened digital macro, placed the way the router places it.
+#:
+#: `floorplan.PLACEMENT` lists the blocks this project DRAWS, and the macro is
+#: not one of them -- so it was absent from `PLACE`, and every net with one end
+#: on it had fewer than two reachable ports and hit a `continue`. That dropped
+#: the ten `dac_b` bits, both comparator outputs, `cmp_clk`, `sample` and
+#: `force_hi` out of the DENOMINATOR: 32 of 47 graded, reported as "32 nets
+#: whole", with the entire analog-to-digital interface -- the thing the tile
+#: router exists to build -- in the fifteen nobody counted.
+MACRO_GDS = template.macro_gds(ROOT)
+PLACE[crossing_nets.MACRO] = (0.0, template.analog_strip()[1])
 #: Every net the router draws, from the one definition of that. This was a
 #: third copy and it listed **16**, so `vref`, `vdd` and `vss` were drawn by
 #: the router and graded by nothing -- a net that is drawn and not graded is
@@ -83,6 +96,10 @@ GRID_SPAN_MAX = 64
 #: A port names its layer; the conductor index is built metal by metal in
 #: this order, so the two have to agree.
 LAYER_INDEX = {"met1": 0, "met2": 1, "met3": 2, "met4": 3}
+
+#: Half-width of the probe used for a port that carries no extracted metal,
+#: which is the hardened macro's label-only pins and nothing else.
+PIN_PROBE = 0.2
 
 
 def conductors(path):
@@ -234,6 +251,13 @@ def main():
                 for port in crossing_nets.ports(block, p):
                     if port.net in SETTLED:
                         by_net.setdefault(port.net, []).append(port)
+        # The macro's pins come from its labels, not from an extraction --
+        # `macro_ports` explains why -- so they carry no `reach` and the probe
+        # below falls back to a box for them.
+        if MACRO_GDS.exists():
+            for port in crossing_nets.macro_ports(MACRO_GDS):
+                if port.net in SETTLED:
+                    by_net.setdefault(port.net, []).append(port)
 
         # A conductor's bounding box, computed ONCE. Without this the scan
         # asks `Region#interacting` of every conductor for every port, and on
@@ -267,6 +291,22 @@ def main():
             """
             ox, oy = PLACE[port.block]
             probe = db.Region()
+            if not port.reach:
+                # A macro pin is a LABEL on met4, with no extracted conductor
+                # behind it. A box is a guess, and here it is a safe one by
+                # measurement rather than by assertion: the closest two macro
+                # pins are 16.560 um apart (dac_b[8] / dac_b[9]), so a 0.4 um
+                # box cannot reach a neighbouring pin by a factor of 41.
+                # `test_the_probe_box_cannot_reach_a_neighbouring_macro_pin`
+                # fails if a future macro ever pitches them closer.
+                probe.insert(
+                    db.Box(
+                        int((port.x + ox - PIN_PROBE) / dbu),
+                        int((port.y + oy - PIN_PROBE) / dbu),
+                        int((port.x + ox + PIN_PROBE) / dbu),
+                        int((port.y + oy + PIN_PROBE) / dbu),
+                    )
+                )
             for x0, y0, x1, y1 in port.reach:
                 probe.insert(
                     db.Box(
@@ -291,9 +331,16 @@ def main():
         #: conductor index -> the nets with a port in it. More than one is a
         #: short: two nets that are one piece of metal.
         nets_in = {}
+        ungraded = []
         for net in SETTLED:
             ports = [p for p in by_net.get(net, []) if p.block in PLACE]
             if len(ports) < 2:
+                # NOT `continue`. A net with fewer than two reachable ends
+                # cannot be graded, and silently leaving it out is how fifteen
+                # of these went unmeasured: it shrinks the denominator, so the
+                # gate reports a smaller total rather than a failure, and a
+                # smaller total reads exactly like a complete pass.
+                ungraded.append(f"{net} ({len(ports)} reachable end(s))")
                 continue
             where = [(holder_of(port), port.block) for port in ports]
             for idx, _block in where:
@@ -314,11 +361,20 @@ def main():
         bridged = sorted((sorted(nets), idx) for idx, nets in nets_in.items() if len(nets) > 1)
         out[f"{tag}-shorts"] = bridged
         out[tag] = (whole, broken)
-        print(f"{tag:7s} {whole:2d} nets whole, {broken:2d} broken, {len(bridged):2d} shorted")
+        out[f"{tag}-ungraded"] = ungraded
+        print(
+            f"{tag:7s} {whole:2d} nets whole, {broken:2d} broken, "
+            f"{len(bridged):2d} shorted, {len(ungraded):2d} ungraded "
+            f"(of {len(SETTLED)} settled)"
+        )
         for line in detail[:8]:
             print(line)
         if len(detail) > 8:
             print(f"    ... and {len(detail) - 8} more")
+        for line in ungraded[:8]:
+            print(f"    UNGRADED: {line}")
+        if len(ungraded) > 8:
+            print(f"    ... and {len(ungraded) - 8} more ungraded")
         for nets, idx in bridged[:8]:
             b = db.Box()
             for reg in joined[idx].values():
@@ -353,6 +409,16 @@ def main():
         )
     if out.get("routed") and out["routed"][1]:
         raise SystemExit(f"  {out['routed'][1]} net(s) not whole in the routed tile")
+
+    # A net this check could not grade fails it too. The alternative is the
+    # defect it was written to remove: a shrinking denominator reported as a
+    # pass. If a net legitimately has one end, it belongs outside `routed()`,
+    # not inside it and uncounted.
+    if out.get("routed-ungraded"):
+        raise SystemExit(
+            f"  {len(out['routed-ungraded'])} settled net(s) could not be graded "
+            "at all, so this verdict covers less than it appears to"
+        )
 
 
 if __name__ == "__main__":
