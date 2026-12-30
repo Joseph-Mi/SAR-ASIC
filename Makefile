@@ -971,18 +971,59 @@ route-check:
 route-draw:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/route-draw.py
 
-## route-two-layer: route on metal3 and metal4 with via3 between
-## 	Connects 15 of 16 settled nets, and is NOT DRC clean: 702 violations,
-## 	all of them the router's. See docs/tile-fit.md.
+## route-two-layer: route every crossing net, on all four metals
+## 	Negotiated-congestion rounds, then a connectivity self-check that is
+## 	the bulk of the run (~1 h: every via cut against every polygon;
+## 	ROUTE_SELFCHECK=0 skips it and says the artifact is uncertified).
+## 	It REFUSES TO WRITE a layout whose nets are drawn but not connected;
+## 	ROUTE_FORCE=1 writes it anyway, for inspection. Grade the result with
+## 	route-quality AND the DRC decks AND LVS -- never one of the three.
+## 	It names no net count here on purpose: the last one in this file said
+## 	15 of 16 for a run that had become 47 of 47, and a number in prose
+## 	cannot be checked by anything.
 route-two-layer:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/route-two-layer.py
+
+## route-quality: how well the routing is drawn -- cuts, notches, grid
+## 	Whether each via cut is covered above and below, whether any pair of
+## 	edges on a layer is closer than that layer's width rule, and whether
+## 	anything sits off the manufacturing grid. Measured on the route cell
+## 	AND on the merged tile, because a notch in the route can be healed by a
+## 	block's wider metal under it -- 43 against 8 on the committed route --
+## 	so one number says how it is drawn and the other whether it is legal.
+route-quality:
+	@TILE=$${TILE:-$(BUILD_DIR)/tile/sar_tile_routed.gds} $(PYTHON) scripts/route-quality.py
 
 ## route-connected: is each routed net ONE conductor holding all its ports?
 ## 	With the unrouted draft as the control, which reads 0 whole of 16.
 route-connected:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/route-connected.py
 
-.PHONY: extract-check pex-tile tile-draft tile-lvs tile-stripes tile-nets route-space route-check route-draw route-two-layer route-connected
+## route-repair: square off the landings the router's grid leaves ragged
+## 	Fills the notch where route metal overlaps a port without lining up with
+## 	it, and slides or drops a cut the router put too near one of the block's.
+## 	On the committed route it takes BEOL 22 -> 1 and Magic 85 -> 8, leaves
+## 	FEOL, the pin check and zero-area at nil, and keeps LVS matching
+## 	uniquely at 234 nets with every net whole.
+## 	Judge it on DRC *and* LVS, never one: the guard that refuses to bridge
+## 	two conductors is the only thing between this pass and a short, which
+## 	every deck would call clean. IN= and OUT= override the two files.
+route-repair:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/route-repair.py \
+		$${IN:-$(BUILD_DIR)/tile/sar_tile_routed.gds} \
+		$${OUT:-$(BUILD_DIR)/tile/repair/sar_tile_routed.gds}
+
+## route-markers: draw every marker a DRC run reported, on the layout
+## 	The picture a rule name cannot give. Each marker is drawn with the two
+## 	edges the deck measured between, and translated out of the cell the
+## 	hierarchical run blamed -- without which two of this tile's markers point
+## 	hundreds of micrometres away, at clean layout.
+## 	DB= is the report database, TILE= the layout it was run on.
+route-markers:
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout:figures $(PYTHON) \
+		scripts/route-xray.py --markers $${DB} $${TILE:-$(BUILD_DIR)/tile/sar_tile_routed.gds}
+
+.PHONY: extract-check pex-tile tile-draft tile-lvs tile-stripes tile-nets route-space route-check route-draw route-two-layer route-connected route-quality route-repair route-markers
 
 ## pex-dac-switch: extract the DAC switches' parasitics -- PEX_R=1 adds R
 ## 	The wire half of DD-18's boundary figure. The gate the bus reaches is

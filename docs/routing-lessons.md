@@ -26,6 +26,16 @@ confidently argued from a real measurement of the wrong quantity.
 | "No path" from a complete search | The graph was wrong, not the search |
 | A diagnostic says everything is fine | The diagnostic did not model the test doing the refusing |
 | A deck reports zero and the design is broken | That deck never ran |
+| An x-ray of a violation shows clean layout | The marker is in the frame of the cell the run blamed, not the tile's |
+| A violation table's distances are all far over the rule | The marker's bbox diagonal was read as the violating distance |
+| A local re-check calls a site clean that the deck fails | `Region#space_check` is not the deck's `non_huge.space` on edges |
+| Two cuts of a layer sit under their own spacing rule | The router's grid step is smaller than cut side + cut spacing |
+| A repair clears every DRC deck and LVS loses a net | The collision guard counted what the patch touched as its own |
+| A patch clears BEOL and draws FEOL errors nothing else sees | It inherited the deck's off-grid coordinates |
+| A trim clears a spacing error and draws width errors | It cut along a grown outline instead of a straight line |
+| A repair refuses a site and the site looks repairable | The refusal is right and the REPAIR was the wrong shape |
+| One deck reports 8 errors and another reports 1 | Magic paints the shortfall outward from BOTH edges of one defect |
+| A local check reports 0 where the deck reports 1 | The window filter was built from an edge's zero-width bbox |
 
 ---
 
@@ -247,6 +257,139 @@ MERGES WITH. Before fixing a violation on metal, check which cell owns that
 metal -- query the shapes per instance at the reported coordinates -- and if
 the answer is a block whose own DRC is clean, the mechanism is merging or
 connectivity, not clearance.
+
+---
+
+## Reading a deck's own report
+
+**A marker is in the coordinate frame of the cell the run blamed.** A
+hierarchical DRC run attributes each defect to a cell, and the coordinates
+are that cell's, not the tile's. Three of this tile's twenty-two markers came
+back against `cap_array`, `inter_block_routes` and `glue`, and `glue` sits at
+(282.275, 135.070) -- so its marker, read as tile coordinates, pointed at
+(7.80, 7.73), which is deep inside the capacitor array and perfectly clean. A
+picture was taken there and reasoned about. `layout/drc_markers.placement_of`
+is the translation; `read` applies it, and it says in its own docstring that
+passing it is not optional.
+
+**The bounding box of a marker is a locator, not the violating distance.**
+The quantity the deck measured is between the two EDGES it reports. One m2.2
+marker has a bbox diagonal of 0.7409 um and a gap of 0.0650 -- read as the
+defect, the first says eleven times the second. A violation table built from
+bbox diagonals says nothing about which defects are near misses.
+
+**The separator between the two edges is the diagnosis.** KLayout writes `/`
+for a spacing pair -- two edges on two different polygons -- and `|` for a
+width pair, two edges of one polygon facing inward through the material. A
+diagonal pinch at a jog and a pad stopping short of a port are
+indistinguishable in a table of coordinates and need opposite repairs: the
+first wants metal added BESIDE the neck, and filling the span between its
+edges adds nothing at all, because that span is already solid.
+
+**Magic's error count is not a defect count, and it says so.** It paints the
+SHORTFALL outward from each of the two violating edges, so one spacing defect
+comes back as two groups of rectangles. The surviving m2.2 here read as eight
+Magic errors against KLayout's one, and the two agree exactly once the paint
+is read: both groups are 0.0750 um wide, which is the rule's 0.140 minus the
+measured 0.065 gap, and they face each other across that gap. The report's own
+footer says "Should be divided by 3 or 4" and had been going unread for weeks
+while the raw count was quoted as a number of problems. Before concluding that
+two decks disagree, check whether one of them is drawing the same defect twice.
+
+**A filter built from an edge's bounding box drops everything.** A vertical
+edge's bbox has zero width, so `Region#interacting` against it returns nothing
+and every defect is silently filtered out -- a local re-check of the one
+surviving violation reported 0 where the deck reported 1, and the "0" looked
+like the repair working. Filter by comparing coordinates, or filter the edge
+pairs rather than regions built from them. This is the file's own rule again:
+the instrument had no path from the quantity swept to the quantity reported.
+
+**Ask the rule the way the deck asks it, or do not ask.** `m2.2` is not a
+spacing check on a region; it is
+
+    huge_m2     = m2.sized(-1.5).sized(1.5).snap(0.005) & m2
+    non_huge_m2 = m2.edges - huge_m2
+    non_huge_m2.space(0.14, euclidian)
+
+-- a check on an EDGE collection with wide metal's edges removed. A local
+rebuild using `Region#space_check` instead called a site clean that the deck
+fails, so every "clean" verdict it gave was worth nothing. The fix is not a
+better guess: reproduce the deck's own marker list first, site for site, and
+only then build on it. `build/deckrule.py` does that and prints FAITHFUL or
+NOT FAITHFUL.
+
+---
+
+## Repairing a route
+
+**A router's grid step must clear cut side plus cut spacing, or two cuts on
+adjacent nodes break the rule by construction.** `STEP` is 0.28 um; via1
+needs 0.15 + 0.17 = 0.32 and via2 and via3 need 0.20 + 0.17 = 0.37. This is
+arithmetic, not a tuning parameter, and it is why cut-spacing violations at
+block boundaries are systematic rather than unlucky.
+
+**An instrument that disagrees with direct measurement on TWO numbers at once
+is not slightly wrong, it is measuring something else.** An offset sweep over
+the surviving site reported the landing pad as touching 2 conductors with
+0.0000 um2 of overlap, and both were false -- it touches 1, and overlaps it by
+0.0833 um2. From those two wrong numbers it produced 65 "clean" offsets and a
+recommended move, which was quoted as a result. A sweep's verdict is worth
+nothing until its zero-offset row reproduces what a direct query of the same
+geometry says; the zero row is free and it is the control.
+
+**A repair's collision guard has to be able to refuse.** The first one here
+asked whether a candidate patch could reach a "stranger", where a stranger
+was anything the patch did not already touch. A patch spanning the gap
+between two conductors touches both, so both counted as its own and the guard
+passed -- exactly in the case it existed to refuse. It bridged two nets at
+the glue port, all five DRC decks called the tile clean, and LVS went from
+234 nets matching uniquely to 233 and a failed pin match. The guard is a
+count now: a patch may join metal to ONE conductor of its own layer and no
+more. Where that refuses a legal fill the cost is a surviving violation,
+which is the failure DD-20 asks for.
+
+**Patches inherit the deck's coordinates, and those are off-grid.** 152.487
+and 142.431 are two the deck gave here. Off-grid metal is seen by the FEOL
+deck *alone*: one version of this pass cleared eighteen BEOL violations and
+drew twenty FEOL ones that four other decks passed. Snap every patch outward
+to the grid.
+
+**Sliding a cut is not free: it must stay inside its own enclosure.** A via2
+slid 0.180 um to fix one BEOL violation drew fifteen in Magic -- metal2
+overlap, metal3 overlap and via2 spacing. The legal centres are the two
+metals intersected and shrunk by (half the cut + the enclosure each owes),
+and that set is often empty.
+
+**A trim is a straight cut, not the neighbour's outline grown by the rule.**
+Those are the same shape a FILL is bounded by, and the wrong shape here: a
+grown outline is rounded and follows every jog, so subtracting one gouges an L
+or a sliver out of the route. At the glue port it cleared the 0.065 um spacing
+defect and drew four m2.1 WIDTH defects in its place -- 0.1150 um twice and
+0.0300 um twice -- so the pass correctly refused its own repair and reported
+"1 candidate is a gap between two conductors and could not be trimmed". That
+read as the geometry being unfixable, and it was not: the same site, cut
+straight back to one spacing rule from the neighbour's edge, leaves the tile
+with **no metal defect at all** and the route touching the same conductor with
+the same 0.0833 um2 of overlap.
+
+The general form is worth more than the fix. **When a repair refuses and the
+site looks repairable, suspect the repair's SHAPE before the geometry.** A
+refusal that is correct about its own candidate says nothing about whether a
+different candidate exists, and a pass that reports only "refused" invites the
+site to be written off. Three things were concluded from that one refusal --
+that the gap was unfixable, that the tile would ship with one violation, and
+that the remaining Magic errors were unavoidable -- and all three were wrong.
+
+**Where no slide is legal, ask whether the cut is needed at all.** The router
+drew a via2 onto a connection `strongarm` had already made at the same place.
+Dropping it is correct and free -- but only once another cut is shown to join
+the same two metal polygons, which is a measurement and not an assumption.
+
+**A width defect cannot be repaired by filling between its edges.** Those two
+edges face each other THROUGH the metal, so the span between them is already
+drawn. A version of this pass filled it anyway, changed the merged area by
+0.0000 um2, and reported seventeen successful repairs. Keep a candidate only
+when the layer's own defect count near it actually falls.
 
 ---
 

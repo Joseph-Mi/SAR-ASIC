@@ -61,6 +61,28 @@ BAD = "#ff7b72"
 BOUND = "#c9d1d9"
 MODEL = INK_SOFT
 
+#: The metal stack, bottom to top, each metal followed by the cut that climbs
+#: out of it. A layer's colour is ONE fact: a picture of a route and a picture
+#: of a defect have to agree about which line is met3, or two pictures of the
+#: same site read as two different sites. Each cut is the lighter twin of the
+#: metal below it, so a via reads as belonging to its layer rather than as an
+#: eighth colour.
+STACK = {
+    "met1": "#4c6ef5",
+    "via1": "#91a7ff",
+    "met2": "#12b886",
+    "via2": "#63e6be",
+    "met3": "#fab005",
+    "via3": "#ffd43b",
+    "met4": "#fa5252",
+}
+
+#: A DRC marker drawn ON the layout, which is why it is not a series colour:
+#: it must stay legible over any member of STACK and over the surface, so it
+#: is drawn as a light stroke cored with a dark one rather than as a hue.
+MARK = "#ffffff"
+MARK_CORE = "#000000"
+
 #: Weights. A bound is thinner than a measurement, and a guide thinner again,
 #: so the eye reads the data first.
 LINE = 1.6
