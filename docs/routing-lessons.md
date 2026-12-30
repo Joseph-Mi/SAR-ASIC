@@ -36,6 +36,9 @@ confidently argued from a real measurement of the wrong quantity.
 | A repair refuses a site and the site looks repairable | The refusal is right and the REPAIR was the wrong shape |
 | One deck reports 8 errors and another reports 1 | Magic paints the shortfall outward from BOTH edges of one defect |
 | A local check reports 0 where the deck reports 1 | The window filter was built from an edge's zero-width bbox |
+| A connectivity grader reports shorts a clean LVS does not | Its conductors were flat, so a probe read metal passing overhead |
+| A grader calls routed nets broken and LVS calls them whole | Same cause: a port found in the wrong conductor is not found in its own |
+| A gate has never once been run on a real artifact | It was quadratic, so nobody waited for it, so nobody checked it |
 
 ---
 
@@ -407,3 +410,65 @@ editing tools for structural changes.
 **Extractions cannot run concurrently.** The committed LVS and PEX scripts
 `cd` to the repo root and `rm -f ./*.mag ./*.ext`, so two at once silently
 read each other's leftovers. Serialise them.
+
+
+## Grading connectivity
+
+**A conductor is metal on four layers, and `Region#interacting` is a 2D
+test.** Kept as one flat region per conductor, a probe answers "yes, this
+port is in that conductor" wherever *any* of its four layers runs overhead.
+That is a shadow, not a connection, and the two are indistinguishable once
+the layers are merged.
+
+Measured on `cap_array`, whose own LVS is clean at 13 devices and 13 nets:
+**twelve of its thirteen ports came back in the same conductor**, because
+every branch's met3 trunk has `vss` metal beneath it. On the tile it read as
+**five shorts the tile does not have**.
+
+**And it corrupted the opposite answer at the same time**, which is the half
+that is easy to miss. A port found in the wrong conductor is a port *not*
+found in its own, so the same defect also reported **14 of 32 routed nets
+broken** where `tile-lvs.sh` reports all 32 whole. One bug, two
+contradictory-looking symptoms, and the open count is the one a reader
+believes because a routing gate is expected to report routing failures.
+
+The union-find was never wrong. It returns 13 conductors for a 13-net block
+and always did; the probe was reading a projection of it. So:
+
+| keep | ask |
+|---|---|
+| a conductor as metal **by layer** | the probe on the port's **own** layer |
+
+`route-two-layer.certify` had met the same shadow and worked around it --
+its comment records `vss` as "one conductor spanning the whole strip" and
+takes the *intersection* of what a net's ports touch rather than the union.
+The intersection is sound and the workaround is not the fix: the cause was
+the flat probe, not the probe's 0.2 um radius.
+
+**The reason it survived is that the gate was too slow to run.** The cut
+loop built a fresh `db.Region` for every (cut, piece) **pair** -- tens of
+thousands of each -- and did not finish the routed tile in ninety minutes.
+So it had never been run on a routed artifact, and a check nobody runs is a
+check nobody has validated. A bucket index over the piece bounding boxes
+takes the same question to **32 seconds**, which is roughly a 170x speedup
+and the difference between a gate and an intention.
+
+**The three controls that make the number mean something**, all of which
+must agree before any of them is quoted:
+
+| artifact | whole | broken | shorted | why that is right |
+|---|---|---|---|---|
+| unrouted draft | 0 | 32 | **0** | nothing routed, so nothing joined and nothing bridged |
+| routed tile | **32** | 0 | **0** | agrees with `tile-lvs.sh` net for net |
+| tile with one bar drawn between two ports | 32 | 0 | **1** | names that pair and nothing else |
+
+The draft is what makes a *whole* count a measurement, and the bar is what
+makes a *zero* count one. Without the bar, "0 shorts" is equally consistent
+with a detector that cannot see a short at all -- which is what the first
+two versions of this one were, in opposite directions: one reported six
+shorts on the unrouted draft, the next eight.
+
+**A short also has to fail the run.** Printing one and exiting 0 makes this
+a report rather than a gate, and the entire reason it exists is that DRC
+cannot see a short -- two welded nets are one legal polygon, so no deck
+objects. See DD-20.
