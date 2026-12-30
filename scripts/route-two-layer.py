@@ -943,7 +943,17 @@ def self_check(path, jobs):
             ox, oy = PLACE[prt.block]
             x, y = prt.x + ox, prt.y + oy
             probe = db.Region(db.DBox(x - 0.2, y - 0.2, x + 0.2, y + 0.2).to_itype(dbu))
-            hit = {k for k, c in enumerate(joined) if not c.interacting(probe).is_empty()}
+            # on the port's OWN layer: a conductor is kept metal by metal, so
+            # metal merely passing overhead is no longer a hit at all. That
+            # is what the note below was working around rather than fixing --
+            # the `vss` conductor it describes was being picked up because
+            # the probe was flat, not because the box was wide.
+            li = mod.LAYER_INDEX[prt.layer]
+            hit = {
+                k
+                for k, by_layer in enumerate(joined)
+                if li in by_layer and not by_layer[li].interacting(probe).is_empty()
+            }
             if not hit:
                 lost.append(f"{prt.block}.{prt.terminal}")
             # A NET IS CONNECTED IF ITS PORTS SHARE A CONDUCTOR -- the

@@ -61,17 +61,25 @@ def build(tmp_path, cut):
     return path
 
 
-def holder(path, x, y):
-    """Which conductor, if any, contains the point."""
+def holder(path, x, y, layer="met3"):
+    """Which conductor, if any, holds the point -- ON THE NAMED LAYER.
+
+    The layer is not optional and used to be absent. A conductor is metal on
+    four layers, and a point is a 2D thing: asked flat, "is this point in
+    that conductor" answers yes wherever any of the four runs overhead, which
+    is a shadow and not a connection.
+    """
     _layout, joined = route_connected.conductors(path)
+    li = route_connected.LAYER_INDEX[layer]
     probe = db.Region(
         db.Box(
             db.Point(int(x / 0.001) - 5, int(y / 0.001) - 5),
             db.Point(int(x / 0.001) + 5, int(y / 0.001) + 5),
         )
     )
-    for i, c in enumerate(joined):
-        if not c.interacting(probe).is_empty():
+    for i, by_layer in enumerate(joined):
+        here = by_layer.get(li)
+        if here is not None and not here.interacting(probe).is_empty():
             return i
     return None
 
@@ -79,8 +87,8 @@ def holder(path, x, y):
 def test_a_crossing_without_a_cut_is_two_conductors(tmp_path):
     """The defect that inflated 7 of 16 to 13 of 16."""
     path = build(tmp_path, cut=False)
-    end_of_met3 = holder(path, -9.0, 0.0)
-    end_of_met4 = holder(path, 0.0, -9.0)
+    end_of_met3 = holder(path, -9.0, 0.0, "met3")
+    end_of_met4 = holder(path, 0.0, -9.0, "met4")
     assert end_of_met3 is not None and end_of_met4 is not None, "neither bar was found at all"
     assert end_of_met3 != end_of_met4, (
         "a met3 bar and a met4 bar that merely cross, with no via between "
@@ -93,8 +101,8 @@ def test_the_same_crossing_with_a_cut_is_one_conductor(tmp_path):
     """The control. Without it the test above passes on a grader that sees
     nothing at all, which is the failure mode it exists to catch."""
     path = build(tmp_path, cut=True)
-    end_of_met3 = holder(path, -9.0, 0.0)
-    end_of_met4 = holder(path, 0.0, -9.0)
+    end_of_met3 = holder(path, -9.0, 0.0, "met3")
+    end_of_met4 = holder(path, 0.0, -9.0, "met4")
     assert end_of_met3 is not None and end_of_met4 is not None, "neither bar was found"
     assert end_of_met3 == end_of_met4, (
         "a via3 overlapping both a met3 bar and a met4 bar did not join them, "
@@ -104,14 +112,16 @@ def test_the_same_crossing_with_a_cut_is_one_conductor(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "lower, upper, cut",
+    "lower, upper, cut, lo_name, hi_name",
     [
-        (sky130.METAL1_GDS, sky130.METAL2_GDS, sky130.VIA1_GDS),
-        (sky130.METAL2_GDS, sky130.METAL3_GDS, sky130.VIA2_GDS),
-        (sky130.METAL3_GDS, sky130.METAL4_GDS, sky130.VIA3_GDS),
+        (sky130.METAL1_GDS, sky130.METAL2_GDS, sky130.VIA1_GDS, "met1", "met2"),
+        (sky130.METAL2_GDS, sky130.METAL3_GDS, sky130.VIA2_GDS, "met2", "met3"),
+        (sky130.METAL3_GDS, sky130.METAL4_GDS, sky130.VIA3_GDS, "met3", "met4"),
     ],
 )
-def test_every_cut_the_router_can_draw_joins_its_own_two_metals(tmp_path, lower, upper, cut):
+def test_every_cut_the_router_can_draw_joins_its_own_two_metals(
+    tmp_path, lower, upper, cut, lo_name, hi_name
+):
     """met1 and via1 were absent from this grader while the router ran on two
     layers. The router draws on them now, and a grader blind to a layer calls
     every net routed on it BROKEN -- a routing failure that is not one."""
@@ -129,7 +139,7 @@ def test_every_cut_the_router_can_draw_joins_its_own_two_metals(tmp_path, lower,
     path = tmp_path / "stack.gds"
     layout.write(str(path))
 
-    assert holder(path, -9.0, 0.0) == holder(path, 0.0, -9.0) != None, (  # noqa: E711
+    assert holder(path, -9.0, 0.0, lo_name) == holder(path, 0.0, -9.0, hi_name) != None, (  # noqa: E711
         f"{cut} did not join {lower} to {upper}, so the grader is blind to "
         "routes drawn on that pair"
     )
@@ -161,8 +171,56 @@ def test_a_via3_on_a_mim_plate_is_not_a_cut(tmp_path):
     path = tmp_path / "plate.gds"
     layout.write(str(path))
 
-    assert holder(path, -9.0, 0.0) != holder(path, 0.0, -9.0), (
+    assert holder(path, -9.0, 0.0, "met3") != holder(path, 0.0, -9.0, "met4"), (
         "a via3 sitting on a MiM plate was counted as a met3-to-met4 cut, so "
         "the plate's own contact joined unrelated metal -- which in the real "
         "array merges all 1024 plates into one conductor"
+    )
+
+
+def test_a_conductor_is_not_found_under_metal_that_merely_passes_overhead(tmp_path):
+    """A shadow is not a connection, and this grader counted it as one.
+
+    Two bars that cross with no cut between them are two conductors -- the
+    test at the top of this file already says so. What it cannot see is the
+    probe: a conductor used to be kept as ONE region holding all four metals,
+    so asking "does this conductor hold the point" answered yes wherever any
+    of its layers ran overhead.
+
+    Measured on cap_array, whose own LVS is clean at 13 nets: twelve of its
+    thirteen ports came back in the SAME conductor, because every branch's
+    met3 trunk has vss metal beneath it. On the tile that read as five
+    shorts the tile does not have, and -- the half that is easy to miss --
+    as fourteen BROKEN nets that are whole, because a port found in the
+    wrong conductor is a port not found in its own.
+    """
+    layout = db.Layout()
+    layout.dbu = 0.001
+    top = layout.create_cell("probe")
+
+    def put(spec, box):
+        top.shapes(layout.layer(*spec)).insert(box.to_itype(layout.dbu))
+
+    # a met1 plane, and a met3 bar crossing above it with nothing between
+    put(sky130.METAL1_GDS, db.DBox(-10.0, -10.0, 10.0, 10.0))
+    put(sky130.METAL3_GDS, db.DBox(-20.0, -0.15, 20.0, 0.15))
+    path = tmp_path / "shadow.gds"
+    layout.write(str(path))
+
+    # a point out beyond the plane, unambiguously on the met3 bar alone
+    beyond = holder(path, -15.0, 0.0, "met3")
+    # the same bar where it runs OVER the plane
+    above = holder(path, 0.0, 0.0, "met3")
+    plane = holder(path, 0.0, 0.0, "met1")
+
+    assert beyond is not None and plane is not None, "a bar or the plane went missing"
+    assert above == beyond, (
+        "the met3 bar was reported as a different conductor where it crosses "
+        "the plane than where it runs clear of it, so the grader is splitting "
+        "one piece of metal in two"
+    )
+    assert plane != beyond, (
+        "a met1 plane and a met3 bar with NO cut between them were reported "
+        "as one conductor: the probe is reading a 2D shadow rather than the "
+        "layer the port is actually on"
     )
