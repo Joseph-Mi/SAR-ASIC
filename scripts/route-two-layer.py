@@ -2232,9 +2232,17 @@ def main():
     #: polygons and `sh.box` is None for a polygon, which silently skipped
     #: every shape once and reported the count of a run without it.
     LEDGE_FILL = max(sky130.METAL3_WIDTH_MIN, sky130.METAL4_WIDTH_MIN)
+    #: ROUTE_LEDGE=0 skips this pass, to ask the decks whether it earns its
+    #: place. It is a REPAIR, and DD-20's whole subject is that a repair
+    #: which adds metal can cost more than it fixes -- so the question has
+    #: to be askable without deleting the code.
+    skip_ledge = os.environ.get("ROUTE_LEDGE") == "0"
     lname_of = {v: k for k, v in LAYER_SPEC.items()}
     for al, (spec, clear, _) in enumerate(LAYERS):
         if spec not in (sky130.METAL3_GDS, sky130.METAL4_GDS):
+            continue
+        if skip_ledge:
+            print(f"    ledge corners on {lname_of.get(spec)}: SKIPPED (ROUTE_LEDGE=0)", flush=True)
             continue
         lname = lname_of.get(spec)
         blk = next(c for c in layout.top_cells() if c.cell_index() != routes.cell_index())
@@ -2356,6 +2364,147 @@ def main():
             f" {hairline} thinner than the rule and dropped",
             flush=True,
         )
+
+    #: CLOSE THE GAP TO THE NET'S OWN PORT, rather than stopping short of it.
+    #:
+    #: The router subtracts a net's own metal from its obstacle map, because
+    #: a port that is an obstacle to itself is unroutable -- that is the
+    #: first row of `docs/routing-lessons.md`. The side effect was never
+    #: priced: with nothing repelling it, a route may stop ANYWHERE near its
+    #: own port, including a few hundredths of a micrometre short of it. Two
+    #: shapes of one net that do not touch are two polygons, and a spacing
+    #: rule does not ask whose net they are on, so the deck flags them.
+    #:
+    #: Measured on this tile, that is most of what is left: of the thirteen
+    #: spacing violations, eleven have a 0.490 um landing pad -- `2 *
+    #: PAD_HALF` -- sitting 0.040 to 0.225 um from block metal, and the
+    #: unrouted assembly is clean on all five decks, so every one of them is
+    #: the router's own.
+    #:
+    #: Closing the gap fixes it in the direction that also makes the part
+    #: better: the pad and the port become one polygon, so the rule no
+    #: longer applies AND the contact area grows, which is resistance off
+    #: the path. The bridge is bounded by the FEATURE -- the overlap of the
+    #: two shapes along the shared axis, and the gap itself, never more --
+    #: which is DD-20's rule, and it is collision-checked against every
+    #: other net before it is drawn.
+    #: AND IT LOSES, WHICH IS WHY IT IS OFF. Built, measured, and kept
+    #: only as an instrument: closing 49 gaps costs one met3 spacing item
+    #: and eight Magic items, against the same tile without it.
+    #:
+    #:     drop thin fills        BEOL 22  Magic 85
+    #:     + close own gaps       BEOL 23  Magic 93
+    #:
+    #: DD-20's rule is that a candidate improving one deck and regressing
+    #: the other is a worse tile; this one regresses both. The reasoning
+    #: that motivated it still looks right -- a pad that stops a few
+    #: hundredths short of its own port is a spacing item AND lost contact
+    #: area -- so what the measurement actually says is that CLOSING the
+    #: gap after the fact is the wrong half to fix. The pad should not
+    #: have been placed there, which is the obstacle map's business and
+    #: not a repair's. Left reachable by ROUTE_CLOSE=1 so the next person
+    #: can re-measure rather than re-derive.
+    closed = blocked = 0
+    if os.environ.get("ROUTE_CLOSE") == "1":
+        for al, (spec, clear, _) in enumerate(LAYERS):
+            lname = lname_of.get(spec)
+            blk = next(c for c in layout.top_cells() if c.cell_index() != routes.cell_index())
+            every = db.Region(blk.begin_shapes_rec(layout.layer(*spec)))
+            every.insert(db.Region(routes.shapes(lay[al])))
+            every = every.merged()
+            reach = max(sky130.METAL3_SPACING, sky130.METAL4_SPACING)
+            for nm, items in drawn_by_net.items():
+                pads = []
+                for port in by_net.get(nm, ()):
+                    if port.block not in PLACE:
+                        continue
+                    ox, oy = PLACE[port.block]
+                    for rx0, ry0, rx1, ry1 in SHAPES(port).get(lname, ()) or ():
+                        pads.append((rx0 + ox, ry0 + oy, rx1 + ox, ry1 + oy))
+                if not pads:
+                    continue
+                seedr = db.Region()
+                for q in pads:
+                    seedr.insert(db.DBox(*q).to_itype(dbu))
+                # THE PORT'S WHOLE CONDUCTOR, not the rectangles that
+                # declare it. A port's `reach` is where a route may LAND;
+                # the metal it belongs to runs on from there -- the array's
+                # bottom-plate trunks are tens of micrometres long -- and
+                # it is that metal a pad ends up beside. Keyed on the
+                # declared reach and nothing else, this pass closed 147
+                # gaps and moved the decks by one, because the gaps it
+                # could see were not the gaps being flagged.
+                blockm = db.Region(blk.begin_shapes_rec(layout.layer(*spec)))
+                owned = blockm.interacting(seedr).merged()
+                mine = seedr + owned
+                for ai, shp in items:
+                    if ai == al:
+                        mine.insert(shp if isinstance(shp, db.Box) else shp.bbox())
+                others = (every - mine.merged()).merged()
+                near = [
+                    (
+                        q.bbox().left * dbu,
+                        q.bbox().bottom * dbu,
+                        q.bbox().right * dbu,
+                        q.bbox().top * dbu,
+                    )
+                    for q in owned.each()
+                ] + pads
+                for ai, shp in items:
+                    if ai != al:
+                        continue
+                    b = shp if isinstance(shp, db.Box) else shp.bbox()
+                    r = (b.left * dbu, b.bottom * dbu, b.right * dbu, b.top * dbu)
+                    for q in near:
+                        # Overlapping on one axis and separated on the other
+                        # is a gap this can close with a rectangle. A purely
+                        # diagonal neighbour is a corner, and is left alone:
+                        # bridging it would add metal on two axes at once,
+                        # which is how the ledge pass came to draw bars.
+                        lo_y, hi_y = max(r[1], q[1]), min(r[3], q[3])
+                        lo_x, hi_x = max(r[0], q[0]), min(r[2], q[2])
+                        cand = None
+                        #: The bridge's extent ALONG the shared edge. The
+                        #: other dimension is the gap itself, which is
+                        #: under the width rule by definition -- it is what
+                        #: makes this a gap -- and is not a defect, because
+                        #: once drawn the bridge merges with metal on both
+                        #: sides and no edge of it remains. Guarding on
+                        #: `min(width, height)` instead refused all 271
+                        #: candidates and drew nothing, which read in the
+                        #: log exactly like a pass with nothing to do.
+                        extent = 0.0
+                        if hi_y - lo_y > 0:
+                            if 0 < q[0] - r[2] < reach:
+                                cand = (r[2], lo_y, q[0], hi_y)
+                            elif 0 < r[0] - q[2] < reach:
+                                cand = (q[2], lo_y, r[0], hi_y)
+                            extent = hi_y - lo_y
+                        if cand is None and hi_x - lo_x > 0:
+                            if 0 < q[1] - r[3] < reach:
+                                cand = (lo_x, r[3], hi_x, q[1])
+                            elif 0 < r[1] - q[3] < reach:
+                                cand = (lo_x, q[3], hi_x, r[1])
+                            extent = hi_x - lo_x
+                        if cand is None:
+                            continue
+                        # The same minimum-width discipline the ledge pass
+                        # learned: a bridge whose overlap extent is under
+                        # the rule is a sliver, and drawing it trades a
+                        # spacing item for a width one. Nine appeared the
+                        # first time this ran without the guard.
+                        if extent < LEDGE_FILL:
+                            blocked += 1
+                            continue
+                        box = db.Region(db.DBox(*cand).to_itype(dbu))
+                        if not (box.sized(int(clear / dbu)) & others).is_empty():
+                            blocked += 1
+                            continue
+                        routes.shapes(lay[al]).insert(db.DBox(*cand).to_itype(dbu))
+                        closed += 1
+        print(f"    gaps to own ports closed: {closed} drawn, {blocked} refused", flush=True)
+    else:
+        print("    gaps to own ports: pass OFF (ROUTE_CLOSE=1 enables it)", flush=True)
 
     #: THE CLOSE IS SIZED BY THE RULE IT HAS TO SATISFY, PER LAYER.
     #:
