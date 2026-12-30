@@ -28,9 +28,17 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
+# Every test here builds geometry, so the whole module needs the layout
+# library. The guard is at MODULE level rather than inside the loader below,
+# because a test that imports `klayout.db` itself reaches its own import first
+# -- four did, and they FAILED on the runner that has no klayout while their
+# neighbours skipped, which is one suite disagreeing with itself about whether
+# the same missing library is fatal.
+pytest.importorskip("klayout.db")
+
+
 def _repair():
     """`scripts/route-repair.py`, whose file name is not an identifier."""
-    pytest.importorskip("klayout.db")
     spec = importlib.util.spec_from_file_location(
         "route_repair", ROOT / "scripts" / "route-repair.py"
     )
