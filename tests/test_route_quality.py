@@ -225,3 +225,45 @@ def test_enclosure_discriminates_a_tight_cut_from_a_generous_one(tmp_path):
             "reporting its own bracket; zero means the probe ate the cut "
             "it was meant to keep."
         )
+
+
+def test_a_diagonal_pinch_at_a_jog_is_reported(tmp_path):
+    """A 90 degree jog narrower than the wire, which projection cannot see.
+
+    Where a route steps sideways by less than its own width, the two inner
+    corners of the step come closer than the width rule -- diagonally. The
+    deck asks `m4.width(0.3, euclidian)` and catches it; this gate asked
+    for projection metrics and did not, so it reported 0 notches on a tile
+    the deck gave `m3.1 x2` and `m4.1 x2`. Those four are exactly this
+    shape, at 0.2830 and 0.2740 um.
+
+    Two edges facing each other squarely is the case projection is for,
+    and it is the case that does not arise here.
+    """
+    quality = _quality()
+
+    def draw(layout, route):
+        # One polygon: a horizontal met4 bar and a vertical one overlapping
+        # at a corner, so the union staircases and its two concave corners
+        # sit a diagonal apart that is under the 0.30 um rule.
+        _box(layout, route, (71, 20), 0, 485, 1220, 785)
+        _box(layout, route, (71, 20), 1050, 0, 1350, 570)
+
+    import klayout.db as db
+
+    path = _tile(tmp_path, draw)
+    layout = db.Layout()
+    layout.read(str(path))
+    cell = next(c for c in layout.each_cell() if c.name == quality.ROUTE_CELL)
+    found = quality.regions(layout, cell)
+
+    region = found["met4"]
+    rule = int(round(quality.WIRES["met4"][1] * 1000))
+    assert not list(region.width_check(rule, False, db.Region.Projection, 90)), (
+        "the control: projection metrics must MISS this, or the geometry "
+        "is not the one the deck caught and the test proves nothing"
+    )
+
+    gaps = quality.notches(found).get("met4")
+    assert gaps, "euclidian metrics must report the diagonal pinch"
+    assert all(0 < g < quality.WIRES["met4"][1] for g in gaps), gaps

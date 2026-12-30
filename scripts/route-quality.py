@@ -202,7 +202,20 @@ def notches(found: dict[str, db.Region]) -> dict[str, list[float]]:
         # which is how it passed the test written to make it fail.
         if not region.count():
             continue
-        bad = region.width_check(int(round(rule * 1000)), False, db.Region.Projection, 90)
+        # EUCLIDIAN, because that is what the deck asks and because a
+        # projection cannot see a diagonal. `m4.1` is written
+        # `m4.width(0.3, euclidian)`, and the difference is not academic:
+        # on the committed tile projection reported 0 and euclidian
+        # reported met3 2 and met4 2 -- exactly the deck's `m3.1` and
+        # `m4.1`. Both are inner corners of a 90 degree jog, where a route
+        # steps sideways by less than its own width:
+        #
+        #   met3  0.2830 um across a 0.240 x 0.150 step
+        #   met4  0.2740 um across a 0.170 x 0.215 step
+        #
+        # Two edges that face each other squarely are the case projection
+        # was chosen for, and it is the case that does not occur here.
+        bad = region.width_check(int(round(rule * 1000)), False, db.Region.Euclidian, 90)
         gaps = sorted(round(e.distance() / 1000, 4) for e in bad)
         if gaps:
             found_by_layer[name] = gaps
