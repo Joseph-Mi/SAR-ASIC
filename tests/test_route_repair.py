@@ -215,3 +215,54 @@ def test_a_redundant_cut_is_dropped_only_when_another_joins_the_same_metals():
     assert layout.cell("inter_block_routes").shapes(idx).size() == 0, (
         "the redundant cut is still drawn"
     )
+
+
+def test_a_trim_is_a_straight_cut_and_not_a_grown_outline():
+    """Pulling a route back must not trade a spacing error for a width one.
+
+    Where the two sides of a defect are different conductors the pass trims
+    the route instead of filling. The first version removed the OTHER
+    conductor's outline grown by the spacing rule -- the same shape a fill is
+    bounded by, and the wrong shape here, because a grown outline follows
+    every jog and gouges an L or a sliver out of the route. At the glue port
+    it drew four new m2.1 width defects, 0.1150 um twice and 0.0300 um twice,
+    so the pass refused its own repair and the site read as unfixable.
+
+    The geometry here is that site's shape: a landing pad overlapping the
+    port it belongs to, with a NARROW neck of a different conductor passing
+    0.065 um off its far edge. A straight cut clears it and leaves nothing.
+    """
+    import klayout.db as db
+
+    repair = _repair()
+    met2 = (69, 20)
+
+    def draw(layout, route, block):
+        # The port the pad belongs to, and the pad overlapping it.
+        _box(layout, block, met2, 0, 0, 600, 2000)
+        _box(layout, route, met2, 400, 800, 1000, 1400)
+        # A different conductor's neck, 0.065 um off the pad's right edge.
+        _box(layout, block, met2, 1065, 200, 1235, 1800)
+
+    layout = _layout(draw)
+    before = repair._flat(layout, met2)
+    assert before, "fixture drew nothing"
+
+    repair.fill_notches(layout)
+
+    whole = db.Region()
+    for poly, _cell in repair._flat(layout, met2):
+        whole.insert(poly)
+    whole = whole.merged()
+
+    # No spacing defect left, and -- the point of the test -- no width defect
+    # invented in its place.
+    space = whole.edges().space_check(140, False, db.Region.Euclidian, 90)
+    width = whole.width_check(140, False, db.Region.Euclidian, 90)
+    assert space.count() == 0, "the trim did not clear the spacing defect"
+    assert width.count() == 0, "the trim gouged the route and made a width defect"
+
+    # And it must not have joined the pad to the neck, which is the short.
+    neck = whole.interacting(db.Region(db.Box(1100, 900, 1200, 1000)))
+    pad = whole.interacting(db.Region(db.Box(700, 900, 800, 1000)))
+    assert (neck & pad).is_empty(), "the trim bridged two conductors"

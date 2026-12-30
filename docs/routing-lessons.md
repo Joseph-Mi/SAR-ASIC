@@ -32,6 +32,8 @@ confidently argued from a real measurement of the wrong quantity.
 | Two cuts of a layer sit under their own spacing rule | The router's grid step is smaller than cut side + cut spacing |
 | A repair clears every DRC deck and LVS loses a net | The collision guard counted what the patch touched as its own |
 | A patch clears BEOL and draws FEOL errors nothing else sees | It inherited the deck's off-grid coordinates |
+| A trim clears a spacing error and draws width errors | It cut along a grown outline instead of a straight line |
+| A repair refuses a site and the site looks repairable | The refusal is right and the REPAIR was the wrong shape |
 
 ---
 
@@ -328,6 +330,26 @@ slid 0.180 um to fix one BEOL violation drew fifteen in Magic -- metal2
 overlap, metal3 overlap and via2 spacing. The legal centres are the two
 metals intersected and shrunk by (half the cut + the enclosure each owes),
 and that set is often empty.
+
+**A trim is a straight cut, not the neighbour's outline grown by the rule.**
+Those are the same shape a FILL is bounded by, and the wrong shape here: a
+grown outline is rounded and follows every jog, so subtracting one gouges an L
+or a sliver out of the route. At the glue port it cleared the 0.065 um spacing
+defect and drew four m2.1 WIDTH defects in its place -- 0.1150 um twice and
+0.0300 um twice -- so the pass correctly refused its own repair and reported
+"1 candidate is a gap between two conductors and could not be trimmed". That
+read as the geometry being unfixable, and it was not: the same site, cut
+straight back to one spacing rule from the neighbour's edge, leaves the tile
+with **no metal defect at all** and the route touching the same conductor with
+the same 0.0833 um2 of overlap.
+
+The general form is worth more than the fix. **When a repair refuses and the
+site looks repairable, suspect the repair's SHAPE before the geometry.** A
+refusal that is correct about its own candidate says nothing about whether a
+different candidate exists, and a pass that reports only "refused" invites the
+site to be written off. Three things were concluded from that one refusal --
+that the gap was unfixable, that the tile would ship with one violation, and
+that the remaining Magic errors were unavoidable -- and all three were wrong.
 
 **Where no slide is legal, ask whether the cut is needed at all.** The router
 drew a via2 onto a connection `strongarm` had already made at the same place.

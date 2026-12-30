@@ -187,6 +187,82 @@ def _count_near(region, cx, cy, wmin, smin):
     return n
 
 
+def _straight_cut(box, mine, others, smin):
+    """The half-plane that pulls the route back behind the spacing rule.
+
+    A spacing defect's box spans the gap, so its two opposite sides ARE the
+    edges the deck measured between. The cut is therefore a straight line
+    parallel to them, set one spacing rule back from the OTHER conductor's
+    edge -- which is what a person would draw.
+
+    The first version subtracted the other conductor's outline GROWN by the
+    rule, which is the same shape a fill is bounded by and the wrong shape
+    here: grown outlines are rounded and follow every jog, so subtracting one
+    gouges an L or a sliver out of the route and trades a spacing error for a
+    width error. It did exactly that at the glue port -- four new m2.1 width
+    defects, 0.1150 um twice and 0.0300 um twice -- and the pass correctly
+    refused its own repair, which read as the geometry being unfixable. A
+    straight cut at the same site leaves the tile with no metal defect at all.
+
+    Returns None when the route's side cannot be told, rather than guessing.
+    """
+    span = mine.bbox()
+    if span.empty():
+        return None
+    along_x = box.width() <= box.height()
+    back = int(smin * DBU)
+    if along_x:
+        probe = db.Box(box.left - GRID, box.bottom, box.left, box.top)
+        lo, hi = span.bottom - GRID, span.top + GRID
+        if mine.interacting(db.Region(probe)).count():
+            keep = _down(box.right - back)  # route is on the left
+            return db.Region(db.Box(keep, lo, box.right + GRID, hi))
+        if others.interacting(db.Region(probe)).count():
+            keep = _up(box.left + back)  # route is on the right
+            return db.Region(db.Box(box.left - GRID, lo, keep, hi))
+        return None
+    probe = db.Box(box.left, box.bottom - GRID, box.right, box.bottom)
+    lo, hi = span.left - GRID, span.right + GRID
+    if mine.interacting(db.Region(probe)).count():
+        keep = _down(box.top - back)
+        return db.Region(db.Box(lo, keep, hi, box.top + GRID))
+    if others.interacting(db.Region(probe)).count():
+        keep = _up(box.bottom + back)
+        return db.Region(db.Box(lo, box.bottom - GRID, hi, keep))
+    return None
+
+
+def _down(v):
+    """Snap a keep-line toward MORE trimming, so the rule is never shaved."""
+    return (int(v) // GRID) * GRID
+
+
+def _up(v):
+    return -((-int(v)) // GRID) * GRID
+
+
+def _covers_its_cuts(layout, spec, survivor, box):
+    """Does the trimmed metal still enclose every via cut it carries?
+
+    A trim that slides a cut out of its own enclosure is the failure the
+    declash pass already paid for in the other direction -- one BEOL
+    violation fixed, fifteen drawn in Magic.
+    """
+    for _name, (cspec, _side, _sp, below, above, enc_b, enc_a) in CUTS.items():
+        if spec not in (below, above):
+            continue
+        enc = enc_b if spec == below else enc_a
+        here = db.Region()
+        for poly, _c in _flat(layout, cspec):
+            here.insert(poly)
+        cuts = here.interacting(db.Region(box.enlarged(GRID * 4, GRID * 4)))
+        for poly in cuts.each():
+            need = db.Region(poly).sized(int(enc * DBU))
+            if need.interacting(survivor).count() and (need - survivor).count():
+                return False
+    return True
+
+
 def _trim(layout, spec, box, whole, smin, cx, cy, wmin):
     """Pull the route back from a neighbour it owes spacing to.
 
@@ -199,7 +275,6 @@ def _trim(layout, spec, box, whole, smin, cx, cy, wmin):
     """
     route_cell = layout.cell(ROUTE_CELL)
     idx = layout.layer(*spec)
-    window = db.Region(box.enlarged(int(0.3 * DBU), int(0.3 * DBU)))
     pieces = whole.interacting(db.Region(box))
     hits = [p for p in pieces.each()]
     if len(hits) < 2:
@@ -221,9 +296,13 @@ def _trim(layout, spec, box, whole, smin, cx, cy, wmin):
     for shape in victims:
         mine.insert(shape.polygon or db.Polygon(shape.box))
     others = (whole - mine.merged()).merged()
-    cut = (others.sized(int(smin * DBU)) & window).merged()
+    cut = _straight_cut(box, mine.merged(), others, smin)
+    if cut is None:
+        return False
     survivor = (mine.merged() - cut).merged()
     if survivor.is_empty():
+        return False
+    if not _covers_its_cuts(layout, spec, survivor, box):
         return False
     # It must still reach what it reached: the conductor it overlapped before.
     was = others.interacting(mine.merged()).count()
