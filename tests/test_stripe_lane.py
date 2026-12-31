@@ -121,10 +121,10 @@ TARGET = {
 #: Right for a tile that does not exist is the failure mode here, not a
 #: near miss.
 PLACE = {
-    "cap_array": (0.0, 0.0),
+    "cap_array": (0.0, 1.0),
     "input_switches": (199.385, 0.0),
     "phase_gen": (199.845, 64.315),
-    "dac_switches": (0.0, 94.020),
+    "dac_switches": (0.0, 95.020),
     "strongarm": (281.945, 94.020),
     "top_switch": (308.095, 94.020),
     "glue": (281.945, 134.070),
