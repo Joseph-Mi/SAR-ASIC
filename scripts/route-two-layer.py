@@ -404,6 +404,28 @@ def rasterise(layout, nx, ny, own=None):
     # alone all three of its ports connect.
     capm_keep = capm.sized(int(sky130.MIM_METAL_SPACING / dbu)).merged()
     capm_layer = sky130.METAL3_GDS
+    # WHAT THIS KEEP-OUT IS NOT. It is `capm.11`, a metal3 SPACING rule, and
+    # it is the only plate keep-out this router has. DD-13's ban on routing
+    # over the array and DD-19's on routing over the comparator's filter
+    # capacitors are COUPLING rules on met4, which sits about 0.19 um above
+    # `capm` with nothing in between -- and nothing here bars that. Two
+    # different constraints sharing the word "keep-out", with only the DRC
+    # one enforced.
+    #
+    # Measured on the committed tile: 1.178 um2 of `force_en` over the
+    # comparator's plates, clean on five DRC decks, LVS, `route-connected`
+    # and every other term of `route-quality`, because metal above a plate
+    # breaks no width or spacing rule. `scripts/route-quality.py` grades it
+    # now and `studies/plate_trespass_baseline.txt` records the one accepted
+    # case.
+    #
+    # Why it is not simply added to met4 here: the paragraph above is the
+    # reason. A blanket met4 ban traps `top` inside its own comb, so the ban
+    # has to be PER NET -- barred for a net that does not terminate in the
+    # block whose plates it crosses, allowed for one that does, which is the
+    # exemption the grader applies. That is a change to the obstacle model
+    # and a re-route, and the artifact it would replace passed DRC AND LVS
+    # together, which DD-20 makes the thing a candidate is compared against.
     # The macro's own obstacles, in tile coordinates.
     macro = {}
     if MACRO_GDS.exists():
