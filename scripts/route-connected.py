@@ -239,8 +239,18 @@ def main():
     out = {}
     for tag, path in (("draft", DRAFT), ("routed", TILE)):
         if not path.exists():
-            print(f"{tag}: {path} is not built")
-            continue
+            # NOT `continue`. An absent artifact used to print a line and
+            # leave `out` without its key, and every verdict below is keyed
+            # off that key -- so a missing tile exited 0 with "is not built"
+            # in a log nobody reads, indistinguishable from 47 of 47 whole.
+            # The draft is no more optional than the tile: it is this check's
+            # positive control, the only thing establishing that the check can
+            # tell a route from no route, and waiving it silently waives the
+            # evidence that any other number here means anything.
+            raise SystemExit(
+                f"  {tag}: {path} is not built, so this check has nothing to "
+                "say -- build it or point TILE/DRAFT at one that exists"
+            )
         layout, joined = conductors(path)
         dbu = layout.dbu
 

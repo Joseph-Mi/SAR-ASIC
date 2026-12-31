@@ -136,7 +136,10 @@ def test_geometry_off_the_manufacturing_grid_is_reported(tmp_path, capsys):
     def draw(layout, cell):
         _box(layout, cell, (70, 20), 0, 0, 2003, 400)
 
-    quality.report(_tile(tmp_path, draw))
+    # the RETURN VALUE, not just the print: this was the one test in the file
+    # that discarded it, and it is the test for the one term the verdict had
+    # dropped -- so the gate could print "met3 1" and exit 0 forever.
+    assert quality.report(_tile(tmp_path, draw)) == 1
     assert "met3 1" in capsys.readouterr().out
 
 

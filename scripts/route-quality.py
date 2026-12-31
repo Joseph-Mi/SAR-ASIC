@@ -241,6 +241,150 @@ def off_grid(found: dict[str, db.Region]) -> dict[str, int]:
     return counted
 
 
+#: Trespasses that are known, measured and accepted. The gate passes exactly
+#: these and fails anything else -- including a row here that no longer
+#: reproduces, which means it was fixed and the file is stale.
+TRESPASS_BASELINE = ROOT / "studies/plate_trespass_baseline.txt"
+
+
+def accepted_trespass() -> dict[tuple[str, str, str], float]:
+    """(block, layer, net) -> the area recorded for it, in um2."""
+    out = {}
+    if not TRESPASS_BASELINE.exists():
+        raise SystemExit(
+            f"  {TRESPASS_BASELINE} is missing: nothing says which trespasses are known"
+        )
+    for line in TRESPASS_BASELINE.read_text().splitlines():
+        body = line.split("#", 1)[0].strip()
+        if not body:
+            continue
+        block, layer, area, _aF, net = body.split()[:5]
+        out[(block, layer, net)] = float(area)
+    return out
+
+
+def _grader():
+    """route-connected's conductor extraction, imported and not copied.
+
+    Attributing metal to a net needs connectivity, and there is exactly one
+    validated extraction here. Re-deriving it would be the defect this
+    project catalogues -- an unvalidated copy serving as the gate.
+    """
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "route_connected", ROOT / "scripts/route-connected.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _ports_by_net(mod):
+    import crossing_nets
+
+    out = {}
+    for block in mod.PLACE:
+        gds = ROOT / "build/layout" / f"{block}.gds"
+        if gds.exists():
+            for prt in crossing_nets.ports(block, gds):
+                out.setdefault(prt.net, []).append(prt)
+    if mod.MACRO_GDS.exists():
+        for prt in crossing_nets.macro_ports(mod.MACRO_GDS):
+            out.setdefault(prt.net, []).append(prt)
+    return out
+
+
+def terminating_nets(mod, by_net, block: str) -> set[str]:
+    """Nets with a port in this block -- the ones exempt from its plates."""
+    return {net for net, prts in by_net.items() if any(p.block == block for p in prts)}
+
+
+def nets_over(mod, by_net, path: pathlib.Path, over: db.Region) -> set[str]:
+    """Which nets own the metal in `over`, by the conductor it belongs to."""
+    layout, joined = mod.conductors(path)
+    dbu = layout.dbu
+    boxes = [{li: r.bbox() for li, r in bl.items()} for bl in joined]
+    hit = {
+        i
+        for i, bl in enumerate(joined)
+        for li in (mod.LAYER_INDEX["met3"], mod.LAYER_INDEX["met4"])
+        if li in bl
+        and boxes[i][li].overlaps(over.bbox())
+        and not bl[li].interacting(over).is_empty()
+    }
+    named = set()
+    for net, prts in by_net.items():
+        for prt in prts:
+            ox, oy = mod.PLACE[prt.block]
+            probe = db.Region()
+            if not prt.reach:
+                probe.insert(
+                    db.Box(
+                        int((prt.x + ox - mod.PIN_PROBE) / dbu),
+                        int((prt.y + oy - mod.PIN_PROBE) / dbu),
+                        int((prt.x + ox + mod.PIN_PROBE) / dbu),
+                        int((prt.y + oy + mod.PIN_PROBE) / dbu),
+                    )
+                )
+            for x0, y0, x1, y1 in prt.reach:
+                probe.insert(
+                    db.Box(
+                        int((x0 + ox) / dbu),
+                        int((y0 + oy) / dbu),
+                        int((x1 + ox) / dbu),
+                        int((y1 + oy) / dbu),
+                    )
+                )
+            li = mod.LAYER_INDEX[prt.layer]
+            for i in hit:
+                here = joined[i].get(li)
+                if here is not None and not here.interacting(probe).is_empty():
+                    named.add(net)
+                    break
+    return named
+
+
+def over_plates(layout: db.Layout, route: dict[str, db.Region]) -> list[tuple]:
+    """Route metal lying above another block's MiM plates, per block.
+
+    DD-13's ban on routing over the array is a COUPLING rule, and the only
+    keep-out the router carries is `capm.11`'s, which is a SPACING rule on
+    met3. Two different constraints sharing the word "keep-out", and only the
+    DRC one was enforced -- so met4 over a plate, the case the coupling rule
+    exists for, was never barred by anything. Measured: 0.909 um2 over the
+    array and 1.178 um2 over the comparator's filter capacitors, with five
+    DRC decks, LVS, `route-connected` and the rest of this script all clean.
+
+    **met4 and met3 only, and the asymmetry is physical.** The MiM's bottom
+    plate is met3 and its top plate is `capm` just above it, so met1 and
+    met2 run BENEATH the bottom plate and are shielded by it -- which is why
+    `docs/routing-lessons.md` records met1/met2 under the array as legal.
+    met4 sits about 0.19 um above `capm` with nothing in between.
+
+    **A net that terminates in the block is exempt**, which is not a
+    loophole but the whole rule: the top plate has to leave the array
+    somehow, and it leaves on met4 over its own plates. Coupling from a net
+    onto itself is not coupling, it is a little more capacitance on one
+    node -- and Step 1 proved a top-plate parasitic to a fixed potential
+    moves no threshold. Without this exemption the check fails on correct
+    layout, which is how it was first written.
+    """
+    pl = layout.layer(*sky130.MIM_GDS_PLATE)
+    top = layout.top_cells()[0]
+    out = []
+    for inst in top.each_inst():
+        plates = db.Region(inst.cell.begin_shapes_rec(pl)).transformed(inst.trans).merged()
+        if plates.is_empty():
+            continue
+        for name in ("met3", "met4"):
+            over = route[name] & plates
+            if over.is_empty():
+                continue
+            out.append((inst.cell.name, name, over.area() / 1e6, over))
+    return out
+
+
 def report(path: pathlib.Path) -> int:
     layout = db.Layout()
     layout.read(str(path))
@@ -299,13 +443,82 @@ def report(path: pathlib.Path) -> int:
         + (", ".join(f"{k} {v}" for k, v in stray.items()) if stray else "nothing")
     )
 
+    # DD-13: route metal over another block's MiM plates
+    print("\n   route metal over a block's MiM plates (DD-13)")
+    trespass = 0
+    sites = over_plates(layout, route)
+    if not sites:
+        print("     nothing")
+    else:
+        mod = _grader()
+        by_net = _ports_by_net(mod)
+        known = accepted_trespass()
+        seen = set()
+        for block, lname, area, over in sites:
+            owners = terminating_nets(mod, by_net, block)
+            here = nets_over(mod, by_net, path, over)
+            foreign = sorted(here - owners)
+            if not foreign:
+                verdict = (
+                    f"exempt, terminates here: {', '.join(sorted(here))}"
+                    if here
+                    else "UNATTRIBUTED -- cannot say whose metal this is"
+                )
+                if not here:
+                    trespass += 1
+            else:
+                bad = []
+                for net in foreign:
+                    key = (block, lname, net)
+                    was = known.get(key)
+                    if was is None:
+                        bad.append(f"{net} NEW")
+                    # compared at the precision the baseline STATES. Asking
+                    # for more than the file records turns every run into a
+                    # "GREW 1.178->1.178", which is a gate failing on its own
+                    # formatting.
+                    elif round(area, 3) > was:
+                        bad.append(f"{net} GREW {was:.3f}->{area:.3f}")
+                    else:
+                        seen.add(key)
+                verdict = (
+                    f"known: {', '.join(foreign)}" if not bad else f"FOREIGN: {'; '.join(bad)}"
+                )
+                trespass += len(bad)
+            print(f"     {block:<16} {lname}  {area:6.3f} um2  {verdict}")
+        # A recorded trespass that no longer happens means the baseline is a
+        # memory of a layout that no longer exists -- the same failure the
+        # antenna baseline is graded for.
+        for key in sorted(set(known) - seen):
+            print(f"     STALE baseline row, no longer reproduces: {key}")
+            trespass += 1
+
     worst_tile = sum(len(v) for v in tile_notches.values())
     print(
         f"\n   VERDICT  {naked} cuts not whole, {wrong} on the wrong layers,"
         f" {sum(len(v) for v in route_notches.values())} notches in the route,"
-        f" {worst_tile} surviving the merge"
+        f" {worst_tile} surviving the merge,"
+        f" {tight} cut(s) under their enclosure rule,"
+        f" {sum(stray.values())} shape(s) off grid,"
+        f" {trespass} foreign net(s) over MiM plates"
     )
-    return 0 if naked == 0 and wrong == 0 and worst_tile == 0 else 1
+    # `tight` and `stray` were MEASURED, PRINTED and then dropped from the
+    # verdict, which is the shape this repository keeps a list of: the gate
+    # reported the quantity and could not fail on it. Off-grid geometry was
+    # seen by one deck of five on the comparator (46 shapes from two midpoint
+    # divisions) and the tile is not DRC'd by anything in the Makefile, so a
+    # router emitting every segment on a 2.5 nm boundary would have passed
+    # here, passed four decks, and never been asked by the fifth.
+    return (
+        0
+        if naked == 0
+        and wrong == 0
+        and worst_tile == 0
+        and tight == 0
+        and not sum(stray.values())
+        and trespass == 0
+        else 1
+    )
 
 
 if __name__ == "__main__":
