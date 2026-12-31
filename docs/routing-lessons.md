@@ -556,3 +556,58 @@ The rule both answer to is this file's oldest: **a measurement has to be
 able to fail.** A gate that cannot fail on a missing input reports the
 instrument, and a gate that prints a number it does not grade is a
 description wearing a verdict's clothes.
+
+## The via pads were already centred, and three instruments said otherwise
+
+Asked to make the routes "a little nicer so the contacts have less
+resistance", because several views show a trace entering a via pad
+off-centre and a step where the pad is wider than the wire. Both are real on
+the screen. Neither is a defect, and establishing that took three wrong
+measurements in a row -- all of them mine, all of them the shape this file
+keeps recording.
+
+**What the layout actually is.** Measured per polygon, on the transverse
+axis only: **357 of 358** cut-in-its-own-pad measurements are centred to the
+database unit, and the single exception is one via2 in met2 at 0.0375 um.
+Every one of the 180 cuts is fully covered above and below, and every one
+carries at least 0.120 um of enclosure against a 0.040 to 0.065 rule, which
+is 1.8x of margin on the one quantity here that two different masks share.
+
+**The three instruments, worst first.**
+
+* **A bounding box across a thin band is not a width.** The first probe took
+  the band's bbox and so swept in every unrelated conductor it crossed,
+  reporting a met2 "pad" 2.355 um wide where the polygon holding the cut is
+  0.490. It produced "22 sites off-centre by 0.0475 um", a number with no
+  referent, and two passes were written against it.
+* **The span along a trunk is not an offset.** The second probe measured
+  both axes, so a cut sitting anywhere in a 3.245 um run reported 1.3775 um
+  of "offset". Only the axis ACROSS the wire means anything.
+* **A pass can be right about a quantity nobody is looking at.** The first
+  repair squared each pad about its CUT, reported ten repairs, and moved the
+  measured quantity not at all -- the pads it squared were already centred on
+  their cuts. Retargeted at the wire centreline it drew twelve and made
+  things WORSE, 357 of 358 centred down to 356, introducing a 0.0700 um
+  offset that was not there and a 0.1928 um2 trim that `fill_notches` had to
+  take back. Reverted.
+
+**What is genuinely off-centre is the 16 macro landings**, by up to 0.140 um
+-- which is `STEP`/2 exactly, so it is grid quantisation and nothing else.
+And it costs nothing, for a reason worth stating because it is not obvious
+from a picture: **a same-layer landing is one mask.** The route's met4 and
+the macro's pin stub are both GDS (71, 20), so they merge into a single
+polygon -- there is no contact, no contact resistance, and no misalignment
+possible between them. The merged cross-section is 0.300 um, the route's own
+wire, and it occurs BELOW the junction. Centring all sixteen is worth
+**0.45 ohm** at 0.056 ohm/sq, against nets of tens of ohms behind a 500 ohm
+pin: 0.05% of `dac_b[0]`'s trunk.
+
+**So the lever for resistance is wire width and not pad geometry.** 0.300 um
+is exactly `METAL3_WIDTH_MIN`; 0.36 would take 17% off every trunk, which is
+three hundred times what squaring every pad in the tile can buy. It is held
+at 0.300 until antenna is measured, because antenna ratios are a function of
+metal area and that gate does not exist yet.
+
+The general form, and it is the oldest rule here pointed at a new target: a
+cosmetic complaint is still a measurement problem, and "make it look right"
+needs a metric that can fail before it needs a pass that can draw.
