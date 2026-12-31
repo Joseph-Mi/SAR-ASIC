@@ -257,9 +257,7 @@ def test_the_placement_this_file_checks_against_is_the_ledgers():
         f"protected from"
     )
     drift = {
-        name: (here, ledger.get(name))
-        for name, here in PLACE.items()
-        if ledger.get(name) != here
+        name: (here, ledger.get(name)) for name, here in PLACE.items() if ledger.get(name) != here
     }
     assert not drift, (
         "this file's PLACE no longer matches `floorplan.PLACEMENT`: "

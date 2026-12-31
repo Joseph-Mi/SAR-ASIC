@@ -472,9 +472,7 @@ def flush_landings(layout):
                 big += 1
                 continue
             want = (
-                db.Box(lo, span[0], hi, span[1])
-                if horizontal
-                else db.Box(span[0], lo, span[1], hi)
+                db.Box(lo, span[0], hi, span[1]) if horizontal else db.Box(span[0], lo, span[1], hi)
             )
             cand = (db.Region(_on_grid(want)) - route - other).merged()
             if cand.is_empty():
