@@ -1,19 +1,35 @@
-"""The DAC's band in the committed placement: it closes, with 7.285 um to spare.
+"""The DAC's band in the committed placement: it closes, with 6.285 um to spare.
 
 **What this file establishes.** The DAC switches sit above the array at
-y 94.020, and the band they occupy is the strip less the *tallest block
+y 95.020, and the band they occupy is the strip less the *tallest block
 beneath them*. In `floorplan.PLACEMENT` three blocks sit beneath the DAC --
-the array (top 93.640), the phase generator (87.835) and the input switches
+the array (top 94.640), the phase generator (87.835) and the input switches
 (62.940) -- so the array alone sets the bound and the band is
-`160.760 - 93.640` = **67.120 um**. Against it:
+`160.760 - 94.640` = **66.120 um**. Against it:
 
-    DAC as drawn                      59.835   fits, 7.285 spare
-    eight rows, best ordering         63.260   fits, 3.860 spare
-    eight rows, drawn order, p shared 61.810   fits, 5.310 spare
-    six rows, best ordering           42.720   fits, 24.400 spare
+    DAC as drawn                      59.835   fits, 6.285 spare
+    eight rows, best ordering         63.260   fits, 2.860 spare
+    eight rows, drawn order, p shared 61.810   fits, 4.310 spare
+    eight rows, worst ordering        67.010   DOES NOT FIT, short by 0.890
+    six rows, best ordering           42.720   fits, 23.400 spare
 
-So the block fits its band in every configuration measured, and **none of the
-levers this file used to weigh is needed to make it fit** -- not the notch,
+**The band was 67.120 and lost a micrometre to the array's lift**, which
+moved it off the die edge to open the analog pads (`ua[0..2]` are met4 at
+y 0.000..1.000 and all three sat inside the array). Every figure above is
+1.000 smaller than the one this file carried before; not one of the cost
+model's own numbers moved, which is the control that says the band changed
+and the rows did not.
+
+What that micrometre bought and what it cost are both specific. It bought
+the only plate-free met4 corridor the pads have -- three wires at minimum
+rules need 1.500 um and the array left 0.940. It cost the **worst** eight-row
+ordering, which needed 67.010 and previously fit by 0.110 um. That 0.110 was
+never a margin: it is twice as fine as this file's own tolerance, on a model
+of row stacking rather than on drawn geometry, and the block is drawn with a
+shared ring in a chosen order at 61.810.
+
+So the block fits its band in every configuration it is BUILT in, and **none
+of the levers this file used to weigh is needed to make it fit** -- not the notch,
 not the row cut, not the shared guard ring, not the row ordering. They are
 kept below as a labelled counterfactual because each one measured something
 real about the block's row stacking.
@@ -28,7 +44,7 @@ against a declared 70.00. Every one of those figures descends from one line:
 which **stacks the phase generator underneath the DAC**. The committed
 placement does not stack it: it sits at x 199.845, inside the array's y-range
 0..93.640, *beside* the array and clear of it by 0.380 in x. It tops out at
-87.835, which is 5.805 *below* the array, so it costs the DAC no height at
+87.835, which is 6.805 *below* the array, so it costs the DAC no height at
 all. Subtracting it charged the band 22.890 um that nothing occupies, and
 `_band_and_notch()` repeated the same subtraction.
 
@@ -54,7 +70,7 @@ if the placement ever puts a block under the DAC that changes the bound.
 **One figure survived the correction by cancelling.**
 `test_the_result_is_a_bound_on_the_digital_half` asserted 53.870 and passed
 right up to this rewrite, because `DIGITAL_HEIGHT` moved 70.00 -> 65.00 and
-the stale `_available()` moved 39.230 -> 44.230 in the same direction by the
+the stale `_available()` moved 39.230 -> 43.230 in the same direction by the
 same 5.000, so `DIGITAL_HEIGHT - (need - available)` was unchanged to the
 digit. A passing assertion on a difference of two wrong numbers is this
 repository's catalogued defect in its purest form: the test could not fail,
@@ -337,7 +353,7 @@ def test_the_band_is_bounded_by_the_array_and_by_nothing_else_beneath_it():
         f"the blocks beneath the DAC are now {sorted(beneath)}; the band's bound "
         "is a maximum over exactly these and has to be re-read"
     )
-    assert beneath["cap_array"] == pytest.approx(93.640, abs=0.01)
+    assert beneath["cap_array"] == pytest.approx(94.640, abs=0.01)
     assert beneath["phase_gen"] == pytest.approx(87.835, abs=0.01)
     assert beneath["input_switches"] == pytest.approx(62.940, abs=0.01)
 
@@ -346,21 +362,21 @@ def test_the_band_is_bounded_by_the_array_and_by_nothing_else_beneath_it():
         f"{tallest} is now the tallest block beneath the DAC, so the band's bound "
         "has moved off the array -- every figure in this file is measured from it"
     )
-    # The phase generator is 5.805 um clear of the bound (93.640 - 87.835), so
+    # The phase generator is 6.805 um clear of the bound (94.640 - 87.835), so
     # it costs the DAC no height at all. Subtracting its 22.890 um was the
     # whole of the superseded band's error.
-    assert beneath["cap_array"] - beneath["phase_gen"] == pytest.approx(5.805, abs=0.01)
+    assert beneath["cap_array"] - beneath["phase_gen"] == pytest.approx(6.805, abs=0.01)
 
-    # 160.760 - 93.640 = 67.120
+    # 160.760 - 94.640 = 66.120
     width, height = template.analog_strip()
-    assert _band() == pytest.approx((width, 67.120), abs=0.01)
+    assert _band() == pytest.approx((width, 66.120), abs=0.01)
     assert height - beneath["cap_array"] == pytest.approx(_available(), abs=1e-9)
 
     # The control: the superseded rule really does give a different answer, so
     # a reader can see which of the two any figure below belongs to.
-    # 160.760 - 93.640 - 22.890 = 44.230
+    # 160.760 - 94.640 - 22.890 = 43.230
     assert height - beneath["cap_array"] - SUPERSEDED_PHASE_GEN[1] == pytest.approx(
-        44.230, abs=0.01
+        43.230, abs=0.01
     )
 
 
@@ -382,7 +398,18 @@ def test_the_array_and_the_input_switches_share_the_strips_bottom_line():
 
     ax0, ay0, ax1, ay1 = _box("cap_array")
     sx0, sy0, sx1, _sy1 = _box("input_switches")
-    assert (ay0, sy0) == (0.0, 0.0), "the two no longer share the strip's bottom line"
+    # THE ARRAY IS 1.0 UM OFF THE LINE AND THE INPUT SWITCHES ARE ON IT.
+    #
+    # It was lifted to open the analog pads: `ua[0..2]` are met4 at the die's
+    # bottom edge and all three sat inside the array, so the chip had no way
+    # to reach its own analog input. Three met4 wires at minimum rules need
+    # 1.500 um of plate-free band and the array left 0.940.
+    #
+    # What the step's argument needs is that the two are SIDE BY SIDE rather
+    # than stacked, which is the x-disjointness below; which of them touches
+    # the line was never load-bearing, and asserting it as a pair is what
+    # tied this test to a coordinate the floorplan was free to move.
+    assert (ay0, sy0) == (1.0, 0.0), "the lift is no longer what this file records"
     assert sx0 > ax1, "the two overlap in x, so they are no longer side by side"
     # 199.385 - 199.170 = 0.215, the measured abutment `floorplan` records.
     assert sx0 - ax1 == pytest.approx(0.215, abs=0.001)
@@ -434,7 +461,7 @@ def test_no_dac_row_fits_beside_the_array_which_is_why_the_dac_is_above_it():
     assert NARROWEST_DAC_ROW + phase_gen[0] == pytest.approx(368.580, abs=0.01)
     assert NARROWEST_DAC_ROW + phase_gen[0] > width
 
-    # And the placement does what the steps force: 94.020 >= 93.640.
+    # And the placement does what the steps force: 95.020 >= 94.640.
     _ax0, _ay0, _ax1, array_top = _box("cap_array")
     _dx0, dac_bottom, _dx1, _dy1 = _box("dac_switches")
     assert dac_bottom >= array_top
@@ -448,7 +475,7 @@ def test_the_band_closes_at_eight_rows_so_no_lever_is_needed():
     heights = _standalone_heights()
     assert set(DROPPED) <= set(heights)
     available = _available()
-    assert available == pytest.approx(67.120, abs=0.01)
+    assert available == pytest.approx(66.120, abs=0.01)
 
     def best(rows, share=()):
         return min(_cost(heights, o, share) for o in itertools.permutations(rows))
@@ -463,13 +490,13 @@ def test_the_band_closes_at_eight_rows_so_no_lever_is_needed():
     assert eight == pytest.approx(63.260, abs=0.05)
     assert six == pytest.approx(42.720, abs=0.05)
 
-    # 67.120 - 63.260 = 3.860, and 67.120 - 42.720 = 24.400.
+    # 66.120 - 63.260 = 2.860, and 66.120 - 42.720 = 23.400.
     assert eight < available and six < available, (
         "the band no longer closes at eight rows, which is this file's result; "
         "say which block beneath the DAC grew"
     )
-    assert available - eight == pytest.approx(3.860, abs=0.05)
-    assert available - six == pytest.approx(24.400, abs=0.05)
+    assert available - eight == pytest.approx(2.860, abs=0.05)
+    assert available - six == pytest.approx(23.400, abs=0.05)
 
     # The lever is still large, which is a measured fact about row stacking
     # and not a claim about the floorplan: 63.260 - 42.720 = 20.540.
@@ -509,7 +536,7 @@ def test_the_stacking_cost_is_the_pfet_rows_and_ordering_is_worth_2_500_um():
     ordering costs 67.010 against a 67.120 um band, so ordering is **0.110
     um** away from being decisive. What provides the real margin is the
     shared pfet ring the block is actually drawn with, which lands it at
-    61.810 and 5.310 um clear.
+    61.810 and 4.310 um clear.
     """
     import itertools
 
@@ -534,7 +561,7 @@ def test_the_stacking_cost_is_the_pfet_rows_and_ordering_is_worth_2_500_um():
     # How close ordering comes to mattering, at the eight rows the placer
     # produces: sum of the eight standalone heights is 55.600, so the plain
     # stack runs 55.600 + 7.660 = 63.260 at best and 55.600 + 11.410 = 67.010
-    # at worst, against a 67.120 band.
+    # at worst, against a 66.120 band.
     eight = sorted(heights)
     bare = sum(heights[row] for row in eight)
     assert bare == pytest.approx(55.600, abs=0.01)
@@ -542,18 +569,29 @@ def test_the_stacking_cost_is_the_pfet_rows_and_ordering_is_worth_2_500_um():
     plain_worst = max(bare + gaps(o) for o in itertools.permutations(eight))
     assert plain_best == pytest.approx(63.260, abs=0.05)
     assert plain_worst == pytest.approx(67.010, abs=0.05)
-    assert plain_worst < available, (
-        f"the worst ordering now needs {plain_worst:.3f} um against a "
-        f"{available:.3f} um band, so ordering has become the difference "
-        "between fitting and not and this test has the wrong subject"
-    )
-    assert available - plain_worst == pytest.approx(0.110, abs=0.05)
+    # ORDERING IS NOW DECISIVE, AND IT WAS 0.110 UM FROM BEING SO BEFORE.
+    #
+    # The array's lift spent exactly that margin: the band went 67.120 ->
+    # 66.120 and the worst ordering needs 67.010, so an unshared eight-row
+    # stack in its worst order no longer fits where it previously fit by
+    # 0.110 um. The cost model is untouched -- 55.600 bare, 63.260 best,
+    # 67.010 worst are the same figures -- so what moved is the band and
+    # nothing about the rows.
+    #
+    # It is recorded rather than defended because 0.110 um was never a
+    # margin: it is finer than this file's own 0.05 tolerance twice over, on
+    # a MODEL of row stacking rather than on drawn geometry. The quantity
+    # that decides whether the block fits is the one below.
+    assert plain_worst > available
+    assert plain_worst - available == pytest.approx(0.890, abs=0.05)
 
-    # And what the block is drawn as is clear of the band by 5.310, which is
-    # the margin to quote rather than the 0.110 above.
+    # And what the block is drawn as is clear of the band by 4.310, which is
+    # the margin to quote rather than the shortfall above. The drawn block
+    # shares its pfet ring and is ordered, so the ordering the model's worst
+    # case describes is not one this block is built in.
     as_built = _cost(heights, [row for row in DRAWN_ORDER if row in heights], ("p",))
     assert as_built == pytest.approx(61.810, abs=0.05)
-    assert available - as_built == pytest.approx(5.310, abs=0.05)
+    assert available - as_built == pytest.approx(4.310, abs=0.05)
 
     # And that the expensive boundary really is the pfet rule, not implant.
     assert input_switch_guard.row_gap("p0") > input_switch_guard.row_gap("n0")
@@ -567,7 +605,7 @@ def test_the_result_is_headroom_for_the_digital_half_and_not_a_bound_on_it():
     This test asserted a bound of 53.870 um on `DIGITAL_HEIGHT` against a
     declared 70.00, and it passed right up to this rewrite **because two
     wrong numbers cancelled**: the split moved 70.00 -> 65.00 and the stale
-    `_available()` moved 39.230 -> 44.230, both by 5.000, and the bound is
+    `_available()` moved 39.230 -> 43.230, both by 5.000, and the bound is
     their difference. A test that cannot fail is the defect this repository
     catalogues above every other, and this is the cleanest instance of it in
     the tree -- the cancellation is exact to the digit, over a quantity
@@ -596,20 +634,24 @@ def test_the_result_is_headroom_for_the_digital_half_and_not_a_bound_on_it():
         "the result is a bound on the digital half again -- say which block grew"
     )
 
-    # 65.000 + (67.120 - 55.360) = 76.760, and the die checks it: a 76.760 um
-    # split leaves a 149.000 um strip, which is the array's 93.640 plus
-    # exactly the 55.360 the model asks.
+    # 65.000 + (66.120 - 55.360) = 75.760, and the die checks it: a 75.760 um
+    # split leaves a 150.000 um strip, which is the array's placed top of
+    # 94.640 plus exactly the 55.360 the model asks.
+    #
+    # The PLACED TOP and not the drawn height, for the reason the phase
+    # generator's clearance records: the lift put 1.0 um of die under the
+    # array, and that micrometre is part of what the split has to cover.
     headroom = template.DIGITAL_HEIGHT + (available - need)
-    assert headroom == pytest.approx(76.760, abs=0.05)
+    assert headroom == pytest.approx(75.760, abs=0.05)
     assert headroom > template.DIGITAL_HEIGHT
     _width, die_height = template.die_area()
-    assert die_height - headroom == pytest.approx(_drawn("cap_array")[1] + need, abs=0.05)
+    assert die_height - headroom == pytest.approx(_box("cap_array")[3] + need, abs=0.05)
 
     # The block as drawn is 59.835, so the split it actually permits is
-    # 65.000 + (67.120 - 59.835) = 72.285. That is the figure a floorplan
+    # 65.000 + (66.120 - 59.835) = 71.285. That is the figure a floorplan
     # decision answers to, because the model is not the block.
     drawn_headroom = template.DIGITAL_HEIGHT + (available - _drawn("dac_switches")[1])
-    assert drawn_headroom == pytest.approx(72.285, abs=0.05)
+    assert drawn_headroom == pytest.approx(71.285, abs=0.05)
     assert drawn_headroom < headroom, "the model has stopped bounding the drawn block"
 
     # The shared ring is worth 7.900 um of that headroom, which is the lever's
@@ -621,12 +663,12 @@ def test_the_result_is_headroom_for_the_digital_half_and_not_a_bound_on_it():
 
     # And the six-row configuration, which `test_six_rows_is_not_a_
     # configuration_the_placer_can_produce` measures does not exist, would
-    # reach 65.000 + (67.120 - 38.770) = 93.350.
+    # reach 65.000 + (66.120 - 38.770) = 92.350.
     six_need = min(_cost(heights, o, ("p",)) for o in itertools.permutations(six))
-    assert template.DIGITAL_HEIGHT + (available - six_need) == pytest.approx(93.350, abs=0.05)
+    assert template.DIGITAL_HEIGHT + (available - six_need) == pytest.approx(92.350, abs=0.05)
 
     # SUPERSEDED, the figure this test used to assert: 70.000 - (55.360 -
-    # 39.230) = 53.870, and 65.000 - (55.360 - 44.230) = 53.870 as well, which
+    # 39.230) = 53.870, and 65.000 - (55.360 - 43.230) = 53.870 as well, which
     # is the cancellation described above.
     superseded_band, _notch = _superseded_band_and_notch()
     assert SUPERSEDED_DIGITAL_HEIGHT - (need - superseded_band[1]) == pytest.approx(
@@ -651,25 +693,31 @@ def test_the_notch_holds_the_phase_generator_and_the_band_holds_the_dac():
     array = _drawn("cap_array")
     band = _band()
 
-    # The band: the strip's full width, 160.760 - 93.640 = 67.120 tall.
-    assert band == pytest.approx((width, 67.120), abs=0.01)
+    # The band: the strip's full width, 160.760 - 94.640 = 66.120 tall.
+    assert band == pytest.approx((width, 66.120), abs=0.01)
 
     # The notch: beside the array, above the input switches, below the DAC.
-    # 334.880 - 199.170 = 135.710 wide; 94.020 - 62.940 = 31.080 tall.
+    # 334.880 - 199.170 = 135.710 wide; 94.020 - 62.940 = 32.080 tall.
     _dx0, dac_bottom, _dx1, _dy1 = _box("dac_switches")
     _sx0, _sy0, _sx1, switch_top = _box("input_switches")
     notch = (width - array[0], dac_bottom - switch_top)
-    assert notch == pytest.approx((135.710, 31.080), abs=0.01)
-    assert notch[0] * notch[1] == pytest.approx(4217.9, abs=1.0)
+    assert notch == pytest.approx((135.710, 32.080), abs=0.01)
+    assert notch[0] * notch[1] == pytest.approx(4353.6, abs=1.0)
 
     # And the phase generator is inside it, which is the whole correction.
     px0, py0, px1, py1 = _box("phase_gen")
     assert px0 >= array[0] and px1 <= width
     assert py0 >= switch_top and py1 <= dac_bottom
-    # 199.845 - 199.170 = 0.675 clear of the array in x; 93.640 - 87.835 =
-    # 5.805 below the bound it was charged against.
+    # 199.845 - 199.170 = 0.675 clear of the array in x; 94.640 - 87.835 =
+    # 6.805 below the bound it was charged against.
+    #
+    # AGAINST THE ARRAY'S PLACED TOP, not its drawn height. They were the
+    # same number until the array was lifted 1.0 um off the die edge to open
+    # the analog pads, and the bound the DAC is charged is where the block
+    # ENDS -- so a test written against `_drawn(...)[1]` went on passing
+    # while measuring a height against a coordinate.
     assert px0 - array[0] == pytest.approx(0.675, abs=0.01)
-    assert array[1] - py1 == pytest.approx(5.805, abs=0.01)
+    assert _box("cap_array")[3] - py1 == pytest.approx(6.805, abs=0.01)
 
     # The notch is still unreachable by a whole DAC row, which is why no row
     # went there and why the band is the quantity this file measures.
@@ -688,7 +736,7 @@ def test_the_notch_holds_the_phase_generator_and_the_band_holds_the_dac():
 def test_the_band_closes_without_cutting_a_row_into_the_notch():
     """The row cut is not needed, and what it measured is kept as a counterfactual.
 
-    Against the real 67.120 um band every DAC row stacks in the band with
+    Against the real 66.120 um band every DAC row stacks in the band with
     room over -- 43.970 um at six rows and 65.760 at eight, descending-height
     order -- so nothing has to be exiled into the notch, and the notch is
     free for the phase generator that is in it.
@@ -724,7 +772,7 @@ def test_the_band_closes_without_cutting_a_row_into_the_notch():
         f"{band[1]:.3f} um band, so the notch is needed again"
     )
     # Every row fits one band width, so the eight-row stack is the one the
-    # placer produces and it closes too: 65.760 against 67.120.
+    # placer produces and it closes too: 65.760 against 66.120.
     every = {row: lengths[row] for row in sorted(heights)}
     assert max(every.values()) < band[0], "a row now wraps, which costs a whole band"
     assert height_of(every, band[0]) == pytest.approx(65.760, abs=0.05)
@@ -927,16 +975,16 @@ def test_what_is_optimistic_is_the_minimisation_and_the_block_fits_its_band():
     # The gap is the reordering's and not the sharing's: both figures share p.
     assert as_built - quoted == pytest.approx(6.450, abs=0.05)
 
-    # 67.120 - 59.835 = 7.285.
+    # 66.120 - 59.835 = 6.285.
     under = _available() - height
-    assert under == pytest.approx(7.285, abs=0.05), (
+    assert under == pytest.approx(6.285, abs=0.05), (
         f"the block as drawn is {under:.3f} um inside its band, and this is the figure to "
         "quote rather than either model figure"
     )
     assert under > 0.0, "the block no longer fits its band, which is a real change"
 
     # SUPERSEDED: 59.835 - 39.230 = 20.605, the figure this test asserted,
-    # and 59.835 - 44.230 = 15.605, what the same stale line gives at today's
+    # and 59.835 - 43.230 = 16.605, what the same stale line gives at today's
     # split. Neither is a property of the block.
     superseded_band, _notch = _superseded_band_and_notch()
     assert height - superseded_band[1] == pytest.approx(20.605, abs=0.05)
