@@ -33,6 +33,7 @@ sys.path[:0] = [str(ROOT / p) for p in ("tech", "reference", "model", "sim", "la
 import crossing_nets  # noqa: E402
 import floorplan  # noqa: E402
 import sky130  # noqa: E402
+import stripe_lanes  # noqa: E402
 import template  # noqa: E402
 
 # A 1 um wire on a 1 um grid is coarse: with the obstacle map grown by half
@@ -637,7 +638,51 @@ def rasterise(layout, nx, ny, own=None):
             maps.append(blocked)
         out.append(maps[0])
         via_out.append(maps[1])
+    _bar_the_supply_lane(out, via_out, nx, ny)
     return out, via_out
+
+
+#: The widest half-extent a route puts down on met4, measured rather than
+#: assumed: a via pad comes out 0.490 um across, so this is what keeps a
+#: track's own metal out of the lane where `WIRE / 2` would not.
+LANE_MARGIN = 0.245
+
+
+def _bar_the_supply_lane(out, via_out, nx, ny):
+    """Make the platform's met4 supply lane an obstacle, on every map.
+
+    The platform paints two met4 stripes through the strip at
+    `stripe_lanes.STRIPE_X`, and met4 drawn there merges with a stripe into
+    ONE LEGAL POLYGON -- a short to a supply that breaks no width or spacing
+    rule, so all five decks call it clean. `tests/test_stripe_lane.py`
+    exists for that reason, and this has to be an obstacle rather than
+    something checked afterwards: by the time a gate sees it the tile is
+    drawn.
+
+    Every route before this one missed the lane by luck. Nothing in this
+    file mentioned a stripe, and the first net ever sent to an analog pad
+    ran 90 um straight up the middle of it.
+
+    **It lives in `rasterise` because the search does not use the map the
+    caller holds.** Applied once to the grid `rasterise` returns at the top
+    of `main`, the ban measured as doing nothing at all: every net rebuilds
+    its own maps here with its own MiM waiver, so a ban written anywhere
+    else is overwritten before a single net is searched. The route came out
+    byte-identical, which is the tell -- a keep-out that changes no path is
+    a keep-out that was not consulted.
+
+    Only met4, because only met4 is painted. `stripe_lanes` cut the DAC's
+    met4 lanes and carried them underneath on met3 and below, and that
+    crossing stays open. Vias are barred too: a via3's met4 pad lands in the
+    lane however the wire approaches it.
+    """
+    lo = stripe_lanes.STRIPE_X[0] - LANE_MARGIN
+    hi = stripe_lanes.STRIPE_X[-1] + stripe_lanes.STRIPE_WIDTH + LANE_MARGIN
+    al = LAYER_INDEX["met4"]
+    for ax in range(max(0, int(math.floor(lo / STEP))), min(nx, int(math.ceil(hi / STEP)) + 1)):
+        for ay in range(ny):
+            out[al][ay * nx + ax] = 1
+            via_out[al][ay * nx + ax] = 1
 
 
 def search(
@@ -1015,6 +1060,7 @@ def main():
     dbu = layout.dbu
     nx, ny = int((W - EDGE) / STEP), int((H - EDGE) / STEP)
     blocked, via_blocked = rasterise(layout, nx, ny)
+
     for i, (_, _, _) in enumerate(LAYERS):
         free = nx * ny - sum(blocked[i])
         name = {v: k for k, v in LAYER_INDEX.items()}.get(i, f"layer{i}")
