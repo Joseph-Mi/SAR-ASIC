@@ -64,7 +64,16 @@ _COUNT = re.compile(r"^PINS\s+(\d+)\s*;", re.M)
 _PIN = re.compile(
     r"^\s*-\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?:\[(?P<bit>\d+)\])?\s+"
     r"\+\s+NET\s+\S+\s+\+\s+DIRECTION\s+(?P<direction>[A-Z]+)\s+\+\s+USE\s+(?P<use>[A-Z]+)"
+    # The rect after LAYER is REQUIRED, not optional. A pin is a point and a
+    # shape, and the shape is what a router may land on -- `ua[0]` is 0.9 x
+    # 1.0 um, which is a dozen cells of the tile router's grid, against none
+    # at all for a point. An optional group would have matched the point and
+    # silently returned a zero-size pin, which is the failure this file's
+    # count check exists to make impossible: if a DEF ever omits the rect,
+    # the pin stops matching and the count disagrees.
     r".*?\+\s+LAYER\s+(?P<layer>\S+)"
+    r"\s*\(\s*(?P<x0>-?\d+)\s+(?P<y0>-?\d+)\s*\)"
+    r"\s*\(\s*(?P<x1>-?\d+)\s+(?P<y1>-?\d+)\s*\)"
     r".*?\+\s+PLACED\s*\(\s*(?P<x>-?\d+)\s+(?P<y>-?\d+)\s*\)",
     re.M | re.S,
 )
@@ -88,6 +97,18 @@ class Pin:
     layer: str
     x: float
     y: float
+    #: The pin's own shape, as `(x0, y0, x1, y1)` RELATIVE to `(x, y)` --
+    #: which is how the DEF states it, and the frame it is useful in is the
+    #: one it was written in. Defaulted so a Pin can still be built by hand
+    #: in a test; every Pin a DEF produces carries the real rect, because
+    #: the pattern requires it.
+    box: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
+
+    @property
+    def extent(self) -> tuple[float, float, float, float]:
+        """The pin's shape in the DEF's own coordinates, absolute."""
+        x0, y0, x1, y1 = self.box
+        return (self.x + x0, self.y + y0, self.x + x1, self.y + y1)
 
     @property
     def declaration(self) -> str:
@@ -149,6 +170,12 @@ def _pins_of(text: str, where: str) -> list[Pin]:
             layer=m.group("layer"),
             x=int(m.group("x")) / per,
             y=int(m.group("y")) / per,
+            box=(
+                int(m.group("x0")) / per,
+                int(m.group("y0")) / per,
+                int(m.group("x1")) / per,
+                int(m.group("y1")) / per,
+            ),
         )
         for m in _PIN.finditer(body)
     ]
