@@ -556,3 +556,184 @@ The rule both answer to is this file's oldest: **a measurement has to be
 able to fail.** A gate that cannot fail on a missing input reports the
 instrument, and a gate that prints a number it does not grade is a
 description wearing a verdict's clothes.
+
+## The via pads were already centred, and three instruments said otherwise
+
+Asked to make the routes "a little nicer so the contacts have less
+resistance", because several views show a trace entering a via pad
+off-centre and a step where the pad is wider than the wire. Both are real on
+the screen. Neither is a defect, and establishing that took three wrong
+measurements in a row -- all of them mine, all of them the shape this file
+keeps recording.
+
+**What the layout actually is.** Measured per polygon, on the transverse
+axis only: **357 of 358** cut-in-its-own-pad measurements are centred to the
+database unit, and the single exception is one via2 in met2 at 0.0375 um.
+Every one of the 180 cuts is fully covered above and below, and every one
+carries at least 0.120 um of enclosure against a 0.040 to 0.065 rule, which
+is 1.8x of margin on the one quantity here that two different masks share.
+
+**The three instruments, worst first.**
+
+* **A bounding box across a thin band is not a width.** The first probe took
+  the band's bbox and so swept in every unrelated conductor it crossed,
+  reporting a met2 "pad" 2.355 um wide where the polygon holding the cut is
+  0.490. It produced "22 sites off-centre by 0.0475 um", a number with no
+  referent, and two passes were written against it.
+* **The span along a trunk is not an offset.** The second probe measured
+  both axes, so a cut sitting anywhere in a 3.245 um run reported 1.3775 um
+  of "offset". Only the axis ACROSS the wire means anything.
+* **A pass can be right about a quantity nobody is looking at.** The first
+  repair squared each pad about its CUT, reported ten repairs, and moved the
+  measured quantity not at all -- the pads it squared were already centred on
+  their cuts. Retargeted at the wire centreline it drew twelve and made
+  things WORSE, 357 of 358 centred down to 356, introducing a 0.0700 um
+  offset that was not there and a 0.1928 um2 trim that `fill_notches` had to
+  take back. Reverted.
+
+**What is genuinely off-centre is the 16 macro landings**, by up to 0.140 um
+-- which is `STEP`/2 exactly, so it is grid quantisation and nothing else.
+And it costs nothing, for a reason worth stating because it is not obvious
+from a picture: **a same-layer landing is one mask.** The route's met4 and
+the macro's pin stub are both GDS (71, 20), so they merge into a single
+polygon -- there is no contact, no contact resistance, and no misalignment
+possible between them. The merged cross-section is 0.300 um, the route's own
+wire, and it occurs BELOW the junction. Centring all sixteen is worth
+**0.45 ohm** at 0.056 ohm/sq, against nets of tens of ohms behind a 500 ohm
+pin: 0.05% of `dac_b[0]`'s trunk.
+
+**So the lever for resistance is wire width and not pad geometry.** 0.300 um
+is exactly `METAL3_WIDTH_MIN`; 0.36 would take 17% off every trunk, which is
+three hundred times what squaring every pad in the tile can buy. It is held
+at 0.300 until antenna is measured, because antenna ratios are a function of
+metal area and that gate does not exist yet.
+
+The general form, and it is the oldest rule here pointed at a new target: a
+cosmetic complaint is still a measurement problem, and "make it look right"
+needs a metric that can fail before it needs a pass that can draw.
+
+## A landing is ragged when its port is off the router's grid, and only then
+
+**The symptom** is visible before it is measurable, which is why it outlived
+every gate: at a block or macro landing the outline steps twice -- the route
+hanging off one side of the port stub, the stub off the other. Nothing in
+DRC, LVS, the connectivity extraction or `route-quality` has an opinion
+about it, because it is legal, connected metal.
+
+**The cause is two coordinate systems, and the question that found it was
+"why are most of them flush?"** The router lands on a `ROUTE_STEP` = 0.28 um
+grid; a block's port is wherever that block's generator put it, on no grid at
+all. So a route-to-route junction is flush BY CONSTRUCTION -- both sides came
+off the same grid -- and only a route-to-PORT junction can be ragged.
+Counted on the committed tile:
+
+```
+  port centre ON  the 0.28 grid    11 junctions   10 flush
+  port centre OFF the 0.28 grid   119 junctions    1 flush
+```
+
+The worst residual is 0.140 um, which is `ROUTE_STEP`/2 exactly -- the most a
+grid and a non-grid can disagree by. Nothing was wrong with the router.
+
+**What can and cannot be done about it without a re-route.** The riser cannot
+be MOVED: its position is the search's, and translating it drags the via cut
+out from under its enclosure. So the repair can only add, and what it adds is
+width -- the landing run grows until it spans the union of itself and its
+stub, which makes ONE edge a single straight line and leaves the other
+stepped by the same residual. Half the defect, no re-route. The other half is
+a router change: land the final segment on the port's axis rather than the
+nearest track.
+
+**What it measured**, on 62 widened runs, at met1-met4 `max`-corner sheet
+resistance:
+
+```
+  series resistance of the landing runs   53.294 -> 40.338 ohm   (24.3% less)
+  metal added                             15.688 um2
+  route-quality notches                   19 -> 16
+```
+
+All four gates re-pass. The 13 ohm is worth keeping in proportion: the whole
+`dac_b[0]` trunk is 52.8 ohm, and these are SAME-LAYER landings, so route and
+stub are one mask -- they merge into one polygon and there is no contact, no
+contact resistance and no misalignment between them. The extra metal buys
+cross-section on a short run. It is not a contact fix, and the lever for
+resistance is still wire width.
+
+**How much of it is flush, counted edge by edge -- and only where flushness
+is DEFINED.** A junction has a flush question only if the route and the port
+run the SAME direction, so they share a transverse axis and their edges could
+be collinear at all. Of 133 route-to-port junctions, 53 cross at a right
+angle and 24 cannot be probed or have no run clear of their own overlap,
+which leaves 56 gradeable and 112 edges (`build/rq2/census2.py`):
+
+```
+                                      stepped edges   both edges   median
+  before any widening                     108 / 112        52       0.070
+  after flush_landings                     52 / 112         5       0.100
+  after both conductors vote on axis       49 / 112         2       0.075
+```
+
+By mechanism, which is what says whether a lever exists at all:
+
+```
+                               before widening    now
+  port wider than the route           34            1
+  equal width, merely offset          16            0
+  route wider than its port            6           46
+```
+
+**The first version of this table was wrong, and the way it was wrong is the
+fourth instance of this file's oldest trap.** It graded all 133 junctions,
+perpendicular ones included, and so reported the two largest "defects" on the
+tile at 0.555 and 0.475 um -- both of them a bar correctly overhanging the
+riser it lands on. The rule had already been written here once: the
+transverse axis is the one the ROUTE is narrow on. What it missed is that
+**BOTH conductors get a vote**. Where they disagree the junction is a right
+angle, there is no shared axis, and the port's extent along the route's
+narrow axis is an end overhang rather than a width.
+
+That was not only in the probe. `flush_landings` chose its axis the same way,
+so it had WIDENED six landings to match a bar's overhang, and the only thing
+holding back the rest was `FLUSH_MAX` -- a bound aimed at grid offsets, which
+was catching right angles by accident. Checking the axis directly removed
+1.29 um2 of metal the repair had no reason to add, and freed the bound to be
+the one DD-20 asks for.
+
+**What is left is a width difference between two cells, and no router change
+reaches it.** All 46 remaining stepped junctions are the route being wider
+than its port: a landing pad meeting a narrower pin stub, worst 0.425 um
+where a 0.745 um landing meets a 0.320 um stub in `glue`. Adding metal cannot
+close it, because the route is already the larger shape.
+
+**Two router changes were written for it and both measured flat**, which is
+worth more than either would have been. The port bridge spans the union of
+the port-centred wire and the track-centred one, and so does the corridor bar
+from the port to the first grid cell; both were redrawn on the port's own
+axis with the residual pushed to a route-to-route jog. The census moved 52 ->
+53. The landing actually carrying the step is a **via pad centred on the
+track** -- 0.490 um wide at 282.555..283.045 against a 0.300 um stub at
+282.750..283.050 -- which neither path draws, and which centring would not
+make flush either, since a 0.490 pad on a 0.300 stub steps whatever you do.
+Both were reverted. **Confirming a mechanism is not confirming it is the
+mechanism running**: the arithmetic reproduced the measured 0.400 um exactly
+and was still the wrong emitter, because two code paths had the same shape.
+
+The lever that would reach it is widening the blocks' pin stubs, which is a
+change to block generators rather than to the router, and is its own piece of
+work.
+
+**Three probes failed before one worked, all the same way.** Each reported a
+property of the instrument as a property of the layout:
+
+| probe | what it reported | why |
+|---|---|---|
+| bounding box of a thin band | a met2 pad "2.355 um wide" | the box swept in every conductor the band crossed; the polygon holding the cut is 0.490 |
+| span chosen by the junction's aspect | a riser's 2.6 um of LENGTH as its width | the transverse axis is the one the ROUTE is narrow on, not the one the overlap is narrow on |
+| width read at the junction centre | "0 landing runs widened", after 63 were | inside the overlap the port supplies the metal, so no repair can show there -- it has to be sampled OUTSIDE |
+
+The third is the sharpest, because it ran AFTER the fix worked and said the
+fix had done nothing. A measurement taken where the quantity cannot vary
+reports zero and looks like a result. `_run` refuses when its extent
+saturates the probe window, for the first of these; the other two are a
+comment at the axis choice and at the sample point.

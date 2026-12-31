@@ -1007,8 +1007,22 @@ route-draw:
 ## 	It names no net count here on purpose: the last one in this file said
 ## 	15 of 16 for a run that had become 47 of 47, and a number in prose
 ## 	cannot be checked by anything.
+##
+## 	THEN REPAIRS, and that second step is not optional. The router lands
+## 	on its own grid while a block's port metal is wherever the block put
+## 	it, so their union leaves notches and the odd route cut beside a
+## 	block's own. `route-repair` is the pass for exactly those classes, it
+## 	bounds each fill by the feature and collision-checks it per DD-20, it
+## 	reports what it drew, and it is idempotent -- run twice it draws
+## 	nothing. It used to write to a side path no gate reads, so a clean
+## 	`tile-signoff` depended on the router happening not to need it. One
+## 	re-route ended that: 22 KLayout violations and a Magic abut error,
+## 	every one of them this pass's own defect class, every one cleared.
 route-two-layer:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/route-two-layer.py
+	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/route-repair.py \
+		$(BUILD_DIR)/tile/sar_tile_routed.gds $(BUILD_DIR)/tile/sar_tile_routed.repaired.gds
+	@mv $(BUILD_DIR)/tile/sar_tile_routed.repaired.gds $(BUILD_DIR)/tile/sar_tile_routed.gds
 
 ## route-quality: how well the routing is drawn -- cuts, notches, grid
 ## 	Whether each via cut is covered above and below, whether any pair of

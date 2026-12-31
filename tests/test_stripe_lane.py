@@ -104,14 +104,30 @@ TARGET = {
     "phase_gen": "phase-gen-layout",
     "strongarm": "comparator-layout",
     "dac_switches": "dac-switch-layout",
+    "top_switch": "top-switch-layout",
+    "glue": "glue-layout",
 }
 
+#: Keyed by GDS STEM, because that is what `build/layout/` is named by and
+#: it is not always the ledger's key for the block -- `comparator` is drawn
+#: as `strongarm.gds`. Checked against the ledger by the test below.
+#:
+#: Every one of these was wrong, and two blocks were missing outright. The
+#: copy said `phase_gen` at (199.550, 63.155) against the ledger's (199.845,
+#: 64.315), and `strongarm` at (302.880, 63.155) against (281.945, 94.020)
+#: -- some 37 um away -- while `top_switch` and `glue` were not listed at
+#: all, so the lane was never checked against them. The verdict was right
+#: anyway: measured at the live placement, no block has met4 in the lane.
+#: Right for a tile that does not exist is the failure mode here, not a
+#: near miss.
 PLACE = {
     "cap_array": (0.0, 0.0),
     "input_switches": (199.385, 0.0),
-    "phase_gen": (199.550, 63.155),
-    "strongarm": (302.880, 63.155),
+    "phase_gen": (199.845, 64.315),
     "dac_switches": (0.0, 94.020),
+    "strongarm": (281.945, 94.020),
+    "top_switch": (308.095, 94.020),
+    "glue": (281.945, 134.070),
 }
 
 
@@ -200,6 +216,114 @@ def test_no_blocks_met4_reaches_into_the_lane(name):
         f"{name} puts {hit.count()} met4 shapes in the lane; a stripe there "
         f"would merge with them into one polygon and no DRC deck would say so"
     )
+
+
+def test_the_placement_this_file_checks_against_is_the_ledgers():
+    """The literal above is deliberate; going stale was not.
+
+    `PLACE` is written out rather than imported because a test that reads
+    the value it is checking cannot fail, and the placement moving is
+    exactly what should break this file. That reasoning is sound and it
+    left no way to notice the copy drifting, which it had: this file still
+    carried `phase_gen` at x 199.550, `strongarm` at 302.880 and
+    `dac_switches` at y 94.020, from before the strip was re-placed, and
+    the live ledger says 199.385, 302.760 and 93.855.
+
+    Nothing failed, because the gate above asks whether a block's met4
+    reaches into x 191.000..197.940 and none of those blocks is within
+    0.165 um of deciding that. So the lane verdict was right and it was
+    taken against a tile that does not exist -- which is this project's
+    own recurring shape, a figure correct for the thing it came from and
+    read into something else.
+
+    So the copy stays and this holds it to the ledger. The principle is
+    kept: move a block and this test fails, which is the prompt to update
+    the literal deliberately rather than the gate silently following the
+    design it is supposed to be grading.
+    """
+    import floorplan
+
+    # Through `gds_stem`, because this file keys by the name on disk and the
+    # ledger keys by the block. Comparing the two directly reports
+    # `strongarm` as absent from a ledger that places it under `comparator`.
+    ledger = {
+        floorplan.gds_stem(block): floorplan.PLACEMENT[block.name][:2]
+        for block in floorplan.drawn()
+    }
+    missing = sorted(set(ledger) - set(PLACE))
+    assert not missing, (
+        f"the ledger draws {missing}, which this file does not check against "
+        f"the lane at all -- a block with no entry is a block no stripe is "
+        f"protected from"
+    )
+    drift = {
+        name: (here, ledger.get(name)) for name, here in PLACE.items() if ledger.get(name) != here
+    }
+    assert not drift, (
+        "this file's PLACE no longer matches `floorplan.PLACEMENT`: "
+        + "; ".join(f"{n} here {h} ledger {w}" for n, (h, w) in sorted(drift.items()))
+        + ". Update the literal on purpose -- do not import it."
+    )
+
+
+#: The routes are a seventh occupant of the lane and were not checked.
+#:
+#: `test_no_blocks_met4_reaches_into_the_lane` parametrises over `PLACE`,
+#: which mirrors `scripts/tile-draft.py` and holds the six DRAWN BLOCKS.
+#: `inter_block_routes` is not in it and cannot be -- it has no
+#: `build/layout/` GDS and no placement, being drawn at the tile's own
+#: origin -- so the one occupant that a routing change actually moves was
+#: the one occupant nothing watched. The lane is clear of route met4 today,
+#: measured; it was clear and ungated, which is a different thing.
+TILE = ROOT / "build" / "tile" / "sar_tile_routed.gds"
+ROUTE_CELL = "inter_block_routes"
+
+
+def _route_met4():
+    if not TILE.exists():
+        pytest.skip(f"{TILE.name} is not built; run `make route-two-layer`")
+    klayout_db = _db()
+    layout = klayout_db.Layout()
+    layout.read(str(TILE))
+    cell = layout.cell(ROUTE_CELL)
+    if cell is None:
+        pytest.fail(f"{TILE.name} has no {ROUTE_CELL} cell to check")
+    region = klayout_db.Region(cell.begin_shapes_rec(layout.layer(*sky130.METAL4_GDS)))
+    return region.merged(), layout.dbu
+
+
+def test_the_routes_keep_out_of_the_lane():
+    """The occupant a routing change moves, which is the point of a gate."""
+    region, dbu = _route_met4()
+    assert not region.is_empty(), (
+        "the route cell has no met4 at all, so this check is vacuous -- the "
+        "same trap ROUTES_ON_MET4 exists for one level up"
+    )
+    hit = region & window(LANE[0], LANE[1], dbu)
+    assert hit.is_empty(), (
+        f"the routes put {hit.count()} met4 shape(s) in the supply lane at "
+        f"{[str(p.bbox().to_dtype(dbu)) for p in hit.each()][:4]}; a stripe "
+        f"there would merge with them into one polygon and no deck would say so"
+    )
+
+
+def test_the_route_lane_check_can_see_an_obstruction():
+    """The control for the test above, and it is not optional.
+
+    An empty intersection is what "the routes are clear" and "the probe is
+    looking at nothing" both return, and this file already records being
+    fooled that way once when a block was read mid-regeneration. Slide the
+    window onto x where the routes certainly have met4 and the same check
+    must fire.
+    """
+    region, dbu = _route_met4()
+    span = LANE[1] - LANE[0]
+    found = [
+        x0
+        for x0 in range(0, 330, 2)
+        if not (region & window(float(x0), float(x0) + span, dbu)).is_empty()
+    ]
+    assert found, "the probe found route met4 nowhere across the whole strip"
 
 
 def test_the_check_can_see_an_obstruction():

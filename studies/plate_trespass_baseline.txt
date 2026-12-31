@@ -38,25 +38,55 @@
 # 0.085 um sliver at a plate EDGE is mostly fringing.
 #
 # block       layer  area_um2  coupling_aF  net        why it is accepted
-  strongarm   met4      1.178        214.1  force_en   static DFT mode enable
+# (no accepted trespass: the one this file was created for is fixed, below)
 #
-# WHAT THAT ROW IS. `force_en`'s met4 run is 0.300 um wide at x
-# 289.650..289.950 and the plate column begins at 289.865, so it overshoots
-# the 0.840 um gap between plate columns (x 289.025..289.865) by 0.085 um.
-# It is one shift of 0.140 um from being wholly inside that gap.
+# WHAT THIS FILE RECORDED, AND WHY IT IS NOW EMPTY OF ROWS.
 #
-# WHY IT IS TOLERABLE AND NOT INVISIBLE. `force_en` is a mode pin: a register
-# writes it and it does not move again, so what it couples onto xp/xn is a
-# fixed offset while the mode is on and not a disturbance on any decision --
-# and DD-13 exempts the DFT modes from accuracy claims outright. The two
-# pieces are 0.589 um2 each over one plate of each side, so to the extent it
-# is anything it is common mode. Against a 200 fF node, 107 aF a side is
-# 0.05%.
+# It held exactly one: 1.178 um2 of `force_en` on met4 over the comparator's
+# filter capacitors, 214.1 aF, accepted because `force_en` is a static DFT
+# mode enable. That trespass is GONE, and this file keeping the row would be
+# the stale-baseline failure it was written to catch -- so the row is gone
+# with it and this note is what is left.
 #
-# WHY IT IS NOT FIXED HERE. The cause is in the router: its only plate
-# keep-out is `capm.11`'s, which is a met3 SPACING rule, so met4 -- the layer
-# the coupling rule exists for -- was never barred. `scripts/route-two-layer.py`
-# bars it now, but acting on that means re-routing, and the artifact this
-# replaces passed DRC AND LVS together, which DD-20 says is the thing a
-# candidate is compared against. So the keep-out lands here and the re-route
-# is its own change, graded as a pair.
+# WHAT FIXED IT. The router's plate keep-out was one region clipped to the
+# array's footprint, and two blocks carry `capm`: `cap_array` with 1173
+# plates over 4692.000 um2 and `strongarm` with DD-19's five over 240.125
+# um2. The clip kept only the first, so met4 over the comparator was barred
+# by nothing at all. `scripts/route-two-layer.py` now rasterises the plates
+# PER BLOCK and bars a net from a block's plates unless it terminates there,
+# which is the predicate this file's exemption already used and which
+# `route-quality` already applied -- the router simply could not express it
+# against a single clipped region.
+#
+# Measured, before against after, on the same grader: `force_en`'s met4 run
+# moved from x 289.650..289.950 to 289.275..289.650, which puts it wholly
+# inside the 0.840 um gap between plate columns (x 289.025..289.865) that it
+# used to overshoot by 0.085. The whole change is 34.26 um2 of XOR over the
+# tile, 33.05 of it that one riser.
+#
+# WHAT IT COST, which is the part worth keeping. The re-route is global even
+# where the fix is local: the router rips up and re-routes every net, so a
+# handful of other nets landed a grid step over and the direct output carried
+# 22 KLayout violations and a Magic abut error against a predecessor that had
+# none. They are all the known class -- route metal and port metal meeting
+# with unaligned edges, and a route cut dropped beside a block's own -- and
+# `scripts/route-repair.py` clears every one of them, after which all five
+# decks are clean and this grader reads 19 notches in the route cell and 0
+# surviving the merge, which is what the predecessor read.
+#
+# That the predecessor was clean WITHOUT that pass was luck, not design, and
+# finding this is what showed the pass was never wired into the flow: it
+# wrote to a side path no gate reads while `tile-signoff` graded the router's
+# raw output. `make route-two-layer` runs it now.
+#
+# WHY cap_array's 0.909 um2 IS NOT A ROW. It is `top`, `b9` and `vss`, every
+# one of which terminates there, so the grader reports it exempt and never
+# consults this file for it. The top plate has to leave the array and it
+# leaves on met4 over its own plates; coupling from a net onto itself is not
+# coupling, and M3 Step 1 proved a top-plate parasitic to a fixed potential
+# moves no threshold.
+#
+# THE GATE STILL BITES WITH NO ROWS IN IT. `route-quality` fails on any
+# foreign net over any block's plates that is not recorded here, so an empty
+# file is the strictest this check has ever been rather than a disabled one.
+# What it can no longer catch is a row going stale, because there is none.
