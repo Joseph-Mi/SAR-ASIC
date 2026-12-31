@@ -330,10 +330,23 @@ def _trim(layout, spec, box, whole, smin, cx, cy, wmin):
 
 #: How far a landing run may be widened to reach its port's far edge.
 #:
-#: The worst residual measured is 0.140 um = `ROUTE_STEP`/2 exactly, which
-#: is the most a grid and a non-grid can disagree by. 0.20 covers it and
-#: still refuses anything that is not a grid artefact.
-FLUSH_MAX = float(os.environ.get("REPAIR_FLUSH", "0.20"))
+#: It was 0.20, on the argument that the worst grid residual is 0.140 um =
+#: `ROUTE_STEP`/2 exactly, so 0.20 covers a grid artefact and refuses
+#: anything else. That reasoning describes an OFFSET, and a landing can be
+#: ragged for a second reason the argument never considered: a port
+#: genuinely WIDER than the wire, where what has to be closed is a width
+#: difference and not a misalignment. Six landings were refused for that --
+#: including the two worst real ones on the tile -- while the quantity that
+#: actually needed bounding, a port crossing the route at a right angle,
+#: was being caught only as a side effect of the same number.
+#:
+#: The right-angle case has its own check now (see `flush_landings`), so
+#: this is relaxed to the bound DD-20 actually asks for: the FEATURE. The
+#: fill never goes past the port, `FLUSH_PORT_MAX` says the port is a stub
+#: and not a plane, and this is the per-side backstop at the same value --
+#: so the port alone decides, and no second, tighter number quietly
+#: overrides it.
+FLUSH_MAX = float(os.environ.get("REPAIR_FLUSH", "0.60"))
 
 #: A port wider than the wire by more than this is a PLANE, not a stub.
 #: Landing part-way onto a bus is correct, and widening a 0.300 um wire to
@@ -426,7 +439,7 @@ def flush_landings(layout):
     route_cell = layout.cell(ROUTE_CELL)
     if route_cell is None:
         sys.exit(f"no {ROUTE_CELL} cell -- this is not a routed tile")
-    drawn = refused = plane = big = flush = 0
+    drawn = refused = plane = big = flush = skew = 0
     added = 0.0
     for _lname, (spec, wmin, smin) in METAL.items():
         route, other = db.Region(), db.Region()
@@ -440,16 +453,29 @@ def flush_landings(layout):
         for piece in (route & other).merged().each():
             jb = piece.bbox()
             cx, cy = (jb.left + jb.right) // 2, (jb.bottom + jb.top) // 2
-            best = None
-            for horizontal in (True, False):
-                rs = _run(route, cx, cy, horizontal, FLUSH_REACH)
-                ps = _run(other, cx, cy, horizontal, FLUSH_REACH)
-                if rs is None or ps is None:
-                    continue
-                if best is None or (rs[1] - rs[0]) < (best[1][1] - best[1][0]):
-                    best = (horizontal, rs, ps)
-            if best is None:
+            rx = _run(route, cx, cy, True, FLUSH_REACH)
+            ry = _run(route, cx, cy, False, FLUSH_REACH)
+            qx = _run(other, cx, cy, True, FLUSH_REACH)
+            qy = _run(other, cx, cy, False, FLUSH_REACH)
+            if rx is None or ry is None or qx is None or qy is None:
                 continue
+            # BOTH CONDUCTORS GET A VOTE ON THE AXIS, and the first version
+            # of this pass only let the route vote. Each conductor's
+            # transverse axis is the one IT is narrow on; when they disagree
+            # the two cross at a right angle -- a riser meeting a bar -- and
+            # there is no shared axis for an edge to be collinear ON. The
+            # port's extent along the route's narrow axis is then the bar's
+            # END OVERHANG, which is deliberate layout, and a pass that reads
+            # it as a width reports the largest "defects" on the tile: 0.555
+            # and 0.475 um, both of them a bar correctly overhanging a riser.
+            # Only `FLUSH_MAX` kept those from being chased, and it was doing
+            # it by accident -- which is why it can be relaxed to the port
+            # bound now and could not be before.
+            horizontal = (rx[1] - rx[0]) < (ry[1] - ry[0])
+            if horizontal != ((qx[1] - qx[0]) < (qy[1] - qy[0])):
+                skew += 1
+                continue
+            best = (horizontal, *((rx, qx) if horizontal else (ry, qy)))
             # The TRANSVERSE axis is the one the route is NARROW on. Picking
             # it by the junction's own aspect instead reported a riser's
             # 2.6 um of length as its width and sorted the whole table by a
@@ -497,9 +523,10 @@ def flush_landings(layout):
             drawn += 1
     print(
         f"  flush landings: {drawn} widened ({added:.3f} um2), {refused} refused, "
-        f"{flush} already flush, {plane} onto a plane, {big} past {FLUSH_MAX} um"
+        f"{flush} already flush, {plane} onto a plane, {skew} crossing at a right "
+        f"angle, {big} past {FLUSH_MAX} um"
     )
-    return drawn, refused, flush, plane, big
+    return drawn, refused, flush, plane, big, skew
 
 
 def fill_notches(layout):
