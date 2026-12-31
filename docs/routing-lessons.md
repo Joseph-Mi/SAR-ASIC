@@ -611,3 +611,66 @@ metal area and that gate does not exist yet.
 The general form, and it is the oldest rule here pointed at a new target: a
 cosmetic complaint is still a measurement problem, and "make it look right"
 needs a metric that can fail before it needs a pass that can draw.
+
+## A landing is ragged when its port is off the router's grid, and only then
+
+**The symptom** is visible before it is measurable, which is why it outlived
+every gate: at a block or macro landing the outline steps twice -- the route
+hanging off one side of the port stub, the stub off the other. Nothing in
+DRC, LVS, the connectivity extraction or `route-quality` has an opinion
+about it, because it is legal, connected metal.
+
+**The cause is two coordinate systems, and the question that found it was
+"why are most of them flush?"** The router lands on a `ROUTE_STEP` = 0.28 um
+grid; a block's port is wherever that block's generator put it, on no grid at
+all. So a route-to-route junction is flush BY CONSTRUCTION -- both sides came
+off the same grid -- and only a route-to-PORT junction can be ragged.
+Counted on the committed tile:
+
+```
+  port centre ON  the 0.28 grid    11 junctions   10 flush
+  port centre OFF the 0.28 grid   119 junctions    1 flush
+```
+
+The worst residual is 0.140 um, which is `ROUTE_STEP`/2 exactly -- the most a
+grid and a non-grid can disagree by. Nothing was wrong with the router.
+
+**What can and cannot be done about it without a re-route.** The riser cannot
+be MOVED: its position is the search's, and translating it drags the via cut
+out from under its enclosure. So the repair can only add, and what it adds is
+width -- the landing run grows until it spans the union of itself and its
+stub, which makes ONE edge a single straight line and leaves the other
+stepped by the same residual. Half the defect, no re-route. The other half is
+a router change: land the final segment on the port's axis rather than the
+nearest track.
+
+**What it measured**, on 62 widened runs, at met1-met4 `max`-corner sheet
+resistance:
+
+```
+  series resistance of the landing runs   53.294 -> 40.338 ohm   (24.3% less)
+  metal added                             15.688 um2
+  route-quality notches                   19 -> 16
+```
+
+All four gates re-pass. The 13 ohm is worth keeping in proportion: the whole
+`dac_b[0]` trunk is 52.8 ohm, and these are SAME-LAYER landings, so route and
+stub are one mask -- they merge into one polygon and there is no contact, no
+contact resistance and no misalignment between them. The extra metal buys
+cross-section on a short run. It is not a contact fix, and the lever for
+resistance is still wire width.
+
+**Three probes failed before one worked, all the same way.** Each reported a
+property of the instrument as a property of the layout:
+
+| probe | what it reported | why |
+|---|---|---|
+| bounding box of a thin band | a met2 pad "2.355 um wide" | the box swept in every conductor the band crossed; the polygon holding the cut is 0.490 |
+| span chosen by the junction's aspect | a riser's 2.6 um of LENGTH as its width | the transverse axis is the one the ROUTE is narrow on, not the one the overlap is narrow on |
+| width read at the junction centre | "0 landing runs widened", after 63 were | inside the overlap the port supplies the metal, so no repair can show there -- it has to be sampled OUTSIDE |
+
+The third is the sharpest, because it ran AFTER the fix worked and said the
+fix had done nothing. A measurement taken where the quantity cannot vary
+reports zero and looks like a result. `_run` refuses when its extent
+saturates the probe window, for the first of these; the other two are a
+comment at the axis choice and at the sample point.

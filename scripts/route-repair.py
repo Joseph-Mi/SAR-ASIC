@@ -328,6 +328,182 @@ def _trim(layout, spec, box, whole, smin, cx, cy, wmin):
     return True
 
 
+#: How far a landing run may be widened to reach its port's far edge.
+#:
+#: The worst residual measured is 0.140 um = `ROUTE_STEP`/2 exactly, which
+#: is the most a grid and a non-grid can disagree by. 0.20 covers it and
+#: still refuses anything that is not a grid artefact.
+FLUSH_MAX = float(os.environ.get("REPAIR_FLUSH", "0.20"))
+
+#: A port wider than the wire by more than this is a PLANE, not a stub.
+#: Landing part-way onto a bus is correct, and widening a 0.300 um wire to
+#: the 6.1 um bus beneath it is not a repair. Measured: of 130 junctions,
+#: 40 land on something this wide.
+FLUSH_PORT_MAX = float(os.environ.get("REPAIR_FLUSH_PORT", "0.60"))
+
+#: How far along a landing run the widening may travel. The run is bounded
+#: by its own straight extent first; this is the backstop that keeps a
+#: probe which failed to find an end from widening a trunk end to end --
+#: DD-20's three bad repairs were each a fill run to the far end of a
+#: shape tens of micrometres long.
+FLUSH_REACH = float(os.environ.get("REPAIR_FLUSH_REACH", "4.0"))
+
+
+def _run(region, x, y, horizontal, reach):
+    """The contiguous extent of `region` through a point, along one axis.
+
+    A band one grid step thick, so what comes back is the LOCAL extent and
+    not the bounding box of whatever the shape is attached to. That
+    distinction is the whole reliability of this pass: three earlier probes
+    reported a trunk's LENGTH as a pad's WIDTH, once as "a met2 pad 2.355 um
+    wide" where the polygon holding the cut is 0.490, and acted on it.
+
+    Returns None when the extent saturates the window, because a figure
+    equal to the probe is the probe's and not the layout's.
+    """
+    r = int(reach * DBU)
+    half = max(GRID // 2, 1)
+    box = (
+        db.Box(x - r, y - half, x + r, y + half)
+        if horizontal
+        else db.Box(x - half, y - r, x + half, y + r)
+    )
+    hit = (region & db.Region(box)).merged()
+    if hit.is_empty():
+        return None
+    for poly in hit.each():
+        bb = poly.bbox()
+        if bb.left <= x <= bb.right and bb.bottom <= y <= bb.top:
+            lo, hi = (bb.left, bb.right) if horizontal else (bb.bottom, bb.top)
+            return None if (hi - lo) >= 2 * r - GRID else (lo, hi)
+    return None
+
+
+def flush_landings(layout):
+    """Widen a landing run until its edge is collinear with its port's.
+
+    THE DEFECT IS VISIBLE BEFORE IT IS MEASURABLE, which is why it survived
+    every gate. The router lands on a `ROUTE_STEP` = 0.28 um grid; a block's
+    port is wherever that block's generator put it, on no grid at all. So a
+    riser meets its stub up to half a step off centre and the junction's
+    outline steps twice -- the route hanging off one side, the stub off the
+    other. Measured at one macro landing: riser x 9.650..9.950, stub x
+    9.510..9.810. Two wires of identical 0.300 um width, 0.140 um apart.
+
+    WHY MOST JUNCTIONS ARE ALREADY FLUSH, which is the question that found
+    this: route-to-route junctions are flush BY CONSTRUCTION, because both
+    sides came off the same grid. Only route-to-port junctions can be
+    ragged, and they are ragged exactly when the port's centre is not a
+    multiple of the step. Counted on the committed tile: of the 11
+    junctions whose port centre is on the grid, 10 are flush; of the 119
+    whose port centre is not, 1 is. Nothing is wrong with the router. Two
+    coordinate systems meet here and only one of them is its.
+
+    WHAT THIS PASS CAN AND CANNOT DO, stated because the difference is the
+    whole reason it is shaped this way. It CANNOT centre the riser on the
+    stub: that is a translation, the riser's position is the search's, and
+    moving it would drag the via cut out from under its enclosure. It can
+    only ADD, so it widens the run until it spans the union of the two --
+    which makes ONE edge a single straight line instead of two steps, and
+    leaves the other edge stepped by the same residual as before. Half the
+    defect, for no re-route. The other half is a router change: land the
+    final segment on the port's axis rather than the nearest track.
+
+    It is bounded three ways, which is DD-20's rule and the reason that
+    rule exists: by the PORT (the union, never further), by `FLUSH_MAX` (a
+    landing off by more than a grid artefact is refused, not chased), and
+    by the run's own straight extent with `FLUSH_REACH` as a backstop. The
+    three unbounded repairs that preceded that rule each ran a fill to the
+    far end of a trunk -- 52, 47 and 182 um -- and one of them was a bar
+    across ten bit lines that read as DRC-perfect.
+
+    AND IT IS NOT A CONTACT FIX. These are SAME-LAYER landings: route and
+    stub are one mask, they merge into one polygon, and there is no contact
+    and no misalignment between them. What the extra metal buys is a wider
+    cross-section on a short run -- real, and small against trunks of tens
+    of ohms. The resistance lever is wire width, not this.
+    """
+    route_cell = layout.cell(ROUTE_CELL)
+    if route_cell is None:
+        sys.exit(f"no {ROUTE_CELL} cell -- this is not a routed tile")
+    drawn = refused = plane = big = flush = 0
+    added = 0.0
+    for _lname, (spec, wmin, smin) in METAL.items():
+        route, other = db.Region(), db.Region()
+        for poly, cell in _flat(layout, spec):
+            (route if cell == ROUTE_CELL else other).insert(poly)
+        route, other = route.merged(), other.merged()
+        if route.is_empty() or other.is_empty():
+            continue
+        whole = (route + other).merged()
+        idx = layout.layer(*spec)
+        for piece in (route & other).merged().each():
+            jb = piece.bbox()
+            cx, cy = (jb.left + jb.right) // 2, (jb.bottom + jb.top) // 2
+            best = None
+            for horizontal in (True, False):
+                rs = _run(route, cx, cy, horizontal, FLUSH_REACH)
+                ps = _run(other, cx, cy, horizontal, FLUSH_REACH)
+                if rs is None or ps is None:
+                    continue
+                if best is None or (rs[1] - rs[0]) < (best[1][1] - best[1][0]):
+                    best = (horizontal, rs, ps)
+            if best is None:
+                continue
+            # The TRANSVERSE axis is the one the route is NARROW on. Picking
+            # it by the junction's own aspect instead reported a riser's
+            # 2.6 um of length as its width and sorted the whole table by a
+            # quantity that does not exist.
+            horizontal, (r0, r1), (p0, p1) = best
+            if (p1 - p0) - (r1 - r0) > FLUSH_PORT_MAX * DBU:
+                plane += 1
+                continue
+            lo, hi = min(r0, p0), max(r1, p1)
+            if (r0 - lo) > FLUSH_MAX * DBU or (hi - r1) > FLUSH_MAX * DBU:
+                big += 1
+                continue
+            if lo == r0 and hi == r1:
+                flush += 1
+                continue
+            # Along the run: its own straight extent, measured the same way
+            # and on the other axis.
+            span = _run(route, cx, cy, not horizontal, FLUSH_REACH)
+            if span is None:
+                big += 1
+                continue
+            want = (
+                db.Box(lo, span[0], hi, span[1])
+                if horizontal
+                else db.Box(span[0], lo, span[1], hi)
+            )
+            cand = (db.Region(_on_grid(want)) - route - other).merged()
+            if cand.is_empty():
+                continue
+            local = _local(whole, cx, cy, CLIP_R)
+            before = _count_near(local, cx, cy, wmin, smin)
+            if _count_near((local + cand).merged(), cx, cy, wmin, smin) > before:
+                refused += 1
+                continue
+            # DD-20's short guard. The junction already merges the route
+            # with its own port, so TWO is this pass's legal count; three
+            # would be a bridge to a stranger. The weaker version of this
+            # guard is what welded eight nets into one on five clean decks.
+            if whole.interacting(cand).count() > 2:
+                refused += 1
+                continue
+            for poly in cand.each():
+                route_cell.shapes(idx).insert(poly.bbox())
+                added += poly.bbox().area() / (DBU * DBU)
+            route = (route + cand).merged()
+            whole = (whole + cand).merged()
+            drawn += 1
+    print(
+        f"  flush landings: {drawn} widened ({added:.3f} um2), {refused} refused, "
+        f"{flush} already flush, {plane} onto a plane, {big} past {FLUSH_MAX} um"
+    )
+    return drawn, refused, flush, plane, big
+
+
 def fill_notches(layout):
     """Patch every defect the deck reports, by SEARCHING for a patch that works.
 
@@ -569,6 +745,7 @@ if __name__ == "__main__":
     layout.read(src)
     print(f"  repairing {src}")
     declash_cuts(layout)
+    flush_landings(layout)
     fill_notches(layout)
     layout.write(dst)
     print(f"  wrote {dst}")
