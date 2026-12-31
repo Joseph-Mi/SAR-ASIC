@@ -263,7 +263,7 @@ def test_the_placement_this_file_checks_against_is_the_ledgers():
     }
     assert not drift, (
         "this file's PLACE no longer matches `floorplan.PLACEMENT`: "
-        + "; ".join(f"{n} here {h} ledger {l}" for n, (h, l) in sorted(drift.items()))
+        + "; ".join(f"{n} here {h} ledger {w}" for n, (h, w) in sorted(drift.items()))
         + ". Update the literal on purpose -- do not import it."
     )
 
