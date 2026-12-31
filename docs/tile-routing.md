@@ -49,7 +49,8 @@ Both read zero today, so anything that appears is the router's.
 **The GDS filename must match its top cell.** Magic skips the file
 otherwise -- `[ERROR] GDS top cell does not match` -- and the summary still
 prints, so four decks get quoted as five. The top cell is
-`sar_tile_draft`.
+`sar_tile_routed`, which is why `route-two-layer.py` renames the top cell
+to the output file's stem before writing it.
 
 **Magic's `COUNT` is not a violation count.** The report prints
 `Should be divided by 3 or 4` on the next line. A count of 20 is about five
