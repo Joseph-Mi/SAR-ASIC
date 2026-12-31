@@ -239,23 +239,22 @@ PLACE = {name: (x, y) for name, (x, y, _) in floorplan.PLACEMENT.items()}
 PLACE[crossing_nets.MACRO] = (0.0, MACRO_Y)
 
 
-def _array_box():
-    """Where the array actually is, from the ledger and the placement.
+#: The block whose plates are the converter's weighting elements, and the
+#: one the plate keep-out treats differently (see the per-net ban below).
+#:
+#: There used to be an `ARRAY_BOX` beside this -- the array's footprint,
+#: which the plate region was clipped to. It is gone, and not because it was
+#: wrong: it was derived from the ledger precisely because a hardcoded
+#: `(0.0, 0.0, 199.17, 93.64)` had gone stale when the strip was re-placed,
+#: banning a region the array had left and permitting the one it now
+#: occupied. Reading the plates off each INSTANCE removes the quantity
+#: instead of keeping it correct -- there is no placement left to go stale,
+#: because the shapes arrive already transformed by the instance that holds
+#: them. The stale copy in `scripts/route-draw.py` is the reason to prefer
+#: deriving a fact to re-deriving it, and deleting it to both.
+ARRAY_BLOCK = "cap_array"
 
-    This was hardcoded at `(0.0, 0.0, 199.17, 93.64)` -- the array's position
-    before the strip was re-placed. DD-13 forbids routing over the array, and
-    the ban is applied to this rectangle, so a stale one bans a region the
-    array has left and permits the region it now occupies. Both halves of
-    that are wrong and neither announces itself: the permitted half violates
-    DD-13 silently, and the banned half was walling `phi_top` out of the
-    channel it needed. Third stale copy of a placement in this one file.
-    """
-    block = next(b for b in floorplan.drawn() if b.name == "cap_array")
-    x, y = PLACE["cap_array"]
-    return (x, y, x + block.drawn[0], y + block.drawn[1])
 
-
-ARRAY_BOX = _array_box()
 #: The array's own floating top plate. DD-13's keep-out does not apply to
 #: it, because that rule is about what may sit NEAR this node, not about
 #: the node reaching its own comparator.
@@ -1452,22 +1451,48 @@ def main():
     #
     # The MiM keep-away is subtracted the same way -- a net's own met3 under
     # the plates is its own contact, not an intruder.
-    # The plates themselves, grown by met3/met4 spacing, as grid cells.
+    # The plates themselves, grown by met3/met4 spacing, as grid cells --
+    # PER BLOCK, because the exemption is per block and a single region
+    # cannot express it.
+    #
+    # This was one region clipped to `ARRAY_BOX`, and the clip is what let
+    # `force_en` cross the comparator. Two blocks carry `capm` and the clip
+    # kept only the first: measured on the committed tile, `cap_array` has
+    # 1173 plates over 4692.000 um2 and `strongarm` has DD-19's five over
+    # 240.125 um2 at (282.095, 94.16)..(304.565, 108.86). So met4 over the
+    # comparator's filter capacitors was barred by nothing at all, which is
+    # the open finding: 1.178 um2 of a foreign net, clean on five decks, LVS
+    # and every other term of `route-quality`, because metal over a plate
+    # breaks no width or spacing rule.
     top_cell = [c for c in layout.top_cells() if c.name != "inter_block_routes"][0]
-    plates = db.Region(top_cell.begin_shapes_rec(layout.layer(*sky130.MIM_GDS_PLATE))) & db.Region(
-        db.DBox(*ARRAY_BOX).to_itype(dbu)
+    plate_layer = layout.layer(*sky130.MIM_GDS_PLATE)
+    plate_by_block: dict[str, set] = {}
+    for inst in top_cell.each_inst():
+        held = db.Region(inst.cell.begin_shapes_rec(plate_layer))
+        if held.is_empty():
+            continue
+        cells = plate_by_block.setdefault(inst.cell.name, set())
+        for poly in (
+            held.transformed(inst.trans)
+            .sized(int(sky130.METAL3_SPACING / dbu))
+            .merged()
+            .decompose_trapezoids_to_region()
+            .each()
+        ):
+            bb = poly.bbox().to_dtype(dbu)
+            for gx in range(math.ceil(bb.left / STEP), math.floor(bb.right / STEP) + 1):
+                for gy in range(math.ceil(bb.bottom / STEP), math.floor(bb.top / STEP) + 1):
+                    cells.add((gx, gy))
+    if not plate_by_block:
+        raise SystemExit("  no MiM plates found: the plate keep-out would bar nothing")
+    #: Which blocks each net terminates in -- the grader's own exemption
+    #: predicate (`route-quality.terminating_nets`), read from the one module
+    #: that owns it rather than restated here.
+    _nets = crossing_nets.crossing_nets()
+    print(
+        "  plate keep-out covers "
+        + ", ".join(f"{b} ({len(c)} cells)" for b, c in sorted(plate_by_block.items()))
     )
-    plate_cells = set()
-    for poly in (
-        plates.sized(int(sky130.METAL3_SPACING / dbu))
-        .merged()
-        .decompose_trapezoids_to_region()
-        .each()
-    ):
-        bb = poly.bbox().to_dtype(dbu)
-        for gx in range(math.ceil(bb.left / STEP), math.floor(bb.right / STEP) + 1):
-            for gy in range(math.ceil(bb.bottom / STEP), math.floor(bb.top / STEP) + 1):
-                plate_cells.add((gx, gy))
 
     per_net = {}
     for name, ports in jobs:
@@ -1507,7 +1532,40 @@ def main():
         # the plates span x 1.2..190.7, so every neighbour was banned and so
         # was the via down. Metal carrying `top` over the array couples to
         # the top plate, which IS `top`, which is what the comb does already.
-        net_plates = set() if name == TOP_PLATE_NET else plate_cells
+        # DD-13 AND DD-19, per block and per net.
+        #
+        # The grader's rule is "foreign unless the net terminates in the
+        # block whose plates it crosses", and that is applied here for every
+        # plated block BUT the array, which keeps the stricter rule it
+        # already had. The asymmetry is deliberate and it is not the grader
+        # and the router disagreeing about the same question:
+        #
+        #   * The grader asks whose metal this IS, so that a trespass can be
+        #     attributed. A net that terminates in the block is not an
+        #     intruder, and that is true of both blocks.
+        #   * The router decides what MAY be drawn, and over the array that
+        #     is a linearity question the grader is not asking. Metal over
+        #     plate k couples into branch k's weight whether or not the
+        #     crossing net terminates in the block, and DD-17 is the
+        #     decision that `p_k` must scale with `2^k`. `b0..b9` each have
+        #     three terminals -- `cap_array`, `dac_switches` (above it) and
+        #     `input_switches` (to its right) -- so exempting them would open
+        #     a path straight across the array between the other two, for an
+        #     unbounded amount of metal. Nothing needs that: the array's ban
+        #     is failing no net today.
+        #
+        # So `top` stays the array's only exemption, and every net still
+        # gets its own port cells back through `mine` below, which is what
+        # the recorded 0.909 um2 over `cap_array` is and why that baseline
+        # row still reproduces after this change.
+        owners = set(_nets[name].blocks) if name in _nets else set()
+        net_plates: set = set()
+        for block, cells in plate_by_block.items():
+            if block == ARRAY_BLOCK:
+                if name != TOP_PLATE_NET:
+                    net_plates |= cells
+            elif block not in owners:
+                net_plates |= cells
         mine = set()
         for layer in ("met3", "met4"):
             for gx0, gy0, gx1, gy1 in own_cells.get(layer, ()):
