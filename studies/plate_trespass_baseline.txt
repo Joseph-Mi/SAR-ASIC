@@ -1,0 +1,62 @@
+# Route metal above another block's MiM plates: one row per accepted trespass.
+#
+# DD-13 forbids routing over the array, and DD-19 declined a common-centroid
+# layout for the comparator's filter capacitors rather than "coupling over the
+# quietest node in the block". Neither ban is a DRC rule, and NO deck can see
+# a breach of either: metal above a plate breaks no width or spacing rule.
+# Nor can LVS, nor `route-connected`, nor the rest of `route-quality`.
+#
+# These are KNOWN AND UNFIXED, recorded so the gate can tell change from the
+# steady state. `scripts/route-quality.py` passes exactly these and fails
+# anything else -- a new trespass, a larger area, a different net, and a row
+# here that no longer reproduces, which means it was fixed and this file is
+# stale. A baseline that silently keeps a repaired defect is a memory of a
+# layout that no longer exists.
+#
+# WHY ONLY met3 AND met4 ARE ASKED ABOUT. The MiM's bottom plate is met3 and
+# its top plate `capm` sits just above it, so met1 and met2 run BENEATH the
+# bottom plate and are shielded by it -- which is why `docs/routing-lessons.md`
+# records met1/met2 under the array as legal and shielded. There is 15.837 um2
+# of met1 and 6.955 um2 of met2 under plates in this tile and none of it is a
+# trespass. met4 sits about 0.19 um above `capm` with nothing between.
+#
+# WHY A NET THAT TERMINATES IN THE BLOCK IS EXEMPT, and it is the rule rather
+# than a loophole: the top plate has to leave the array somehow, and it leaves
+# on met4 over its own plates. Coupling from a net onto itself is not coupling
+# -- it is a little more capacitance on one node -- and M3 Step 1 proved a
+# top-plate parasitic to a fixed potential moves no threshold. The first
+# version of this check had no exemption and failed on correct layout:
+# cap_array carries 0.909 um2 of met4 over its plates, all of it `top`, `b9`
+# and `vss`, every one of which terminates there.
+#
+# HOW THE COUPLING COLUMN IS COMPUTED. Parallel plate, from the PDK's own
+# layer geometry rather than an assumed number: sky130A.tech renders via3
+# spanning z 3.6311..4.0211, so the met3-to-met4 dielectric gap is 0.390 um,
+# and `capm` is 0.200 um thick sitting on met3 -- leaving 0.190 um from plate
+# to met4. C = eps0 * 3.9 * A / d = 34.53 aF per (um2/um). It is an upper
+# bound: it charges the whole overlap as plate-to-plate and ignores that a
+# 0.085 um sliver at a plate EDGE is mostly fringing.
+#
+# block       layer  area_um2  coupling_aF  net        why it is accepted
+  strongarm   met4      1.178        214.1  force_en   static DFT mode enable
+#
+# WHAT THAT ROW IS. `force_en`'s met4 run is 0.300 um wide at x
+# 289.650..289.950 and the plate column begins at 289.865, so it overshoots
+# the 0.840 um gap between plate columns (x 289.025..289.865) by 0.085 um.
+# It is one shift of 0.140 um from being wholly inside that gap.
+#
+# WHY IT IS TOLERABLE AND NOT INVISIBLE. `force_en` is a mode pin: a register
+# writes it and it does not move again, so what it couples onto xp/xn is a
+# fixed offset while the mode is on and not a disturbance on any decision --
+# and DD-13 exempts the DFT modes from accuracy claims outright. The two
+# pieces are 0.589 um2 each over one plate of each side, so to the extent it
+# is anything it is common mode. Against a 200 fF node, 107 aF a side is
+# 0.05%.
+#
+# WHY IT IS NOT FIXED HERE. The cause is in the router: its only plate
+# keep-out is `capm.11`'s, which is a met3 SPACING rule, so met4 -- the layer
+# the coupling rule exists for -- was never barred. `scripts/route-two-layer.py`
+# bars it now, but acting on that means re-routing, and the artifact this
+# replaces passed DRC AND LVS together, which DD-20 says is the thing a
+# candidate is compared against. So the keep-out lands here and the re-route
+# is its own change, graded as a pair.

@@ -546,7 +546,11 @@ verify-system:
 	@$(PYTHON) -m pytest $(VERIF_DIR)/system $(PYTEST_LOUD) $(PYTEST_REPORT) $(PYTEST_ARGS); $(ALLOW_EMPTY)
 
 ## verify: model, then every verification level, in order
-verify: model verify-layout verify-rules verify-schematic verify-analog verify-unit verify-formal verify-integration verify-system
+# `lint-py` is first because it is the only thing that collects `tests/` and
+# `figures/`, and this target did not depend on it -- so the documented
+# pre-merge gate ran none of the gates in `tests/`, while the two NARROW
+# targets (verify-array, verify-glue) both did.
+verify: lint-py model verify-layout verify-rules verify-schematic verify-analog verify-unit verify-formal verify-integration verify-system
 
 ## verify-array: the gates a cap-array LAYOUT change can move -- minutes, not hours
 #
@@ -931,6 +935,28 @@ tile-draft:
 ## 	Run in the container after route-two-layer. See scripts/tile-lvs.sh.
 tile-lvs:
 	@PYTHON=$(PYTHON) sh scripts/tile-lvs.sh
+
+## drc-tile: the five decks on the ROUTED tile
+##
+## 	There was no such target. `make tile-lvs` was the only tile gate the
+## 	Makefile could reach, and the DRC half of DD-20 existed solely as a
+## 	hand-typed command in docs/tile-routing.md -- which named the wrong top
+## 	cell, so a reader following it DRC'd the unrouted draft and got a clean
+## 	report on an artifact with none of the geometry under test.
+drc-tile:
+	@sak-drc.sh -b -w $(BUILD_DIR)/tile/drc $(BUILD_DIR)/tile/sar_tile_routed.gds
+
+## tile-signoff: DD-20's pair, and the two checks neither half can make
+##
+## 	DRC and LVS together, never one -- a short is legal geometry, so every
+## 	deck calls it clean, and three repairs scored Magic COUNT 0 on five
+## 	decks while LVS reported ten bit lines welded into one net. Plus
+## 	route-connected, which is the only thing that grades the macro-facing
+## 	nets at all (tile-lvs drops sar_top by cell selection), and
+## 	route-quality, which is the only thing that sees metal over a MiM
+## 	plate -- a coupling rule no deck codes.
+tile-signoff: drc-tile tile-lvs route-connected route-quality
+	@echo "tile signoff: DRC, LVS, connectivity and quality all passed"
 ## tile-picture: render the routes so a person can SEE which landed
 ##
 ## 	Writes build/tile/tile.png and build/tile/routes.png. The second is the
@@ -1023,7 +1049,7 @@ route-markers:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout:figures $(PYTHON) \
 		scripts/route-xray.py --markers $${DB} $${TILE:-$(BUILD_DIR)/tile/sar_tile_routed.gds}
 
-.PHONY: extract-check pex-tile tile-draft tile-lvs tile-stripes tile-nets route-space route-check route-draw route-two-layer route-connected route-quality route-repair route-markers
+.PHONY: extract-check pex-tile tile-draft tile-lvs tile-picture drc-tile tile-signoff tile-stripes tile-nets route-space route-check route-draw route-two-layer route-connected route-quality route-repair route-markers
 
 ## pex-dac-switch: extract the DAC switches' parasitics -- PEX_R=1 adds R
 ## 	The wire half of DD-18's boundary figure. The gate the bus reaches is

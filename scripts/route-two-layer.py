@@ -118,7 +118,7 @@ W, H = template.die_area()
 #: not a condition this project is in. The macro's own 63 met4 pins are the
 #: designed way in.
 MACRO_Y = template.analog_strip()[1]
-MACRO_GDS = template.macro_gds(ROOT)
+MACRO_GDS = template.macro_gds_if_built(ROOT)
 MACRO_OPEN = "met4"
 #: The die, which every drawn shape must stay inside.
 DIE_W, DIE_H = template.die_area()
@@ -404,9 +404,31 @@ def rasterise(layout, nx, ny, own=None):
     # alone all three of its ports connect.
     capm_keep = capm.sized(int(sky130.MIM_METAL_SPACING / dbu)).merged()
     capm_layer = sky130.METAL3_GDS
+    # WHAT THIS KEEP-OUT IS NOT. It is `capm.11`, a metal3 SPACING rule, and
+    # it is the only plate keep-out this router has. DD-13's ban on routing
+    # over the array and DD-19's on routing over the comparator's filter
+    # capacitors are COUPLING rules on met4, which sits about 0.19 um above
+    # `capm` with nothing in between -- and nothing here bars that. Two
+    # different constraints sharing the word "keep-out", with only the DRC
+    # one enforced.
+    #
+    # Measured on the committed tile: 1.178 um2 of `force_en` over the
+    # comparator's plates, clean on five DRC decks, LVS, `route-connected`
+    # and every other term of `route-quality`, because metal above a plate
+    # breaks no width or spacing rule. `scripts/route-quality.py` grades it
+    # now and `studies/plate_trespass_baseline.txt` records the one accepted
+    # case.
+    #
+    # Why it is not simply added to met4 here: the paragraph above is the
+    # reason. A blanket met4 ban traps `top` inside its own comb, so the ban
+    # has to be PER NET -- barred for a net that does not terminate in the
+    # block whose plates it crosses, allowed for one that does, which is the
+    # exemption the grader applies. That is a change to the obstacle model
+    # and a re-route, and the artifact it would replace passed DRC AND LVS
+    # together, which DD-20 makes the thing a candidate is compared against.
     # The macro's own obstacles, in tile coordinates.
     macro = {}
-    if MACRO_GDS.exists():
+    if MACRO_GDS is not None:
         ml = db.Layout()
         ml.read(str(MACRO_GDS))
         mt = ml.top_cell()
@@ -943,7 +965,17 @@ def self_check(path, jobs):
             ox, oy = PLACE[prt.block]
             x, y = prt.x + ox, prt.y + oy
             probe = db.Region(db.DBox(x - 0.2, y - 0.2, x + 0.2, y + 0.2).to_itype(dbu))
-            hit = {k for k, c in enumerate(joined) if not c.interacting(probe).is_empty()}
+            # on the port's OWN layer: a conductor is kept metal by metal, so
+            # metal merely passing overhead is no longer a hit at all. That
+            # is what the note below was working around rather than fixing --
+            # the `vss` conductor it describes was being picked up because
+            # the probe was flat, not because the box was wide.
+            li = mod.LAYER_INDEX[prt.layer]
+            hit = {
+                k
+                for k, by_layer in enumerate(joined)
+                if li in by_layer and not by_layer[li].interacting(probe).is_empty()
+            }
             if not hit:
                 lost.append(f"{prt.block}.{prt.terminal}")
             # A NET IS CONNECTED IF ITS PORTS SHARE A CONDUCTOR -- the
@@ -1004,7 +1036,7 @@ def main():
             )
 
     # The macro's pins, read rather than extracted -- see `macro_ports`.
-    if MACRO_GDS.exists():
+    if MACRO_GDS is not None:
         for port in crossing_nets.macro_ports(MACRO_GDS):
             by_net.setdefault(port.net, []).append(port)
 
@@ -1019,7 +1051,7 @@ def main():
         if gds.exists():
             shaped[block.name] = crossing_nets.net_shapes(floorplan.gds_stem(block), gds)
 
-    if MACRO_GDS.exists():
+    if MACRO_GDS is not None:
         shaped[crossing_nets.MACRO] = crossing_nets.macro_shapes(MACRO_GDS)
 
     def SHAPES(port):

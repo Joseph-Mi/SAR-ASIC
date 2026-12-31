@@ -136,7 +136,10 @@ def test_geometry_off_the_manufacturing_grid_is_reported(tmp_path, capsys):
     def draw(layout, cell):
         _box(layout, cell, (70, 20), 0, 0, 2003, 400)
 
-    quality.report(_tile(tmp_path, draw))
+    # the RETURN VALUE, not just the print: this was the one test in the file
+    # that discarded it, and it is the test for the one term the verdict had
+    # dropped -- so the gate could print "met3 1" and exit 0 forever.
+    assert quality.report(_tile(tmp_path, draw)) == 1
     assert "met3 1" in capsys.readouterr().out
 
 
@@ -275,3 +278,54 @@ def test_a_diagonal_pinch_at_a_jog_is_reported(tmp_path):
     gaps = quality.notches(found).get("met4")
     assert gaps, "euclidian metrics must report the diagonal pinch"
     assert all(0 < g < quality.WIRES["met4"][1] for g in gaps), gaps
+
+
+def test_each_metal_is_graded_by_its_own_enclosure_rule():
+    """Not by the smaller of the two, which is what this did.
+
+    A cut owes the metal below and the metal above DIFFERENT enclosures, and
+    `rule = min(ENCLOSURE[name])` applied the smaller to both -- so met3's
+    via2 enclosure was graded at 0.040 where the PDK says 0.065, and met4's
+    via3 at 0.060 where it says 0.065. Three of six (cut, metal) pairs.
+
+    Nothing escaped: every cut in the committed tile measures 0.085 or
+    better, so the verdict was right. What was wrong is the MARGIN it
+    implies -- the report printed `rule 0.040` beside a cut the deck would
+    judge at 0.065, which is this repository's own rule about an artifact
+    stating the condition it was taken at rather than the name of the
+    policy that chose it.
+    """
+    quality = _quality()
+    for name, (_spec, below, above) in quality.CUTS.items():
+        rules = quality.ENCLOSURE[name]
+        assert len(rules) == 2, f"{name}: expected one rule per metal, got {rules}"
+        assert (below, above) != (None, None)
+
+    # The discriminating pair: via2's two rules DIFFER, so grading by the
+    # minimum cannot agree with grading by each. Without a pair that differs
+    # this test would pass on a reverted fix.
+    lo, hi = quality.ENCLOSURE["via2"]
+    assert lo != hi, (
+        "via2's two enclosures are now equal, so this test can no longer "
+        "tell per-metal grading from grading by the minimum"
+    )
+
+    # Behaviour, not source text. The first version of this grepped for
+    # `min(ENCLOSURE[name])` and failed on the COMMENT that explains the
+    # fix -- a source assertion matches prose about the code as readily as
+    # the code, so it reported a reverted fix where there was none.
+    import klayout.db as db
+
+    found = {
+        name: db.Region()
+        for name in (*quality.CUTS, *{s for c in quality.CUTS.values() for s in c[1:]})
+    }
+    found["via2"].insert(db.Box(0, 0, 200, 200))
+    found["met2"].insert(db.Box(-40, -40, 240, 240))
+    found["met3"].insert(db.Box(-65, -65, 265, 265))
+    rules = {side: rule for name, side, rule, _n, _d in quality.enclosure(found) if name == "via2"}
+    assert rules == {"met2": lo, "met3": hi}, (
+        f"via2 is graded {rules}, not each metal by its own rule {{'met2': {lo}, "
+        f"'met3': {hi}}} -- the smaller rule applied to both under-states "
+        f"met3 by {abs(hi - lo):.3f} um"
+    )

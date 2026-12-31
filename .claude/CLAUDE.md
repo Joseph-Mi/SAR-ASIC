@@ -1776,6 +1776,62 @@ make shell first, then:
 
 Delete each one when it is fixed.
 
+- **A foreign net runs over the comparator's filter capacitors, and no deck
+  can see it.** DD-13 bans routing over the array and DD-19 declined a
+  common-centroid comparator rather than accept "coupling over the quietest
+  node in the block". Both are rules about *coupling*, and coupling is not a
+  quantity any deck in the PDK evaluates: metal above a MiM plate breaks no
+  width or spacing rule, so **all five decks, LVS, the extraction and every
+  other term of `route-quality` call it clean**.
+
+  Measured on the committed tile, which was green on every gate it had:
+
+  ```
+    over the plates of   met4 route metal   net                verdict
+    cap_array                  0.909 um2    top, b9, vss       exempt, terminates there
+    strongarm                  1.178 um2    force_en           foreign
+  ```
+
+  **The array's is exempt and that is the rule rather than a loophole**: the
+  top plate has to leave on met4 over its own plates, and coupling from a net
+  onto itself is a little more capacitance on one node, which Step 1 proved
+  moves no threshold. The first version of the check banned met4 over plates
+  outright and failed on correct layout.
+
+  **What is left is 1.178 um2 of `force_en`**, 0.300 um wide at x
+  289.650..289.950 where the plate column begins at 289.865 -- so it
+  overshoots the 0.840 um gap between plate columns by 0.085 um, one shift of
+  0.140 um from being wholly inside it. Sized from the PDK's own geometry
+  (via3 spans z 3.6311..4.0211, so the met3-met4 gap is 0.390 um and `capm` is
+  0.200 um thick on met3, leaving 0.190 um; `C = eps0*3.9*A/d` = 34.53 aF per
+  um2/um) that is 214 aF, 107 a side, on 200 fF nodes.
+
+  **It is tolerable because of which net it is, and naming the net is what
+  settled that.** `force_en` is a mode pin a register writes once, so what it
+  couples onto xp/xn is a fixed offset while the mode is on rather than a
+  disturbance on any decision, and DD-13 exempts the DFT modes from accuracy
+  claims. The two pieces are 0.589 um2 each, one over a plate of each side, so
+  to the extent it is anything it is common mode. The first estimate of this
+  was taken before the nets were identified and was the alarming reading of a
+  benign fact.
+
+  **Why the router drew it, which is the reusable half.** Its only plate
+  keep-out is `capm.11`'s, a metal3 *spacing* rule -- so met4, the layer the
+  coupling rule exists for, was barred by nothing at all. Two different
+  constraints sharing the word "keep-out", with only the one a deck could
+  check enforced. And the obvious correction is also wrong: a blanket met4 ban
+  traps `top` inside its own comb, which the router's own comment records
+  discovering, so the ban has to be **per net** -- barred for a net that does
+  not terminate in the block whose plates it crosses. That is a change to the
+  obstacle model plus a re-route, and the artifact it would replace passed DRC
+  **and** LVS together, which DD-20 makes the comparison point. So the
+  measurement, the baseline and the router's note landed first and the
+  re-route is its own change, graded as a pair.
+
+  Graded by `make route-quality` against `studies/plate_trespass_baseline.txt`,
+  which passes exactly the recorded trespass and fails a new one, a larger
+  one, a different net, and a row that no longer reproduces.
+
 - **Two extractions cannot run at once, and the failure is silent.** Magic
   writes its `.mag` and `.ext` files into the working directory, which for
   every LVS and PEX script here is the repository root, and eight of them
