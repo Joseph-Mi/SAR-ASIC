@@ -39,6 +39,11 @@ confidently argued from a real measurement of the wrong quantity.
 | A connectivity grader reports shorts a clean LVS does not | Its conductors were flat, so a probe read metal passing overhead |
 | A grader calls routed nets broken and LVS calls them whole | Same cause: a port found in the wrong conductor is not found in its own |
 | A gate has never once been run on a real artifact | It was quadratic, so nobody waited for it, so nobody checked it |
+| A gate reports "not built" and exits 0 | The verdicts were keyed off a dict entry the missing artifact never created |
+| A quantity is measured, printed, and never gated | It was left out of the `return`, so the gate could only describe it |
+| Metal sits over a MiM plate and every deck is clean | Coupling is not a DRC rule; no deck codes it on any layer |
+| A keep-out is enforced and the thing it protects is not | "Keep-out" named two rules: `capm.11` spacing on met3, DD-13 coupling on met4 |
+| A doc's hand-typed DRC command returns zero violations | It named the unrouted draft's top cell, so there were no routes to violate |
 
 ---
 
@@ -472,3 +477,82 @@ shorts on the unrouted draft, the next eight.
 a report rather than a gate, and the entire reason it exists is that DRC
 cannot see a short -- two welded nets are one legal polygon, so no deck
 objects. See DD-20.
+
+
+## Coupling rules are not design rules, and nothing in the flow knows that
+
+A MiM plate has metal above it. That breaks no width rule and no spacing
+rule, so **all five decks pass it, LVS passes it, and the extraction passes
+it** -- there is nothing illegal about it. What it breaks is DD-13, which
+bans routing over the array, and DD-19, which declined a common-centroid
+comparator layout rather than accept "coupling over the quietest node in the
+block". Both are decisions this project made about *coupling*, and coupling
+is not a quantity any deck in the PDK evaluates.
+
+Measured on the committed tile, which was green on every gate it had:
+
+| over the plates of | met4 route metal | the net | verdict |
+|---|---|---|---|
+| `cap_array` | 0.909 um2 | `top`, `b9`, `vss` | exempt -- they terminate there |
+| `strongarm` | 1.178 um2 | `force_en` | foreign |
+
+**The exemption is the rule, not a loophole**, and the check was wrong
+without it. The top plate has to leave the array somehow and it leaves on
+met4 over its own plates; coupling from a net onto itself is not coupling,
+it is a little more capacitance on one node, and M3 Step 1 proved a
+top-plate parasitic to a fixed potential moves no threshold. The first
+version of this check banned met4 over plates outright and **failed on
+correct layout**.
+
+**Only met3 and met4 are asked about, and the asymmetry is physical.** The
+MiM's bottom plate is met3 and `capm` sits just above it, so met1 and met2
+run *beneath* the bottom plate and are shielded by it. This tile has
+15.837 um2 of met1 and 6.955 um2 of met2 under plates and none of it is a
+trespass.
+
+**Why the router drew it.** Its only plate keep-out is `capm.11`'s, which is
+a metal3 *spacing* rule. met4 -- the layer the coupling rule exists for,
+about 0.19 um above `capm` with nothing between -- was barred by nothing.
+Two different constraints sharing one word, with only the one a deck could
+check enforced. And the obvious correction is wrong too: a blanket met4 ban
+traps `top` inside its own comb, which the router's own comment records
+discovering. The ban has to be *per net*.
+
+**Size it from the PDK, not from a habit.** `sky130A.tech` renders via3
+spanning z 3.6311..4.0211, so the met3-to-met4 gap is 0.390 um, and `capm`
+is 0.200 um thick on met3 -- leaving 0.190 um. C = eps0*3.9*A/d = 34.53 aF
+per (um2/um). That is an upper bound: it charges the whole overlap as
+plate-to-plate and a 0.085 um sliver at a plate edge is mostly fringing.
+
+**And the aggressor decides the severity, so name it before alarming.**
+`force_en` is a mode pin a register writes once, so what it couples onto
+xp/xn is a fixed offset while that mode is on, not a disturbance on any
+decision -- and DD-13 exempts the DFT modes from accuracy claims. Had the
+same metal belonged to a bit line it would move on every trial. The first
+estimate here was quoted before the nets were identified and it was the
+alarming reading of a benign fact.
+
+## Two failures of the same shape, one level up from the geometry
+
+Both were found by auditing the gates rather than the layout, and neither is
+about routing at all:
+
+* **A gate keyed on an artifact it did not require.** `route-connected`
+  printed `routed: ... is not built` and **exited 0**, because every verdict
+  read a dict entry that only exists once the file has been read. "Not
+  built" and "47 of 47 whole" were the same exit status. Worse, the same
+  `continue` could waive the unrouted *draft* -- the positive control, the
+  only thing establishing that the check can tell a route from no route.
+* **A quantity measured, printed, and left out of the `return`.**
+  `route-quality` computed off-grid geometry and cut enclosure, printed
+  both, and graded neither. Off-grid was seen by one deck of five on the
+  comparator, and nothing in the Makefile DRC'd the tile, so a router
+  emitting every segment on a 2.5 nm boundary would have passed here,
+  passed four decks, and never been asked by the fifth. The one test
+  covering it was also the one test in its file that discarded `report()`'s
+  return value.
+
+The rule both answer to is this file's oldest: **a measurement has to be
+able to fail.** A gate that cannot fail on a missing input reports the
+instrument, and a gate that prints a number it does not grade is a
+description wearing a verdict's clothes.
