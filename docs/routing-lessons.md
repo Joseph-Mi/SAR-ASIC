@@ -660,53 +660,68 @@ contact resistance and no misalignment between them. The extra metal buys
 cross-section on a short run. It is not a contact fix, and the lever for
 resistance is still wire width.
 
-**How much of it is flush, counted edge by edge.** Every route-to-port
-junction on met1-met4, with the route's outline sampled clear of the overlap
-and compared against its port's edge on each side (`build/rq2/census.py`;
-132 of the 133 junctions key-match between the two files):
+**How much of it is flush, counted edge by edge -- and only where flushness
+is DEFINED.** A junction has a flush question only if the route and the port
+run the SAME direction, so they share a transverse axis and their edges could
+be collinear at all. Of 133 route-to-port junctions, 53 cross at a right
+angle and 24 cannot be probed or have no run clear of their own overlap,
+which leaves 56 gradeable and 112 edges (`build/rq2/census2.py`):
 
 ```
-                                 before   after
-  flush on both edges                 0      10
-  flush on one edge                   4      51
-  stepped on both edges              65       8
-  landing onto a plane               38      38
-  no run clear of the overlap        22      22
-  unprobeable                         4       4
-  -------------------------------------------
-  stepped EDGES, of 138             134      67
+                                      stepped edges   both edges   median
+  before any widening                     108 / 112        52       0.070
+  after flush_landings                     52 / 112         5       0.100
+  after both conductors vote on axis       49 / 112         2       0.075
 ```
 
-Every junction that moved, moved the right way, and nothing regressed:
+By mechanism, which is what says whether a lever exists at all:
 
 ```
-  51  stepped both edges  ->  flush one edge
-   6  stepped both edges  ->  flush both edges
-   4  flush one edge      ->  flush both edges
+                               before widening    now
+  port wider than the route           34            1
+  equal width, merely offset          16            0
+  route wider than its port            6           46
 ```
 
-**Which corrects what this section says two paragraphs up.** "Widening makes
-ONE edge a single straight line and leaves the other stepped" is true when the
-port is OFFSET from the route -- the common case, and the `STEP/2` = 0.140 um
-half-step the grid argument predicts. It is false when the port is slightly
-WIDER than the wire on both sides: the run grows to `min(r0,p0) .. max(r1,p1)`,
-which lands on both port edges at once. That is the 10, and it was not
-foreseen -- it was counted. The bound on widening is that it cannot MOVE the
-riser, not that it can only square one edge.
+**The first version of this table was wrong, and the way it was wrong is the
+fourth instance of this file's oldest trap.** It graded all 133 junctions,
+perpendicular ones included, and so reported the two largest "defects" on the
+tile at 0.555 and 0.475 um -- both of them a bar correctly overhanging the
+riser it lands on. The rule had already been written here once: the
+transverse axis is the one the ROUTE is narrow on. What it missed is that
+**BOTH conductors get a vote**. Where they disagree the junction is a right
+angle, there is no shared axis, and the port's extent along the route's
+narrow axis is an end overhang rather than a width.
 
-**The 8 still stepped on both edges are the guard working, not a shortfall.**
-Their port sits further than `FLUSH_MAX` (0.200 um) from the route, so DD-20's
-"bound the fill by the feature" refuses them rather than drawing a bar to
-reach. The worst is 0.555 um and is unchanged. The median surviving step rose
-0.080 -> 0.100 um, which is selection rather than regression: the small steps
-are the ones that got fixed, so the survivors are the large ones by
-construction.
+That was not only in the probe. `flush_landings` chose its axis the same way,
+so it had WIDENED six landings to match a bar's overhang, and the only thing
+holding back the rest was `FLUSH_MAX` -- a bound aimed at grid offsets, which
+was catching right angles by accident. Checking the axis directly removed
+1.29 um2 of metal the repair had no reason to add, and freed the bound to be
+the one DD-20 asks for.
 
-The 38 planes and the 22 short runs are not defects either, and they are the
-larger part of what is left. A landing in the middle of a pad much wider than
-the wire has no near edge to be collinear with; a run with under 0.200 um
-clear of its own overlap has nowhere to put the metal. Both are refusals this
-pass makes deliberately and prints.
+**What is left is a width difference between two cells, and no router change
+reaches it.** All 46 remaining stepped junctions are the route being wider
+than its port: a landing pad meeting a narrower pin stub, worst 0.425 um
+where a 0.745 um landing meets a 0.320 um stub in `glue`. Adding metal cannot
+close it, because the route is already the larger shape.
+
+**Two router changes were written for it and both measured flat**, which is
+worth more than either would have been. The port bridge spans the union of
+the port-centred wire and the track-centred one, and so does the corridor bar
+from the port to the first grid cell; both were redrawn on the port's own
+axis with the residual pushed to a route-to-route jog. The census moved 52 ->
+53. The landing actually carrying the step is a **via pad centred on the
+track** -- 0.490 um wide at 282.555..283.045 against a 0.300 um stub at
+282.750..283.050 -- which neither path draws, and which centring would not
+make flush either, since a 0.490 pad on a 0.300 stub steps whatever you do.
+Both were reverted. **Confirming a mechanism is not confirming it is the
+mechanism running**: the arithmetic reproduced the measured 0.400 um exactly
+and was still the wrong emitter, because two code paths had the same shape.
+
+The lever that would reach it is widening the blocks' pin stubs, which is a
+change to block generators rather than to the router, and is its own piece of
+work.
 
 **Three probes failed before one worked, all the same way.** Each reported a
 property of the instrument as a property of the layout:
