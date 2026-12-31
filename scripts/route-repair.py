@@ -42,6 +42,14 @@ sys.path[:0] = [str(ROOT / p) for p in ("tech", "reference", "model", "sim", "la
 import sky130  # noqa: E402
 
 ROUTE_CELL = "inter_block_routes"
+
+#: The drawing layers `unify` may merge: metal, and deliberately not cuts.
+METAL_LAYERS = {
+    "met1": sky130.METAL1_GDS,
+    "met2": sky130.METAL2_GDS,
+    "met3": sky130.METAL3_GDS,
+    "met4": sky130.METAL4_GDS,
+}
 DBU = 1000.0
 GRID = int(sky130.LAYOUT_GRID * DBU)
 
@@ -764,6 +772,55 @@ def declash_cuts(layout):
     return moved, dropped, refused
 
 
+def unify(layout) -> None:
+    """Store each route conductor as ONE polygon instead of overlapping boxes.
+
+    Purely how the geometry is written down: the union is identical, so no
+    deck, no extraction and no net sees a difference. What changes is that
+    the route cell stops holding a wire as a stack of boxes -- the path's
+    own segments, the bridge that spans the port's axis and the track's, and
+    whatever `flush_landings` widened -- each of which a viewer outlines
+    separately. Opened in KLayout that reads as two or three wires laid over
+    each other, which is what it looks like and is not what it is.
+
+    **Merging a whole layer is safe here only because the tile has no
+    shorts, and that is an ordering claim rather than a property of this
+    function.** Two shapes merge when they touch, so on a layer carrying a
+    short this would fuse two nets into one polygon and hide it from the
+    eye -- the exact failure DD-20 exists for, since the extraction would
+    still report it and the picture would not. `make tile-signoff` runs LVS
+    on the written artifact, so the shorts check reads this output rather
+    than its input; a short introduced here fails that gate.
+    """
+    cell = layout.cell(ROUTE_CELL)
+    if cell is None:
+        return
+    before = after = 0
+    for name, gds in METAL_LAYERS.items():
+        # METAL ONLY, NEVER A CUT LAYER. A via cut is a fixed size the deck
+        # checks; two cuts that touch would merge into one oversized polygon
+        # and the merge, not the layout, would be the violation.
+        index = layout.layer(*gds)
+        shapes = cell.shapes(index)
+        if shapes.is_empty():
+            continue
+        region = db.Region(shapes).merged()
+        # KEEP THE LABELS. `db.Region` ignores texts, so clearing the shape
+        # list and inserting the region would silently drop every net name
+        # in the route cell -- and a net name is what LVS matches on, so the
+        # tile would extract as unlabelled metal and the gate would blame
+        # the routing.
+        texts = [sh.text for sh in shapes.each() if sh.is_text()]
+        before += shapes.size()
+        shapes.clear()
+        shapes.insert(region)
+        for text in texts:
+            shapes.insert(text)
+        after += shapes.size()
+        del name
+    print(f"  unified: {before} shapes -> {after} polygons and labels in {ROUTE_CELL}")
+
+
 if __name__ == "__main__":
     src, dst = sys.argv[1], sys.argv[2]
     layout = db.Layout()
@@ -772,5 +829,6 @@ if __name__ == "__main__":
     declash_cuts(layout)
     flush_landings(layout)
     fill_notches(layout)
+    unify(layout)
     layout.write(dst)
     print(f"  wrote {dst}")
