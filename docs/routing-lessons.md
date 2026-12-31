@@ -660,6 +660,54 @@ contact resistance and no misalignment between them. The extra metal buys
 cross-section on a short run. It is not a contact fix, and the lever for
 resistance is still wire width.
 
+**How much of it is flush, counted edge by edge.** Every route-to-port
+junction on met1-met4, with the route's outline sampled clear of the overlap
+and compared against its port's edge on each side (`build/rq2/census.py`;
+132 of the 133 junctions key-match between the two files):
+
+```
+                                 before   after
+  flush on both edges                 0      10
+  flush on one edge                   4      51
+  stepped on both edges              65       8
+  landing onto a plane               38      38
+  no run clear of the overlap        22      22
+  unprobeable                         4       4
+  -------------------------------------------
+  stepped EDGES, of 138             134      67
+```
+
+Every junction that moved, moved the right way, and nothing regressed:
+
+```
+  51  stepped both edges  ->  flush one edge
+   6  stepped both edges  ->  flush both edges
+   4  flush one edge      ->  flush both edges
+```
+
+**Which corrects what this section says two paragraphs up.** "Widening makes
+ONE edge a single straight line and leaves the other stepped" is true when the
+port is OFFSET from the route -- the common case, and the `STEP/2` = 0.140 um
+half-step the grid argument predicts. It is false when the port is slightly
+WIDER than the wire on both sides: the run grows to `min(r0,p0) .. max(r1,p1)`,
+which lands on both port edges at once. That is the 10, and it was not
+foreseen -- it was counted. The bound on widening is that it cannot MOVE the
+riser, not that it can only square one edge.
+
+**The 8 still stepped on both edges are the guard working, not a shortfall.**
+Their port sits further than `FLUSH_MAX` (0.200 um) from the route, so DD-20's
+"bound the fill by the feature" refuses them rather than drawing a bar to
+reach. The worst is 0.555 um and is unchanged. The median surviving step rose
+0.080 -> 0.100 um, which is selection rather than regression: the small steps
+are the ones that got fixed, so the survivors are the large ones by
+construction.
+
+The 38 planes and the 22 short runs are not defects either, and they are the
+larger part of what is left. A landing in the middle of a pad much wider than
+the wire has no near edge to be collinear with; a run with under 0.200 um
+clear of its own overlap has nowhere to put the metal. Both are refusals this
+pass makes deliberately and prints.
+
 **Three probes failed before one worked, all the same way.** Each reported a
 property of the instrument as a property of the layout:
 
