@@ -94,6 +94,7 @@ PLACE = {
 #: the same verdict a block that has not been drawn yet gets, so sixteen
 #: crossings sat unmeasured behind a message about missing geometry.
 PLACE[crossing_nets.MACRO] = (0.0, template.analog_strip()[1])
+PLACE[crossing_nets.PADS] = (0.0, 0.0)
 
 
 def control(nx, ny, blocked, reachable):
@@ -168,6 +169,14 @@ def report():
         if block == crossing_nets.MACRO:
             # Its pins are declared, so they are read rather than extracted.
             for port in crossing_nets.macro_ports(template.macro_gds(ROOT)):
+                by_net.setdefault(port.net, []).append(port)
+            continue
+        if block == crossing_nets.PADS:
+            # The analog pads, likewise declared rather than drawn. The
+            # grader has to know them for the same reason the router does:
+            # a net it cannot give two endpoints is counted as skipped, and
+            # a skipped net reads nothing like an open one in this report.
+            for port in crossing_nets.pad_ports():
                 by_net.setdefault(port.net, []).append(port)
             continue
         path = ROOT / "build/layout" / f"{block}.gds"

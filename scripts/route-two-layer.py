@@ -237,6 +237,10 @@ PLACE = {name: (x, y) for name, (x, y, _) in floorplan.PLACEMENT.items()}
 #: terminal is not attempted -- which reads identically to a net that was
 #: attempted and lost. Sixteen crossings sat in that gap.
 PLACE[crossing_nets.MACRO] = (0.0, MACRO_Y)
+# The analog pads are already in tile coordinates -- they are the template's,
+# not a block's -- so their pseudo-block sits at the origin and `PLACE` adds
+# nothing. Same shape as the macro above, for the same reason.
+PLACE[crossing_nets.PADS] = (0.0, 0.0)
 
 
 #: The block whose plates are the converter's weighting elements, and the
@@ -1039,6 +1043,12 @@ def main():
         for port in crossing_nets.macro_ports(MACRO_GDS):
             by_net.setdefault(port.net, []).append(port)
 
+    # The tile's own analog pads, read from the vendored DEF. Without these
+    # `vin` has one endpoint and is skipped, which is why the routed tile
+    # carried no `vin` net at all while reporting 47 of 47 drawn.
+    for port in crossing_nets.pad_ports():
+        by_net.setdefault(port.net, []).append(port)
+
     # One extraction per block, reused for every port in it. `net_shapes`
     # runs KLayout's netlist extractor, which is seconds a block, so doing
     # it per port would be minutes of the run.
@@ -1052,6 +1062,7 @@ def main():
 
     if MACRO_GDS is not None:
         shaped[crossing_nets.MACRO] = crossing_nets.macro_shapes(MACRO_GDS)
+    shaped[crossing_nets.PADS] = crossing_nets.pad_shapes()
 
     def SHAPES(port):
         fn = shaped.get(port.block)

@@ -73,6 +73,7 @@ PLACE = {_GDS_NAME.get(name, name): (x, y) for name, (x, y, _) in floorplan.PLAC
 #: router exists to build -- in the fifteen nobody counted.
 MACRO_GDS = template.macro_gds_if_built(ROOT)
 PLACE[crossing_nets.MACRO] = (0.0, template.analog_strip()[1])
+PLACE[crossing_nets.PADS] = (0.0, 0.0)
 #: Every net the router draws, from the one definition of that. This was a
 #: third copy and it listed **16**, so `vref`, `vdd` and `vss` were drawn by
 #: the router and graded by nothing -- a net that is drawn and not graded is
@@ -268,6 +269,14 @@ def main():
             for port in crossing_nets.macro_ports(MACRO_GDS):
                 if port.net in SETTLED:
                     by_net.setdefault(port.net, []).append(port)
+        # The analog pads, for the same reason and read the same way. Left
+        # out, `vin` has one reachable end and lands in `ungraded` -- which
+        # is a FAILING verdict that names no cause, and reads nothing like
+        # the open it is not. That is this file's own lesson about the
+        # macro, one party along.
+        for port in crossing_nets.pad_ports():
+            if port.net in SETTLED:
+                by_net.setdefault(port.net, []).append(port)
         else:
             # Said out loud, because the consequence is silent otherwise: the
             # fifteen analog-to-digital nets then have one reachable end each
