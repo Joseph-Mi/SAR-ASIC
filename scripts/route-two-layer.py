@@ -118,7 +118,7 @@ W, H = template.die_area()
 #: not a condition this project is in. The macro's own 63 met4 pins are the
 #: designed way in.
 MACRO_Y = template.analog_strip()[1]
-MACRO_GDS = template.macro_gds(ROOT)
+MACRO_GDS = template.macro_gds_if_built(ROOT)
 MACRO_OPEN = "met4"
 #: The die, which every drawn shape must stay inside.
 DIE_W, DIE_H = template.die_area()
@@ -428,7 +428,7 @@ def rasterise(layout, nx, ny, own=None):
     # together, which DD-20 makes the thing a candidate is compared against.
     # The macro's own obstacles, in tile coordinates.
     macro = {}
-    if MACRO_GDS.exists():
+    if MACRO_GDS is not None:
         ml = db.Layout()
         ml.read(str(MACRO_GDS))
         mt = ml.top_cell()
@@ -1036,7 +1036,7 @@ def main():
             )
 
     # The macro's pins, read rather than extracted -- see `macro_ports`.
-    if MACRO_GDS.exists():
+    if MACRO_GDS is not None:
         for port in crossing_nets.macro_ports(MACRO_GDS):
             by_net.setdefault(port.net, []).append(port)
 
@@ -1051,7 +1051,7 @@ def main():
         if gds.exists():
             shaped[block.name] = crossing_nets.net_shapes(floorplan.gds_stem(block), gds)
 
-    if MACRO_GDS.exists():
+    if MACRO_GDS is not None:
         shaped[crossing_nets.MACRO] = crossing_nets.macro_shapes(MACRO_GDS)
 
     def SHAPES(port):

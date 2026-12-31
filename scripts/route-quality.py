@@ -170,8 +170,15 @@ def enclosure(found: dict[str, db.Region]) -> list[tuple]:
         cuts = found[name]
         if not cuts.count():
             continue
-        rule = min(ENCLOSURE[name])
-        for side, layer in ((below, found[below]), (above, found[above])):
+        # Each metal by ITS OWN rule. This was `min(ENCLOSURE[name])`, one
+        # number for both, which graded met3's via2 enclosure at 0.040 where
+        # the rule is 0.065 and met4's via3 at 0.060 where it is 0.065. No
+        # cut escaped -- every one measures 0.085 or better -- so the verdict
+        # was right and its margin was not, and "0 cuts under their enclosure
+        # rule" named a rule the deck does not have on three of six pairs.
+        for rule, (side, layer) in zip(
+            ENCLOSURE[name], ((below, found[below]), (above, found[above])), strict=True
+        ):
             depths = []
             for probe in ENCLOSURE_PROBE:
                 shrunk = layer.sized(-int(round(probe * 1000))) if probe else layer
@@ -289,7 +296,7 @@ def _ports_by_net(mod):
         if gds.exists():
             for prt in crossing_nets.ports(block, gds):
                 out.setdefault(prt.net, []).append(prt)
-    if mod.MACRO_GDS.exists():
+    if mod.MACRO_GDS is not None:
         for prt in crossing_nets.macro_ports(mod.MACRO_GDS):
             out.setdefault(prt.net, []).append(prt)
     return out

@@ -71,7 +71,7 @@ PLACE = {_GDS_NAME.get(name, name): (x, y) for name, (x, y, _) in floorplan.PLAC
 #: `force_hi` out of the DENOMINATOR: 32 of 47 graded, reported as "32 nets
 #: whole", with the entire analog-to-digital interface -- the thing the tile
 #: router exists to build -- in the fifteen nobody counted.
-MACRO_GDS = template.macro_gds(ROOT)
+MACRO_GDS = template.macro_gds_if_built(ROOT)
 PLACE[crossing_nets.MACRO] = (0.0, template.analog_strip()[1])
 #: Every net the router draws, from the one definition of that. This was a
 #: third copy and it listed **16**, so `vref`, `vdd` and `vss` were drawn by
@@ -264,10 +264,19 @@ def main():
         # The macro's pins come from its labels, not from an extraction --
         # `macro_ports` explains why -- so they carry no `reach` and the probe
         # below falls back to a box for them.
-        if MACRO_GDS.exists():
+        if MACRO_GDS is not None:
             for port in crossing_nets.macro_ports(MACRO_GDS):
                 if port.net in SETTLED:
                     by_net.setdefault(port.net, []).append(port)
+        else:
+            # Said out loud, because the consequence is silent otherwise: the
+            # fifteen analog-to-digital nets then have one reachable end each
+            # and land in `ungraded`, which fails the verdict below. Without
+            # this line a reader sees fifteen ungraded nets and no cause.
+            print(
+                "  note: no hardened macro is built here, so every net with "
+                "one end on it is UNGRADED below rather than graded"
+            )
 
         # A conductor's bounding box, computed ONCE. Without this the scan
         # asks `Region#interacting` of every conductor for every port, and on

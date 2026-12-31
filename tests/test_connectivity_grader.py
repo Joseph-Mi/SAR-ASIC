@@ -17,7 +17,9 @@ A grader that passes only the first is a grader that sees nothing.
 """
 
 import pathlib
+import subprocess
 import sys
+import textwrap
 
 import pytest
 
@@ -256,8 +258,12 @@ def test_the_probe_box_cannot_reach_a_neighbouring_macro_pin():
     """
     template = pytest.importorskip("template")
     crossing_nets = route_connected.crossing_nets
-    gds = template.macro_gds(ROOT)
-    if not gds.exists():
+    # `macro_gds` raises where no run is built; the `.exists()` this used to
+    # guard with could never be false, because every path it returns was
+    # globbed off the filesystem. So the skip was unreachable and the test
+    # errored instead -- the same dead guard the scripts carried, one level up.
+    gds = template.macro_gds_if_built(ROOT)
+    if gds is None:
         pytest.skip("the hardened macro is not built here")
     pins = crossing_nets.macro_ports(gds)
     assert len(pins) > 1, "fewer than two macro pins: nothing to be close to"
@@ -268,4 +274,70 @@ def test_the_probe_box_cannot_reach_a_neighbouring_macro_pin():
         f"two macro pins are {closest:.3f} um apart and the probe reaches "
         f"{route_connected.PIN_PROBE:.3f} um, so one pin's probe can touch "
         "another pin's metal and invent a short"
+    )
+
+
+@pytest.mark.parametrize("script", ["route-connected.py", "route-quality.py", "route-two-layer.py"])
+def test_the_routing_scripts_import_where_no_macro_is_built(script, tmp_path):
+    """The hardened macro is a build product under a gitignored directory, so
+    a fresh clone and every CI runner have none.
+
+    All three scripts resolved it at MODULE SCOPE with `template.macro_gds`,
+    which raises when no run is there. That is not a failing test, it is a
+    failing COLLECTION: the import runs before any test does, so CI reported
+    `1 error` and ran none of this file -- the gates went from green to
+    absent, which is the loudest version of a skip no other job covers.
+
+    Run as a subprocess with `MACRO_RUNS` pointed at a glob that matches
+    nothing, which is the condition exactly, rather than by deleting
+    anything. A test that needs the macro gone is a test that cannot run
+    beside one that needs it present.
+    """
+    source = textwrap.dedent(f"""
+        import importlib.util, pathlib, sys
+        root = pathlib.Path({str(ROOT)!r})
+        sys.path[:0] = [str(root / p) for p in
+                        ("tech", "reference", "model", "sim", "layout", "scripts")]
+        import template
+        template.MACRO_RUNS = "no/such/run/*/sar_top.klayout.gds"
+        assert template.macro_gds_if_built(root) is None, "the glob still matches"
+        spec = importlib.util.spec_from_file_location(
+            "under_test", root / "scripts" / {script!r})
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        # Only where the module resolves the macro itself. `route-quality`
+        # reaches it through the module it imports and has no `MACRO_GDS` of
+        # its own, so asserting one here failed it for a reason that has
+        # nothing to do with what is under test -- which is importability.
+        found = getattr(module, "MACRO_GDS", None)
+        assert found is None, f"the module found a macro that is not there: {{found}}"
+        print("imported")
+    """)
+    probe = tmp_path / "probe.py"
+    probe.write_text(source)
+    done = subprocess.run([sys.executable, str(probe)], capture_output=True, text=True, timeout=300)
+    assert done.returncode == 0, (
+        f"{script} does not import where the macro is absent, which takes the "
+        f"whole test session with it at collection:\n{done.stderr[-2000:]}"
+    )
+
+
+def test_an_absent_macro_is_refused_rather_than_quietly_narrowing_the_grade():
+    """The control for the test above, and the more important half.
+
+    Importing is necessary and not sufficient: a module that imports and then
+    skips the macro would grade 32 of 47 nets and print `32 nets whole`,
+    which is the exact defect that put the macro in the placement frame in
+    the first place. So the guards must leave those nets UNGRADED, and
+    ungraded must fail.
+
+    Asserted against the source rather than by running the grader, because
+    running it needs a built tile; what is checked here is that the verdict
+    reads `ungraded` at all, so deleting that branch breaks this.
+    """
+    text = (ROOT / "scripts/route-connected.py").read_text()
+    assert "routed-ungraded" in text, "nothing fails on an ungraded net"
+    assert "MACRO_GDS is not None" in text, (
+        "the macro guard is not the reachable form, so an absent macro raises "
+        "at import instead of being graded as absent"
     )

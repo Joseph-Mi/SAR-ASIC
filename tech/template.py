@@ -485,6 +485,36 @@ def macro_gds(root: pathlib.Path) -> pathlib.Path:
     return pathlib.Path(path)
 
 
+def macro_gds_if_built(root: pathlib.Path) -> pathlib.Path | None:
+    """`macro_gds`, or None where the hardened macro is not built here.
+
+    The macro is a build product under a gitignored directory, so a fresh
+    clone and every CI runner have none. `macro_gds` raising is right for a
+    caller that needs the file; it is wrong at MODULE SCOPE, where it makes
+    the module unimportable and takes the whole test session with it at
+    COLLECTION -- which is how this was found, as 1 error and 0 tests run.
+
+    The sharper half is what the raise was hiding. Three scripts resolved the
+    macro at import and then guarded every use with `if MACRO_GDS.exists()`,
+    written to degrade gracefully when it is absent. Those guards could never
+    be false: `macro_gds` globs the filesystem, so every path it returns
+    exists, and the one case they were written for raised before reaching
+    them. A guard that cannot fire is not a guard, and it reads in review
+    exactly like one that can.
+
+    So this returns None and the guards test for it, which makes the absent
+    case reachable. What the callers must then do is refuse rather than
+    narrow: without the macro, the fifteen analog-to-digital nets have one
+    reachable end each and `route-connected` reports them UNGRADED, which
+    fails its verdict. Grading 32 of 47 and printing a pass is the exact
+    defect that motivated putting the macro in the frame to begin with.
+    """
+    try:
+        return macro_gds(root)
+    except FileNotFoundError:
+        return None
+
+
 def macro_obstructions(lef: pathlib.Path) -> dict[str, list[tuple[float, ...]]]:
     """What the hardened macro forbids, per layer, from its own LEF.
 
