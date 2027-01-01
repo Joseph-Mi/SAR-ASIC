@@ -185,7 +185,49 @@ for members in shorts:
 PY
 
 sed 's/^/   /' "$OUT/nets.txt"
+
+# 4. the two halves connectivity cannot reach, both of them geometry
+PYTHONPATH=$PATHS $PYTHON - "$WORK" "$OUT" <<'GEO'
+import pathlib
+import sys
+
+import macro_identity
+import macro_trespass
+import template
+
+work, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+tile = work / "input.gds"
+
+# (a) Is this the macro that was verified? LibreLane's own netgen matched
+# `sar_top` against its netlist, and that verdict reaches this tile only
+# if this tile holds that macro. Geometry says so or nothing does.
+macro = template.macro_gds(pathlib.Path("."))
+same, here, there, differing = macro_identity.compare(tile, macro)
+verdict = "the same macro" if same else "DIFFERENT"
+print(f"   macro identity: tile {here[:16]}  disk {there[:16]}  -> {verdict}")
+if not same:
+    print(f"     against {macro}")
+    for key, mine, theirs in differing[:6]:
+        print(f"     layer {key}: tile {mine} shapes, disk {theirs}")
+
+# (b) Foreign metal on the macro's own metal away from its pins: a weld to
+# an INTERNAL net, which has no label for the union-find above to collide
+# with. The macro carries thousands of internal pieces to land on.
+found = macro_trespass.trespasses(macro_identity.read(tile))
+total = sum(area for _, area, _, _ in found)
+print(f"   foreign metal on macro metal outside a pin: {total:.3f} um2")
+for name, area, pieces, boxes in found:
+    print(f"     {name}: {area:.3f} um2 in {pieces} piece(s) at {', '.join(boxes)}")
+
+(out / "geometry.txt").write_text(f"{0 if same else 1} {len(found)}\n")
+GEO
+
 read -r opens welds < "$OUT/verdict.txt"
-test "$opens" -eq 0 && test "$welds" -eq 0 || {
+read -r wrong_macro trespass < "$OUT/geometry.txt"
+fail=0
+for count in "$opens" "$welds" "$wrong_macro" "$trespass"; do
+    test "$count" -eq 0 || fail=1
+done
+test "$fail" -eq 0 || {
     echo "== TILE BOUNDARY FAILED -- see $OUT/nets.txt =="; exit 1; }
-echo "== tile boundary clean: no route welds to the macro, no net split across it =="
+echo "== tile boundary clean: the verified macro, no weld to it, no net split across it =="

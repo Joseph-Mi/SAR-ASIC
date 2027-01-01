@@ -951,9 +951,33 @@ tile-draft:
 ## 	pass -- without those labels a weld collides with nothing and reads
 ## 	clean, which is this check's own failure mode.
 ##
-## 	What it cannot see, and the flat extraction is what would: a weld to a
-## 	macro net that reaches no pin, and a tile built against the WRONG
-## 	macro, which template.macro_gds records happening once already.
+## 	It also grades the two halves connectivity cannot reach, both of them
+## 	geometry and neither needing a netlist:
+##
+## 	  macro identity -- the tile's sar_top against the macro on disk, as a
+## 	  digest of each layer's merged geometry. LibreLane already matched
+## 	  that macro to its netlist, so this is what makes that verdict
+## 	  TRANSFERABLE; without it the tile merely assumes it holds the macro
+## 	  that was checked. template.macro_gds records that assumption failing
+## 	  once: 70 um against a declared 65, 44 of 60 pins differing.
+##
+## 	  internal trespass -- foreign metal on the macro's own metal away
+## 	  from its pins, which is a weld to a net that has no label for the
+## 	  union-find to collide with. The macro carries 1,869 um2 of internal
+## 	  met2 in 3,404 pieces to land on.
+##
+## 	The two are complementary and do NOT substitute for one another, which
+## 	was measured: a met4 bar bridging two dac_b pins lies on PIN metal, so
+## 	geometry reads a legitimate landing and reports nothing, while the
+## 	union-find calls it a weld of four nets. Geometry cannot tell "lands on
+## 	pin A" from "bridges pin A to pin B"; connectivity can, and is blind to
+## 	the internal case. Mutation-checked: a 0.6 um square on internal met2
+## 	gives 0.122 um2, and one met1 shape moved 5 nm inside the tile's copy
+## 	of the macro reads DIFFERENT.
+##
+## 	With those two, a flat tile LVS would re-derive ground these gates
+## 	already hold. make tile-lvs-flat stays a stub for that reason, to be
+## 	built only if a digest mismatch ever makes it necessary.
 tile-boundary:
 	@PYTHON=$(PYTHON) sh scripts/tile-boundary.sh
 ## tile-lvs-flat: NOT BUILT -- device LVS over the whole tile, macro included

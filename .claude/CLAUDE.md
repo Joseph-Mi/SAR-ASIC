@@ -3087,13 +3087,57 @@ Delete each one when it is fixed.
   macro's 10,805 instances would re-prove what LibreLane's own netgen step
   already matched and what nothing here can change.
 
-  **Two things it cannot see, and `make tile-lvs-flat` is the stub for
-  both.** A weld to a macro net that reaches no pin has no label to collide
-  with. And a tile built against the WRONG macro is self-consistent here --
-  which is not hypothetical: `template.macro_gds` records three callers
-  carrying literals where two named the 70 um run against a declared 65,
-  differing in 44 of 60 pins. The stub enumerates the five steps, of which
-  the extraction is the easy one and a whole-tile schematic is not.
+  **The two things it could not see are closed, and not by the flat
+  extraction this finding used to name.** Both are geometry, both need no
+  netlist, and both now run in the same gate.
+
+  *Macro identity* is what makes LibreLane's verdict transferable.
+  `sar_top`'s layout was already matched to its netlist in
+  `66-netgen-lvs`; that result reaches this tile only if this tile holds
+  that macro, which until now was an assumption -- and
+  `template.macro_gds` records it failing once, three callers carrying
+  literals where two named the 70 um run against a declared 65, differing
+  in 44 of 60 pins. `macro_identity.digest` hashes each layer's MERGED
+  geometry, so a cell renamed or a polygon split differently on import
+  changes nothing; the tile and the disk read `d1da74d5ecc5b392`.
+
+  *Internal trespass* is foreign metal on the macro's own metal away from
+  its pins -- a weld to a net with no label for the union-find to collide
+  with, on 1,869 um2 of internal met2 in 3,404 pieces.
+
+  **The two are complementary, and that was measured after proposing one
+  as a replacement for the other.** The trespass check was offered as the
+  cheap substitute for a flat LVS and it FAILED its own mutation: the met4
+  bar bridging two `dac_b` pins and both supply straps lies on PIN metal,
+  so geometry reads a legitimate landing and reports nothing, while the
+  union-find calls it a weld of four nets. **Geometry cannot tell "a route
+  lands on pin A" from "a route bridges pin A to pin B"; connectivity can,
+  and is blind to the internal case.** Pointed at its own class the same
+  check reports 0.122 um2 and one piece. A gate built from either alone
+  would have looked complete.
+
+  So `make tile-lvs-flat` stays a stub. Every class it would close is now
+  closed, and the internal-weld class is closed BETTER -- exhaustively
+  over geometry rather than dependent on a label existing. Build it only
+  if a digest mismatch ever makes it necessary.
+
+  **A bug this cost, and it is the recurring shape.** `pins()` unioned
+  every layer's pin shapes into one region and subtracted it from every
+  layer's overlap, so a met2 trespass lying under a met4 pin was excused
+  by a shape it cannot touch. A pin invites contact on its OWN layer and
+  on no other -- a figure correct for the layer it came from and wrong
+  for the one it was read into, for the fifth time in this file.
+  `test_a_pin_on_another_layer_does_not_excuse_a_trespass` is the
+  synthetic control, and its partner asserts that a pin on the SAME layer
+  still does excuse one, so the fix cannot be "subtract nothing".
+
+  **And the first digest cried wolf.** It hashed `str(shape)` and called
+  the tile's macro and the macro on disk DIFFERENT while all 34 layers
+  carried identical shape counts -- a guard that fires on every run gets
+  switched off, which `readme-figures` already taught this project once.
+  Mutation-checked both ways now: one met1 shape moved 5 nm inside the
+  tile's copy reads DIFFERENT, and the same geometry nested two ways
+  under differently-named cells reads the same.
 
   **Mutation-checked both ways, and the second is the one that matters.** A
   met4 bar across the macro edge is reported as a weld of four nets, since
