@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import pathlib
 import re
+import subprocess
 
 import block_study
 import noise_study
@@ -133,3 +134,63 @@ def test_nothing_in_this_package_names_an_artifact_without_saying_where_it_is():
         and not any(d in squeezed(line) for d in DIRECTORY)
     ]
     assert not wrong, "an artifact named with no directory:\n" + "\n".join(wrong)
+
+
+def tracked() -> list[str]:
+    """Every file git tracks, Python included -- `sources()` walks the disk."""
+    listed = subprocess.run(
+        ["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=True
+    )
+    return [f for f in listed.stdout.split("\0") if f]
+
+
+def directory_before(line: str, name: str) -> list[str]:
+    """The directory each mention of `name` in `line` is reached through.
+
+    A bare basename is prose -- `docs/` and this repository's own notes
+    name a table mid-sentence and mean the one table -- so it yields
+    nothing. What this reports is a mention that states a path, because
+    that is the one that can be WRONG.
+    """
+    return [
+        match.group(1)
+        for match in re.finditer(rf"([\w./-]*/)?{re.escape(name)}", squeezed(line))
+        if match.group(1)
+    ]
+
+
+def test_no_tracked_file_of_any_kind_points_an_artifact_at_another_directory():
+    """The half the sweep above cannot see, because it reads `*.py` alone.
+
+    The Makefile builds these, the workflows schedule them, the shell
+    scripts pass them to Magic and the documents quote them -- and a path
+    in any of those is exactly as able to name a directory nothing writes
+    to. When the artifacts moved into `studies/output/` it was a `sed`
+    over every file that caught the Makefile, so the check that ran
+    afterwards was weaker than the fix that preceded it.
+
+    A bare basename passes, because prose names a table mid-sentence and
+    means the one table. A path does not get that latitude. Both of
+    `DIRECTORY`'s spellings are accepted, which is the whole reason that
+    constant is shared rather than restated here -- the first version of
+    this test spelled the directory itself and called the nine studies
+    that reach it through `OUTPUT` wrong.
+    """
+    names = sorted(p.name for p in study_points.OUTPUT.iterdir())
+    assert names, "the output directory is empty, so this test proves nothing"
+    wrong = []
+    for path in tracked():
+        if path.startswith("studies/output/"):
+            continue
+        try:
+            lines = (ROOT / path).read_text().splitlines()
+        except (UnicodeDecodeError, FileNotFoundError):
+            continue
+        for number, line in enumerate(lines, 1):
+            for name in names:
+                if name not in line:
+                    continue
+                for where in directory_before(line, name):
+                    if not any(where.endswith(d) for d in DIRECTORY):
+                        wrong.append(f"{path}:{number}: {name} reached through {where!r}")
+    assert not wrong, "an artifact pointed at another directory:\n" + "\n".join(wrong)
