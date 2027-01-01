@@ -1,0 +1,35 @@
+comparator -- extracted capacitance, by net and by pair
+
+capacitors                      60
+total                    51.117 fF
+worst_net                 8.106 fF   prxp/G
+worst_pair                3.070 fF   outn <-> outp
+
+control -- the rails, excluded from both figures above. A table
+that leaves something out has to show what it left out, or an
+exclusion cannot be told from an instrument blind to large numbers.
+vdd <-> vss              17.276 fF
+
+the ten largest signal nets (fF)
+  prxp/G                     8.106
+  clk                        7.811
+  outp                       7.770
+  outn                       7.179
+  prxn/D                     6.138
+  tail/G                     5.448
+  prxp/D                     5.062
+  tail/D                     3.026
+  bref/D                     2.500
+  inp                        2.075
+
+the ten largest signal pairs (fF)
+  outn            outp                 3.070
+  clk             prxp/G               3.058
+  prxn/D          prxp/D               1.800
+  outn            prxp/G               1.745
+  outp            tail/G               1.708
+  prxn/D          tail/G               1.474
+  bref/D          clk                  1.346
+  inp             tail/D               1.144
+  clk             tail/G               0.733
+  outp            prxp/D               0.637

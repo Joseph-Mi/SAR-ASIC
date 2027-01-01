@@ -251,7 +251,7 @@ def off_grid(found: dict[str, db.Region]) -> dict[str, int]:
 #: Trespasses that are known, measured and accepted. The gate passes exactly
 #: these and fails anything else -- including a row here that no longer
 #: reproduces, which means it was fixed and the file is stale.
-TRESPASS_BASELINE = ROOT / "studies/plate_trespass_baseline.txt"
+TRESPASS_BASELINE = ROOT / "studies/output/plate_trespass_baseline.txt"
 
 
 def accepted_trespass() -> dict[tuple[str, str, str], float]:

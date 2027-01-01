@@ -21,7 +21,7 @@ import sys
 import pytest
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
-BASELINE = REPO / "studies/antenna_baseline.txt"
+BASELINE = REPO / "studies/output/antenna_baseline.txt"
 GRADER = REPO / "scripts/antenna-baseline.py"
 
 #: One block with violations and one without, which is all the grader needs to
@@ -101,7 +101,7 @@ def test_the_antenna_target_grades_through_the_baseline():
     makefile = (REPO / "Makefile").read_text()
     target = makefile.split("\nantenna: check-controls\n", 1)[1].split("\n\n##", 1)[0]
     assert "antenna-baseline.py" in target
-    assert "studies/antenna_baseline.txt" in target
+    assert "studies/output/antenna_baseline.txt" in target
 
 
 def test_what_the_baseline_records_is_graded_as_unchanged(tmp_path):

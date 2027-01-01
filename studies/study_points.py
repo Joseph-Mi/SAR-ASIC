@@ -1,5 +1,5 @@
-"""What every study shares: how a point gets its random stream, and how its
-table is laid out.
+"""What every study shares: how a point gets its random stream, how its table
+is laid out, and where that table is written.
 
 Contract: a point's stream depends only on the study's seed and the point's
 coordinates, so adding or reordering points never changes another point's
@@ -8,7 +8,21 @@ numbers, and a table written twice is byte-identical.
 
 from __future__ import annotations
 
+import pathlib
+
 import numpy as np
+
+#: Where every committed study artifact lives, declared once because it had
+#: been spelled three ways in ten places. A reorganisation moved the files
+#: here and rewrote the spelling it could see; the four readers that named
+#: theirs with `pathlib.Path(__file__).with_name(...)` carry no `studies` for
+#: that grep to match, so they went on reading a directory with nothing in it
+#: -- not a stale number, which a diff shows, but a missing file, which took
+#: nine tests, five more as errors and `make figures` down together. Five
+#: further paths were relative to the working directory, so they were right
+#: only because `make` runs from the root. One definition is what makes the
+#: next path fix reach every caller instead of the ones a pattern matches.
+OUTPUT = pathlib.Path(__file__).resolve().parent / "output"
 
 #: A float coordinate joins the seed as an integer count of this many parts per
 #: unit: fine enough that no two points a study could ask for collide.

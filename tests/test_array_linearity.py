@@ -35,7 +35,7 @@ import hashlib
 import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-BASELINE = ROOT / "studies" / "block_baseline.txt"
+BASELINE = ROOT / "studies" / "output" / "block_baseline.txt"
 
 #: Half an LSB is what a code may be wrong by; a whole one is where it stops
 #: existing. The array is graded against the tighter of the two, because the

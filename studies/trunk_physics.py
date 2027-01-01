@@ -22,7 +22,7 @@ all. Only the track term is non-binary. The two are of very different sizes,
 and the large one is the harmless one, so a reader who sizes the problem by
 the total gets the wrong target.
 
-Writes `studies/trunk_physics_baseline.txt`. Needs the PDK and the
+Writes `studies/output/trunk_physics_baseline.txt`. Needs the PDK and the
 extractions `trunk_study`/`block_study` leave under `build/blocks`, so it
 runs in the container.
 """
@@ -42,13 +42,14 @@ import numpy as np
 import block_study
 import plates
 import sky130
+import study_points
 from interface import N_BITS
 
 #: The placements to fit through at once. One coefficient pair has to explain
 #: both, which is what stops the fit from being a two-point curve through two
 #: free parameters.
 PLACEMENTS = (1, 16)
-OUT = pathlib.Path("studies/trunk_physics_baseline.txt")
+OUT = study_points.OUTPUT / "trunk_physics_baseline.txt"
 SUFFIX = {"f": 1e-15, "p": 1e-12, "n": 1e-9, "u": 1e-6, "m": 1e-3, "": 1.0}
 
 

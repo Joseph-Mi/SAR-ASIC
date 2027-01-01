@@ -134,7 +134,7 @@ def main(argv: list[str]) -> int:
         print()
         for line in bad:
             print(f"  {line}")
-        print(f"\nantenna: {len(bad)} disagreement(s) with studies/antenna_baseline.txt")
+        print(f"\nantenna: {len(bad)} disagreement(s) with studies/output/antenna_baseline.txt")
         return 1
     print(f"\nantenna: {len(seen)} known violation(s), none new, none worse")
     return 0

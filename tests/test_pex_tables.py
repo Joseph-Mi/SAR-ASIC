@@ -122,7 +122,7 @@ def test_a_blocks_paths_are_derived_from_its_identity():
     """One fact per block, so a netlist and a table cannot disagree."""
     for block in BLOCKS:
         assert block.netlist.name == f"{block.name}.pex.spice"
-        assert block.baseline == pex_table.ROOT / f"studies/{block.name}_pex_baseline.txt"
+        assert block.baseline == pex_table.ROOT / f"studies/output/{block.name}_pex_baseline.txt"
         assert block.gds == pex_table.ROOT / f"build/layout/{block.name}.gds"
 
 
@@ -282,10 +282,10 @@ def test_one_refused_block_does_not_stop_the_others(tmp_path, monkeypatch):
     )
 
     assert pex_table.main([]) == 1, "a refused block must make the run fail"
-    assert (tmp_path / "studies/good_pex_baseline.txt").exists(), (
+    assert (tmp_path / "studies/output/good_pex_baseline.txt").exists(), (
         "the stale block stopped the sound one from being written"
     )
-    assert not (tmp_path / "studies/stale_pex_baseline.txt").exists()
+    assert not (tmp_path / "studies/output/stale_pex_baseline.txt").exists()
 
 
 def test_a_cell_whose_name_merely_starts_the_same_is_not_read(tmp_path):

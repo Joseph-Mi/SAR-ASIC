@@ -20,7 +20,7 @@ the ten largest signal nets (fF)
   b4                        66.605
   b3                        46.479
   b2                        46.094
-  b1                        45.206
+  b1                        45.207
 
 the ten largest signal pairs (fF)
   b8              b9                 354.930

@@ -139,7 +139,7 @@ rewrite. This module also holds the Pelgrom functions, the bridge from a
 statistical sigma to silicon area.
 
 **`yield_study.py`** sweeps matching across resolutions and writes
-`studies/yield_baseline.txt`. That file is committed, so a change to the model
+`studies/output/yield_baseline.txt`. That file is committed, so a change to the model
 shows up as a reviewable diff rather than as a number nobody compared.
 
 ---
@@ -439,7 +439,7 @@ benefit: it is slower settling and a larger charge kick on VREF.
 
 ```bash
 make model    # every test above, a few seconds
-make study    # regenerate studies/yield_baseline.txt, commit the diff
+make study    # regenerate studies/output/yield_baseline.txt, commit the diff
 ```
 
 The baseline's columns are documented at the top of `yield_study.py`. Read
