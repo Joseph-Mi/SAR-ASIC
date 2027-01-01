@@ -18,11 +18,27 @@ cells**, and that is worth knowing before suspecting a block.
   1479 um of route, 74 vias
 ```
 
-The remaining eighteen nets -- `bit_dac[0..9]`, `cmp_clk`, `cmp_out`,
-`cmp_out_n`, `force_en`, `phi_conv`, `phi_dac`, `sample`, `vin` -- have one
-analog terminal each because the other end is the digital macro. They are
-the analog-to-digital phase and are not drawn here. `tile-lvs` lists them
-as "not checkable here", which is a statement about scope and not a hole.
+The remaining sixteen nets -- `dac_b[0..9]`, `cmp_clk`, `cmp_out`,
+`cmp_out_n`, `force_hi`, `sample`, `vin` -- have one analog terminal each
+because the other end is the digital macro, and `tile-lvs` lists them as
+"not checkable here". That list is read out of its own run rather than
+recalled: this paragraph said eighteen and named `bit_dac[0..9]`,
+`force_en`, `phi_conv` and `phi_dac`, none of which the script prints.
+
+**They are checkable, and `make tile-boundary` checks them.** Not as a
+circuit -- the far side of that boundary has no netlist in this
+repository -- but as CONDUCTORS: the macro is stripped to interconnect,
+its 60 pin labels are graded beside the blocks' 100 terminals, and
+union-find over Magic's `.ext` says which share a node. Two labels of
+different nets on one node is a weld, which is the one defect that hides
+there, since DRC cannot see a short and `tile-lvs` compares against
+`xschem/sar_analog.sch`, which has no macro on it.
+
+So "not checkable here" is a statement about that script's scope. It was
+also a hole until this gate existed, and two narrower ones remain: a weld
+to a macro net reaching no pin has no label to collide with, and a tile
+built against the wrong macro is self-consistent. `make tile-lvs-flat` is
+the stub for both.
 
 ## How a candidate is graded
 
@@ -34,6 +50,7 @@ merge into one polygon and one polygon breaks no rule.
 
 ```
   sh scripts/tile-lvs.sh          GDS=<gds> OUT=<dir>
+  sh scripts/tile-boundary.sh     GDS=<gds> OUT=<dir>
   sak-drc.sh -b -w <dir> <gds>
 ```
 

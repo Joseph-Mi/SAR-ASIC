@@ -253,52 +253,28 @@ PY
 PYTHONPATH=$PATHS $PYTHON - "$OUT" "$CELL" <<'PY'
 import json
 import pathlib
-import re
 import sys
+
+import ext_nodes
 
 out, cell = pathlib.Path(sys.argv[1]), sys.argv[2]
 labels = json.loads((out / "labels.json").read_text())
-parent: dict[str, str] = {}
-
-
-def find(name):
-    parent.setdefault(name, name)
-    while parent[name] != name:
-        parent[name] = parent[parent[name]]
-        name = parent[name]
-    return name
-
-
 assumed = set((out / "assumed.txt").read_text().split())
 
+# Union-find lives in `ext_nodes` because `tile-boundary.sh` grades the
+# same way over a different extraction. Two copies of this would be two
+# things to fix, and this repository's record is that only one of them
+# ever gets fixed.
+found = ext_nodes.Nodes((out / f"{cell}.ext").read_text(), assumed)
 
-def plain(name):
-    """An assumed net's `top_uq1` is `top`; any other name is its own."""
-    stem = re.sub(r"_uq\d+$", "", name)
-    return stem if stem in assumed else name
-
-
-for line in (out / f"{cell}.ext").read_text().splitlines():
-    names = [plain(name) for name in re.findall(r'"([^"]*)"', line)]
-    if line.startswith(("node ", "substrate ")) and names:
-        find(names[0])
-    elif line.startswith("equiv "):
-        parent[find(names[1])] = find(names[0])
-
-lost = sorted({label for label, *_ in labels if label not in parent})
+lost = sorted({label for label, *_ in labels if label not in found})
 if lost:
     raise SystemExit(f"labels Magic did not attach to any node: {lost}")
 
-nets: dict[str, dict[str, list[str]]] = {}
-nodes: dict[str, dict[str, list[str]]] = {}
-for label, net, block, terminal in labels:
-    node = find(label)
-    nets.setdefault(net, {}).setdefault(node, []).append(f"{block}.{terminal}")
-    nodes.setdefault(node, {}).setdefault(net, []).append(f"{block}.{terminal}")
-
+nets, nodes, opens, shorts = ext_nodes.grade(
+    [(label, net, f"{block}.{terminal}") for label, net, block, terminal in labels], found
+)
 shared = [n for n, m in nets.items() if sum(map(len, m.values())) > 1]
-opens = sorted(n for n in shared if len(nets[n]) > 1)
-shorts = [m for m in nodes.values() if len(m) > 1]
 single = sorted(set(nets) - set(shared))
 lines = [
     f"nets on two or more block terminals: {len(shared)}",
