@@ -122,7 +122,7 @@ def test_a_blocks_paths_are_derived_from_its_identity():
     """One fact per block, so a netlist and a table cannot disagree."""
     for block in BLOCKS:
         assert block.netlist.name == f"{block.name}.pex.spice"
-        assert block.baseline == pex_table.ROOT / f"studies/{block.name}_pex_baseline.txt"
+        assert block.baseline == pex_table.ROOT / f"studies/output/{block.name}_pex_baseline.txt"
         assert block.gds == pex_table.ROOT / f"build/layout/{block.name}.gds"
 
 
