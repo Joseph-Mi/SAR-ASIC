@@ -930,6 +930,20 @@ lvs-dac-switch: dac-switch-layout
 ## 	which no packing can beat. Writes build/tile/sar_tile_draft.gds.
 tile-draft:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):layout $(PYTHON) scripts/tile-draft.py
+## antenna-model: what earns a gate relief, measured on synthetic layouts
+## 	Eight one-gate cases through the same antennacheck the tile is graded by,
+## 	each held to a documented verdict; two MUST violate. Seconds per case,
+## 	against the tile's 89 minutes -- the mechanism is established here and
+## 	only the conclusion is checked there.
+## 	What it establishes: a junction on the net grants relief and no cell
+## 	boundary or nesting depth hides it, but only once the junction is
+## 	REACHABLE at the plane being etched. `far` carries a junction and still
+## 	violates, because the path to it climbs to met4 while `model partial`
+## 	gives plane met3 the metal up to met3 only -- which is the tile's six
+## 	violations exactly, and `hop_up` is the repair.
+antenna-model:
+	@PYTHON=$(PYTHON) sh scripts/antenna-model.sh
+
 ## tile-antenna: antenna on the ROUTED TILE -- routes included, macro included
 ## 	NOT in tile-signoff and not a PR gate: 89 minutes, because the macro's
 ## 	devices are extracted too. Run it deliberately, like make thresholds.

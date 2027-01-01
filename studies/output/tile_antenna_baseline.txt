@@ -48,16 +48,44 @@
 # file and is not repeated: the binary-sized switches put a full branch's
 # routing on 1/512 of the MSB's gate.
 #
-# KNOWN AND UNFIXED. The three candidate repairs for the glue rows, cheapest
-# first: an antenna diode on each of the six nets at the glue's edge, which is
-# local and robust and adds devices, so the netlist, the sheet and LVS all move
-# with it; breaking each route's met3 run with a via down to met2 and back,
-# which costs no devices and is the router's to do, bounded and collision-
-# checked per DD-20; or driving those inputs from a buffer inside the glue, so
-# the gate gains a local drain, which is the root cause and the most work. None
-# is a DRC question -- the running KLayout decks carry no antenna rule at all
-# and `sak-drc.sh` never issues `antennacheck`, so all five decks are clean on
-# a question none of them asks.
+# THE MECHANISM, measured rather than argued (`make antenna-model`, eight
+# synthetic one-gate cases, seconds each). A junction anywhere on the net
+# grants relief, and no cell boundary or nesting depth hides it -- so these
+# are NOT an artifact of checking a hierarchy. Relief arrives only once the
+# junction is REACHABLE at the plane being etched: Magic's `model partial`
+# gives plane met3 the metal up to met3 only. These gates reach their only
+# junction -- the macro's output driver -- by climbing to met4, so while met3
+# is etched the charge has nowhere to go. That is why every metal3 row here
+# reads the bare limit 400 while the one metal4 row reads 2786.92: the same
+# junction is connected by then. The `far` control reproduces it at 2258.01
+# against the glue's 2071.24, on the same 0.075 um2 gate.
+#
+# KNOWN AND UNFIXED. The repairs, corrected by that measurement:
+#
+#   * Move the long run UP to met4, so met3 carries only a short stub beside
+#     the gate and the junction attaches at met4. No devices, the router's to
+#     do, bounded and collision-checked per DD-20. Proven by the `hop_up`
+#     control: same junction, same 100 um conductor, clean.
+#   * An antenna diode on each of the six nets at the glue's edge -- a
+#     junction reachable at met1, so relief at every plane. Local and robust,
+#     and it adds devices, so the netlist, the sheet and LVS move with it.
+#     Proven by the `diode` control. Note the tech file says "checks w/diode
+#     diffusion are not modeled"; that is about diode DEVICES, and a plain
+#     diffusion region is credited -- measured, not assumed.
+#   * Buffer those inputs inside the glue, giving each gate a local drain.
+#     Root cause, most work.
+#
+# WHAT THIS FILE SAID BEFORE, and it was wrong: "a via down to met2 and back".
+# Hopping DOWN cannot help, because met2 is already present while met3 is
+# etched, so the run stays attached to the gate; the violation follows the
+# long run to whichever plane it is put on. The `hop_down` control comes back
+# clean for a reason that does not transfer -- its met2 reaches the gate only
+# through met3, so it is not attached during met2 etch at all -- and reading
+# that as "down works too" is the trap the control is kept to mark.
+#
+# None of it is a DRC question -- the running KLayout decks carry no antenna
+# rule at all and `sak-drc.sh` never issues `antennacheck`, so all five decks
+# are clean on a question none of them asks.
 #
 # block            device  plane   ratio    limit
   sar_tile_routed  glue_0  metal3  2071.24  400
