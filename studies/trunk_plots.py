@@ -1,6 +1,6 @@
 """Draw the trunk model and what it does to linearity.
 
-Reads `studies/trunk_baseline.txt`, so it needs neither the PDK nor Magic.
+Reads `studies/output/trunk_baseline.txt`, so it needs neither the PDK nor Magic.
 The linearity panels are not sketches: every code's DAC level is computed
 from the measured weights by the charge-balance law the array obeys.
 """
@@ -16,7 +16,7 @@ import house
 import sky130
 
 N_BITS = 10
-BASELINE = pathlib.Path("studies/trunk_baseline.txt")
+BASELINE = pathlib.Path("studies/output/trunk_baseline.txt")
 #: Codes either side of mid-scale to draw the transfer curve over. The defect
 #: is at the MSB transition and is invisible at full scale.
 WINDOW = 6
@@ -250,7 +250,7 @@ def trunk_linearity(out_dir: pathlib.Path = pathlib.Path("build/studies")) -> pa
     return house.save(fig, out_dir / "trunk-linearity.png")
 
 
-BLOCK_BASELINE = pathlib.Path("studies/block_baseline.txt")
+BLOCK_BASELINE = pathlib.Path("studies/output/block_baseline.txt")
 
 
 def block_table(path: pathlib.Path = BLOCK_BASELINE) -> dict[str, np.ndarray]:

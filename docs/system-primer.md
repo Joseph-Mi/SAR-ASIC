@@ -84,7 +84,7 @@ that single node and carries it to that branch's switch.
 ![The branch weight model](img/trunk-model.png)
 
 *Left: the physical picture. Right: the measured trunk parasitic per unit,
-from `studies/trunk_baseline.txt`. Flat is what keeps the array binary.*
+from `studies/output/trunk_baseline.txt`. Flat is what keeps the array binary.*
 
 
 The trunk is drawn as a line, and a line on silicon is a capacitor. It runs
@@ -207,7 +207,7 @@ arithmetic (`mismatch.gradient_dnl_msb`).
 
 ![Block-interleave sweep](img/block-sweep.png)
 
-Every row extracted, `studies/block_baseline.txt`, `make blocks`:
+Every row extracted, `studies/output/block_baseline.txt`, `make blocks`:
 
 ```
    block   dnl_lsb  folded  grad_per_s   s*(1.0 LSB)  s*(0.5 LSB)   load_fF
@@ -558,10 +558,10 @@ The rules that came out of them, each paid for:
 | `sim/corner_baseline.txt` | the corner acceptance |
 | `sim/offset_baseline.txt`, `offset_draws.txt` | the comparator's offset spread, per part |
 | `sim/leakage_baseline.txt` | the off-switch leak, with the solver-floor control |
-| `studies/yield_baseline.txt` | resolution and unit size against yield |
-| `studies/placement_baseline.txt` | grouped against interleaved, over a signed gradient sweep |
-| `studies/noise_baseline.txt` | the noise budget |
-| `studies/unit_baseline.txt` | the unit-size sweep, axis by axis |
+| `studies/output/yield_baseline.txt` | resolution and unit size against yield |
+| `studies/output/placement_baseline.txt` | grouped against interleaved, over a signed gradient sweep |
+| `studies/output/noise_baseline.txt` | the noise budget |
+| `studies/output/unit_baseline.txt` | the unit-size sweep, axis by axis |
 
 These are the chip's actual claims. Prose that disagrees with them is wrong.
 
@@ -689,8 +689,8 @@ number is in question
 ```
 sim/threshold_baseline.txt  corner_baseline.txt
 sim/offset_baseline.txt  leakage_baseline.txt
-studies/yield_baseline.txt  placement_baseline.txt
-studies/noise_baseline.txt  unit_baseline.txt
+studies/output/yield_baseline.txt  placement_baseline.txt
+studies/output/noise_baseline.txt  unit_baseline.txt
 ```
 
 **5. The circuits**

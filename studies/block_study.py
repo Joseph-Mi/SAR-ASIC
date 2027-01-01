@@ -14,7 +14,7 @@ figure of merit that combines both failures:
 the widest end-to-end gradient the array survives. `DNL_routing` is measured
 from an extraction of that exact placement; the coefficient is
 `mismatch.gradient_dnl_msb`, which is exact arithmetic. Writes
-`studies/block_baseline.txt`.
+`studies/output/block_baseline.txt`.
 
 Needs the PDK, Magic and gdspy, so it runs in the container.
 """
@@ -47,7 +47,7 @@ GUARD_PATCH = (
     "every row of this study would silently be the default placement')\n"
 )
 WORK = pathlib.Path("build/blocks")
-OUT = pathlib.Path("studies/block_baseline.txt")
+OUT = pathlib.Path("studies/output/block_baseline.txt")
 PATHS = "tech:reference:model:layout"
 SUFFIX = {"f": 1e-15, "p": 1e-12, "n": 1e-9, "u": 1e-6, "m": 1e-3, "": 1.0}
 

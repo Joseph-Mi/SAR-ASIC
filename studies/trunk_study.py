@@ -11,7 +11,7 @@ proportional to `2**k` the array would still be binary and the trunks would
 cost only a little speed; it is not, because a one-unit branch still needs a
 whole trunk.
 
-Writes `studies/trunk_baseline.txt`. Needs the PDK and Magic, so it runs in
+Writes `studies/output/trunk_baseline.txt`. Needs the PDK and Magic, so it runs in
 the container; `trunk_plots.py` draws the committed table and needs neither.
 """
 
@@ -48,7 +48,7 @@ PERMUTATIONS = {
     "grouped": "np.arange(2 ** n)",
 }
 PLACEMENTS = tuple(PERMUTATIONS)
-OUT = pathlib.Path("studies/trunk_baseline.txt")
+OUT = pathlib.Path("studies/output/trunk_baseline.txt")
 
 
 def farads(token: str) -> float:

@@ -246,7 +246,7 @@ short of the spacing.
   that costs is a timing question this cannot answer: there is no project SDC,
   and the route from the macro across the die is a second term and undrawn.
   The next SDC has to account for it; the figures are in
-  `studies/glue_pex_baseline.txt` and in the commit that wrote it.
+  `studies/output/glue_pex_baseline.txt` and in the commit that wrote it.
 * **`dac_switches` carries 2 antenna violations**, found by `make antenna`
   when the block list was unified. Not the glue's and not touched here.
   Quoted as 34 until the counter was fixed: that figure was boxes in the

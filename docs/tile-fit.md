@@ -24,7 +24,7 @@ The DAC switch block alone, drawn and gated:
 | drawn bbox | 319.070 x 59.835 um |
 | DRC | 0 on all five decks |
 | LVS | matching uniquely, no property errors |
-| PEX | extracted (`studies/dac_switches_pex_baseline.txt`) |
+| PEX | extracted (`studies/output/dac_switches_pex_baseline.txt`) |
 | **band it must fit** | **39.230 tall x 309.110 wide** |
 | over by | **20.605 um in height, 9.960 um in width** |
 

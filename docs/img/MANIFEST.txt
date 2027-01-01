@@ -22,21 +22,21 @@ linearity.png  reference/interface.py  96647c273d0760d8
 
 placement.png  studies/plots.py  ce6f0bb630ecb755
 placement.png  figures/house.py  186bbd203981d154
-placement.png  studies/placement_baseline.txt  4cf49fd69ba4fcfd
+placement.png  studies/output/placement_baseline.txt  4cf49fd69ba4fcfd
 
 trunk-model.png  studies/trunk_plots.py  c2ca03709cf5e37b
 trunk-model.png  figures/house.py  186bbd203981d154
-trunk-model.png  studies/trunk_baseline.txt  bd966fbbc6f535c6
+trunk-model.png  studies/output/trunk_baseline.txt  bd966fbbc6f535c6
 trunk-model.png  tech/sky130.py  c3f3b97805b9d86d
 
 trunk-linearity.png  studies/trunk_plots.py  c2ca03709cf5e37b
 trunk-linearity.png  figures/house.py  186bbd203981d154
-trunk-linearity.png  studies/trunk_baseline.txt  bd966fbbc6f535c6
+trunk-linearity.png  studies/output/trunk_baseline.txt  bd966fbbc6f535c6
 trunk-linearity.png  tech/sky130.py  c3f3b97805b9d86d
 
 block-sweep.png  studies/trunk_plots.py  c2ca03709cf5e37b
 block-sweep.png  figures/house.py  186bbd203981d154
-block-sweep.png  studies/block_baseline.txt  65fde7ac69ad305c
+block-sweep.png  studies/output/block_baseline.txt  65fde7ac69ad305c
 
 limits.png  studies/diagrams.py  b384962946fbf4e0
 limits.png  figures/house.py  186bbd203981d154

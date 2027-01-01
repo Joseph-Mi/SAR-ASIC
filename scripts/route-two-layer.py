@@ -420,7 +420,7 @@ def rasterise(layout, nx, ny, own=None):
     # comparator's plates, clean on five DRC decks, LVS, `route-connected`
     # and every other term of `route-quality`, because metal above a plate
     # breaks no width or spacing rule. `scripts/route-quality.py` grades it
-    # now and `studies/plate_trespass_baseline.txt` records the one accepted
+    # now and `studies/output/plate_trespass_baseline.txt` records the one accepted
     # case.
     #
     # Why it is not simply added to met4 here: the paragraph above is the

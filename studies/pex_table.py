@@ -113,7 +113,7 @@ class Block:
 
     @property
     def baseline(self) -> pathlib.Path:
-        return self.base / "studies" / f"{self.name}_pex_baseline.txt"
+        return self.base / "studies" / "output" / f"{self.name}_pex_baseline.txt"
 
     @property
     def gds(self) -> pathlib.Path:
@@ -333,6 +333,7 @@ def main(argv: list[str] | None = None) -> int:
             # run that finished.
             refusals.append(f"  {block.name}: {refused}")
             continue
+        block.baseline.parent.mkdir(parents=True, exist_ok=True)
         block.baseline.write_text(written)
         print(f"  wrote {block.baseline}")
         print("\n".join(f"  {line}" for line in written.splitlines()[3:6]))

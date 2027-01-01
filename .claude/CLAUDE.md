@@ -330,7 +330,7 @@ at four bits, 256 times at ten.
 
 So grouped loses a code at `s = 1/255.749`, four parts in a thousand across
 the array. Measured over ten thousand arrays per point
-(`studies/placement_baseline.txt`, `make placement`, drawn by
+(`studies/output/placement_baseline.txt`, `make placement`, drawn by
 `plots.plot_placement`): at `s = -0.3%` grouped scraps 0.05% of parts, at
 `-0.4%` it scraps **62%**, and at `-0.5%` and beyond it scraps **all** of
 them and the model declines to report an ENOB at all. Interleaved scraps
@@ -1861,7 +1861,7 @@ Delete each one when it is fixed.
   machinery already existed -- what was missing was only that it could not
   see a second block's plates.
 
-  Graded by `make route-quality` against `studies/plate_trespass_baseline.txt`,
+  Graded by `make route-quality` against `studies/output/plate_trespass_baseline.txt`,
   which now holds no rows and is the strictest this check has been: any
   foreign net over any block's plates fails as new. What it can no longer
   catch is a row going stale, there being none.

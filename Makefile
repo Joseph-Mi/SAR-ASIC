@@ -650,7 +650,7 @@ pex-phase-gen: phase-gen-layout
 	 OUT=$(BUILD_DIR)/phasegen/pex sh scripts/comparator-pex.sh
 
 ## phase-gen-pex-table: the committed per-net and per-pair capacitance
-## 	Writes studies/phase_gen_pex_baseline.txt. This is what a repack of the
+## 	Writes studies/output/phase_gen_pex_baseline.txt. This is what a repack of the
 ## 	router is judged against -- worst_net is what shorter wires buy and
 ## 	worst_pair is what closer tracks cost, and a repack trades one for the
 ## 	other rather than simply winning.
@@ -667,7 +667,7 @@ pex-tables:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):studies $(PYTHON) studies/pex_table.py
 
 ## blocks: sweep block-interleave granularity, extracting every placement
-## 	Writes studies/block_baseline.txt. Each point draws an array and runs
+## 	Writes studies/output/block_baseline.txt. Each point draws an array and runs
 ## 	Magic over it, so this needs the PDK; a few minutes for the ten rows.
 blocks:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):layout:$(STUDY_DIR) $(PYTHON) $(STUDY_DIR)/block_study.py
@@ -733,7 +733,7 @@ pex-glue: glue-layout
 	 OUT=$(BUILD_DIR)/glue/pex sh scripts/comparator-pex.sh
 
 ## glue-pex-table: the committed per-net and per-pair capacitance
-## 	Writes studies/glue_pex_baseline.txt. A repack of this block is judged
+## 	Writes studies/output/glue_pex_baseline.txt. A repack of this block is judged
 ## 	on worst_net and worst_pair rather than on area: the gated bus is ten
 ## 	nets that must stay alike, so a spread between them is the quantity.
 glue-pex-table: pex-glue
@@ -792,7 +792,7 @@ check-controls:
 ## 	reached by a command the DRC flow never issues. The control is a layout
 ## 	built to violate, so a clean result means the check ran rather than that
 ## 	nothing was asked.
-## 	The verdict is studies/antenna_baseline.txt, which records the two known
+## 	The verdict is studies/output/antenna_baseline.txt, which records the two known
 ## 	and unfixed violations in dac_switches -- the one-unit LSB and dummy
 ## 	branches, whose gate area is 1/512 of the MSB's while the wire reaching
 ## 	them does not shrink at all. A new violation, a worse ratio, a recorded
@@ -826,7 +826,7 @@ antenna: check-controls
 	        sh scripts/antenna-check.sh || true; \
 	done; \
 	$(PYTHON) scripts/antenna-baseline.py \
-	    studies/antenna_baseline.txt $(BUILD_DIR)/antenna $(DRAWN_BLOCKS)
+	    studies/output/antenna_baseline.txt $(BUILD_DIR)/antenna $(DRAWN_BLOCKS)
 
 ## extract-check: ask Magic's extractor the four questions LVS never asks
 ## 	A duplicate node is one name on two conductors -- an OPEN that the
@@ -1086,7 +1086,7 @@ pex-dac-switch: dac-switch-layout
 	 OUT=$(BUILD_DIR)/dacsw/pex sh scripts/comparator-pex.sh
 
 ## dac-switch-pex-table: the committed per-net and per-pair capacitance
-## 	Writes studies/dac_switches_pex_baseline.txt. The block is 103 logic
+## 	Writes studies/output/dac_switches_pex_baseline.txt. The block is 103 logic
 ## 	nets on 121 metal4 lanes in channels between the rows, so worst_pair is
 ## 	the quantity a repack moves: tracks sit closer here than they would
 ## 	above the block, which is what buying the height back cost.

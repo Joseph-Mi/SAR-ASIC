@@ -282,10 +282,10 @@ def test_one_refused_block_does_not_stop_the_others(tmp_path, monkeypatch):
     )
 
     assert pex_table.main([]) == 1, "a refused block must make the run fail"
-    assert (tmp_path / "studies/good_pex_baseline.txt").exists(), (
+    assert (tmp_path / "studies/output/good_pex_baseline.txt").exists(), (
         "the stale block stopped the sound one from being written"
     )
-    assert not (tmp_path / "studies/stale_pex_baseline.txt").exists()
+    assert not (tmp_path / "studies/output/stale_pex_baseline.txt").exists()
 
 
 def test_a_cell_whose_name_merely_starts_the_same_is_not_read(tmp_path):
