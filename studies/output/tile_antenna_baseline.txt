@@ -60,7 +60,21 @@
 # junction is connected by then. The `far` control reproduces it at 2258.01
 # against the glue's 2071.24, on the same 0.075 um2 gate.
 #
-# KNOWN AND UNFIXED. The repairs, corrected by that measurement:
+# FIXED, by the second repair below, and this file now records only the two
+# `dac_switches` rows that were always here. What the fix measured:
+#
+#   before   glue_0 metal3  2071.24 1937.51 1792.99 837.319 721.775 670.872
+#   after    none -- all six gone, at an unchanged route (48 nets, 0 failed)
+#   control  dnd metal4 7649.07 and dn0 metal3 434.721, CARRIED OVER to six
+#            digits, which is what says this run measured the same quantity
+#            as the one above rather than quietly measuring less
+#
+# Twelve islands were drawn, not six: only wire length decides which of the
+# macro-driven nets cross the limit on any given route, so the set is derived
+# from who DRIVES each net (`scripts/glue-layout.py:diode_nets`). The six rows
+# above are what one particular route happened to expose.
+#
+# The repairs as they were written, with the one that worked marked:
 #
 #   * Move the long run UP to met4, so met3 carries only a short stub beside
 #     the gate and the junction attaches at met4. Proven by the `hop_up`
@@ -75,7 +89,7 @@
 #     is 92.4% free over the strip, so it is not broad occupancy. Reopening
 #     this means naming it, and then either opening a met4 corridor (a
 #     floorplan change) or raising the stub, which costs the budget below.
-#   * An antenna diode on each of the six nets at the glue's edge -- a
+#   * TAKEN: an antenna diode on each of the six nets at the glue's edge -- a
 #     junction reachable at met1, so relief at every plane. Local and robust,
 #     and it adds devices, so the netlist, the sheet and LVS move with it.
 #     Proven by the `diode` control, and with the met4 hop not routing this
@@ -84,12 +98,33 @@
 #     diode DEVICES, and a plain diffusion region IS credited -- measured,
 #     not assumed.
 #
-#     What it would take: six diffusion regions with a met1 contact at the
-#     glue's edge, on `dac_b[0,1,2,5,9]` and the sixth row's net, each tied
-#     to its net where the route lands. `analog.force_glue_devices` gains
-#     them, so the glue's netlist, its schematic and `make lvs-glue` all move
-#     together -- which is the cost, and it is bounded and local, where the
-#     routing repair is neither.
+#     What it actually took, and it cost LESS than this file predicted. The
+#     prediction was that `analog.force_glue_devices`, the glue's schematic
+#     and `make lvs-glue` would all move together. They did not move at all:
+#     Magic extracts a bare diffusion as junction area attributed to the NET
+#     and writes no `device` line, so LVS reads 148 devices and 89 nets
+#     before and after. That count is two results -- no device confirms the
+#     extraction finding, and no NET confirms every island is connected,
+#     since a floating one would be an eighty-ninth.
+#
+#     Twelve islands of 0.410 um square, in a band above the bus ports, in
+#     substrate with no n-well over it -- `layout/antenna_diode.py`, drawn by
+#     `make glue-layout`, measured by the `drawn` case of `make
+#     antenna-model`, which is this exact construction called through the
+#     shipped generator rather than a stand-in beside it.
+#
+#     Cost: the glue goes 368.0 -> 393.1 um2, all of it height, and 0.150 fF
+#     on each protected net. That capacitance is a second, independent
+#     measurement of the islands: 0.168 um2 at the PDK's own zero-bias
+#     junction capacitance predicts 1.840 fF over twelve against 1.803 fF
+#     extracted, 2% -- so the diffusion drawn is the diffusion intended,
+#     confirmed by a route with nothing in common with the antenna checker.
+#
+#     The trap it had to avoid: an n+ island inside an N-WELL is an ohmic
+#     contact, not a junction. It would protect nothing while still being
+#     diffusion on the net, which the checker may well credit -- a fix that
+#     passes its own gate and leaves the chip exposed. `no_nwell_over`
+#     asserts the band is well-free and the build fails if it is not.
 #   * Buffer those inputs inside the glue, giving each gate a local drain.
 #     Root cause, most work.
 #
@@ -106,11 +141,5 @@
 # are clean on a question none of them asks.
 #
 # block            device  plane   ratio    limit
-  sar_tile_routed  glue_0  metal3  2071.24  400
-  sar_tile_routed  glue_0  metal3  1937.51  400
-  sar_tile_routed  glue_0  metal3  1792.99  400
-  sar_tile_routed  glue_0  metal3  837.319  400
-  sar_tile_routed  glue_0  metal3  721.775  400
-  sar_tile_routed  glue_0  metal3  670.872  400
   sar_tile_routed  dnd     metal4  7649.07  2786.92
   sar_tile_routed  dn0     metal3  434.721  400

@@ -26,7 +26,7 @@ All of it on `build/layout/glue.gds` at `GLUE_ROWS` 4, 18.180 x 21.625 um -- 20.
 | Magic DRC, `drc(full)` | clean |
 | KLayout FEOL, BEOL, pin, zero-area | clean |
 | netgen | 148 devices, 89 nets, circuits match uniquely, no property errors |
-| antenna (Magic `antennacheck`) | 0 violations **as a block**; the control fires 6. Six in the TILE -- see below |
+| antenna (Magic `antennacheck`) | 0 violations **as a block**; the control fires 6. Six in the TILE, now fixed by the islands -- see below |
 | density (max, `met_min_ca_density`) | li1 17.85%, m1 24.65%, m2 26.89%, m3/m4/m5 0.00%, against 60% / 76%; the control fires at 69.44% |
 | ERC (`m1.x`..`m5.x`, `floating_met=true`) | 0; the control fires `m1.x` and `m2.x` |
 | PEX | 501 capacitors, 143.391 fF at cthresh 0.01 fF |

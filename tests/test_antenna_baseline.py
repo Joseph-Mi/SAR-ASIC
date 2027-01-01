@@ -195,21 +195,34 @@ def grade_with(baseline, directory, blocks):
     )
 
 
-def test_the_tile_records_violations_the_per_block_run_cannot_see():
-    """Antenna is a ROUTING quantity, so the two scopes ask different things.
+def test_no_glue_gate_is_left_without_a_discharge_path():
+    """The six that routing exposed are fixed, and this is what holds it.
 
-    Six of the tile's violations are on the glue block's gates, and the
-    glue block ALONE is clean -- its own log reports nothing with
-    `antennacheck finished`, so the check ran. Their conductor is
-    inter-block route metal, which the block does not contain. This test
-    is what stops the two baselines being read as the same measurement at
-    different sizes.
+    Antenna is a ROUTING quantity, so the two scopes ask different questions:
+    the glue block ALONE reported nothing -- its own log says `antennacheck
+    finished`, so the check ran -- while the tile reported six on its gates,
+    because their conductor is inter-block route metal the block does not
+    contain. That is why `make tile-antenna` exists and why its baseline is
+    separate, and none of it stops being true now that the rows are gone.
+
+    What closed them is twelve n+ islands in the glue
+    (`layout/antenna_diode.py`, `tests/test_antenna_diode.py`), each a
+    junction reachable at met1 and therefore attached from the first metal
+    etch onward -- where the macro's own output driver, their only other
+    junction, is reachable only by climbing to met4.
+
+    This test fails if a glue row comes back, which is the right way for it
+    to fail: twelve nets are protected and only the six with the longest runs
+    ever showed, so a re-route can expose a different one, and that would
+    mean an island is not doing its job rather than that a new net needs one.
     """
-    tile = tile_rows()
-    glue_in_tile = [r for r in tile if r[1] == "glue_0"]
-    assert len(glue_in_tile) == 6, f"expected six glue rows, got {len(glue_in_tile)}"
-    assert all(plane == "metal3" for _, _, plane, _, _ in glue_in_tile)
-    assert all(ratio > limit for *_, ratio, limit in glue_in_tile)
+    assert not [r for r in tile_rows() if "glue" in r[1]], (
+        "a glue gate is over the antenna limit again. Every net the macro "
+        "drives into that block already has an island, so this is an island "
+        "failing rather than a net needing one: check that the band is still "
+        "clear of n-well and still contacted, with `make antenna-model` and "
+        "tests/test_antenna_diode.py"
+    )
     assert not [r for r in rows() if "glue" in r[0]], (
         "the per-block baseline now records a glue violation, so the two scopes "
         "no longer differ the way this file says they do"
