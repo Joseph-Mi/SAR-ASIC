@@ -74,7 +74,7 @@ from metrics import sigma_dnl_msb_analytic
 from noise import sampled_noise_lsb
 from settling import sampling_loop_resistance
 
-BASELINE = pathlib.Path(__file__).with_name("unit_baseline.txt")
+BASELINE = study_points.OUTPUT / "unit_baseline.txt"
 
 #: Which corner the resistances are read at. The clock is set by the slowest
 #: sampling corner (M3 Step 6), so that is the one a size has to survive.

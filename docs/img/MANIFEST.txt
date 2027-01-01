@@ -24,17 +24,17 @@ placement.png  studies/plots.py  ce6f0bb630ecb755
 placement.png  figures/house.py  186bbd203981d154
 placement.png  studies/output/placement_baseline.txt  966d7df7765b400c
 
-trunk-model.png  studies/trunk_plots.py  e1273abfe3d3ed4d
+trunk-model.png  studies/trunk_plots.py  7b5ca3de20f9b4dd
 trunk-model.png  figures/house.py  186bbd203981d154
 trunk-model.png  studies/output/trunk_baseline.txt  8801b46021a53440
 trunk-model.png  tech/sky130.py  c3f3b97805b9d86d
 
-trunk-linearity.png  studies/trunk_plots.py  e1273abfe3d3ed4d
+trunk-linearity.png  studies/trunk_plots.py  7b5ca3de20f9b4dd
 trunk-linearity.png  figures/house.py  186bbd203981d154
 trunk-linearity.png  studies/output/trunk_baseline.txt  8801b46021a53440
 trunk-linearity.png  tech/sky130.py  c3f3b97805b9d86d
 
-block-sweep.png  studies/trunk_plots.py  e1273abfe3d3ed4d
+block-sweep.png  studies/trunk_plots.py  7b5ca3de20f9b4dd
 block-sweep.png  figures/house.py  186bbd203981d154
 block-sweep.png  studies/output/block_baseline.txt  b87edf780b351a50
 

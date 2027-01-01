@@ -42,13 +42,14 @@ import numpy as np
 import block_study
 import plates
 import sky130
+import study_points
 from interface import N_BITS
 
 #: The placements to fit through at once. One coefficient pair has to explain
 #: both, which is what stops the fit from being a two-point curve through two
 #: free parameters.
 PLACEMENTS = (1, 16)
-OUT = pathlib.Path("studies/output/trunk_physics_baseline.txt")
+OUT = study_points.OUTPUT / "trunk_physics_baseline.txt"
 SUFFIX = {"f": 1e-15, "p": 1e-12, "n": 1e-9, "u": 1e-6, "m": 1e-3, "": 1.0}
 
 

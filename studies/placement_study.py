@@ -58,7 +58,7 @@ from mismatch import (
     sigma_from_area,
 )
 
-BASELINE = pathlib.Path(__file__).with_name("placement_baseline.txt")
+BASELINE = study_points.OUTPUT / "placement_baseline.txt"
 
 #: The placements compared, by the permutation each one is.
 PLACEMENTS = {"grouped": row_major, "interleaved": interleaved}

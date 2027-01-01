@@ -34,7 +34,7 @@ from dynamic import enob_of
 from metrics import has_missing_codes, inl, msb_dnl, sigma_dnl_msb_analytic
 from mismatch import gradient, random_units
 
-BASELINE = pathlib.Path(__file__).with_name("yield_baseline.txt")
+BASELINE = study_points.OUTPUT / "yield_baseline.txt"
 
 
 @dataclass(frozen=True)

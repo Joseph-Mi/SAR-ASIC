@@ -48,7 +48,7 @@ from sar import ideal_units, sar_convert
 #: Volts per microvolt, for the column that reports noise in microvolts.
 MICROVOLT = 1e-6
 
-BASELINE = pathlib.Path(__file__).with_name("noise_baseline.txt")
+BASELINE = study_points.OUTPUT / "noise_baseline.txt"
 
 #: RMS error of a perfect quantiser, in LSB. The floor every point is read
 #: against, and what makes the reported resolution equal the nominal one when

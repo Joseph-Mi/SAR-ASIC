@@ -28,6 +28,7 @@ import sys
 import mismatch
 import plates
 import sky130
+import study_points
 
 #: Magic's coupling threshold. Swept when this was first run: 0.1, 0.01 and
 #: 0.001 fF all read the same 70 couplings and 3701.855 fF, and 0.5 misses
@@ -48,7 +49,7 @@ PERMUTATIONS = {
     "grouped": "np.arange(2 ** n)",
 }
 PLACEMENTS = tuple(PERMUTATIONS)
-OUT = pathlib.Path("studies/output/trunk_baseline.txt")
+OUT = study_points.OUTPUT / "trunk_baseline.txt"
 
 
 def farads(token: str) -> float:
