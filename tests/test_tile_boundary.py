@@ -14,9 +14,10 @@ everywhere, which is the half most likely to break silently.
 
 import pathlib
 
+import pytest
+
 import ext_nodes
 import macro_blackbox
-import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TILE = ROOT / "build" / "tile" / "sar_tile_routed.gds"
