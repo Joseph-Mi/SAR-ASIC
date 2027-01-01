@@ -246,7 +246,7 @@ short of the spacing.
 ## Open
 
 * **The faces are the shipped ones and the placement does not settle them.**
-  `PLACEMENT` puts the block at (281.945, 133.375), centred in the gap above
+  `PLACEMENT` puts the block at (281.945, 134.070), in the gap above
   the comparator and 0.380 from the DAC switches' right edge -- so "the face
   the consumer is on" would read as *left* for `bit_dac[9:0]` and `phi_dac`,
   not bottom. Measured, that is not the cheap answer and not the obvious one:
@@ -324,8 +324,18 @@ set from who drives each net rather than from the baseline's rows.
 
 **What it costs.** 368.0 -> 393.1 um2, +6.8%, all of it height: 1.385 um,
 which the 11.520 um gap between the comparator and the strip's edge absorbs.
-The glue is re-centred in that gap (5.760 um either way, was 6.455/6.450).
-On the area bound for the digital split it is 0.075 um of strip height.
+The block does not move: it grows upward, so the gap goes 6.455/6.450 to
+6.455/5.065. On the area bound for the digital split it is 0.075 um of strip
+height.
+
+**Re-centring it is measured to be worse, which is why it did not move.**
+Dropping it 0.695 um to even the gaps up routes -- 48 nets, 0 failed -- and
+the tile then fails DRC with four `met1.2` and two `via.4a`: a met1 route
+passes 0.095 um from `dac_switches`' own met1 against a 0.140 rule, and
+`route-repair` refuses 24 notch fills instead of 1 rather than risk a short
+for them. At 134.070 every deck is clean. The symmetry was a means to a
+channel on both sides and the channel is already there, so the end is what
+was kept.
 
 **Two things that had to be measured rather than reasoned.** The island's
 metal2 landing was first drawn at the DIFFUSION's 0.410 um, which is a figure

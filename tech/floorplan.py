@@ -270,16 +270,21 @@ PLACEMENT: dict[str, tuple[float, float, str]] = {
     # measured on the DAC's stripe corridor, met4 at 0.30 wide with 0.30
     # spacing does not fit a lane in it.
     #
-    # So it is centred in its gap instead: the comparator tops out at
-    # 127.615 and the strip ends at 160.760, which leaves 5.760 um either
-    # way, about nine met4 tracks. It costs the twelve macro-bound nets
-    # 5.76 um each, and it is the deliberate trade. The figures were 6.455
-    # and 6.450 at a y of 134.070, before the block grew 1.385 um to carry
-    # the antenna islands its macro-driven gates need.
+    # So it keeps a channel on both sides instead: the comparator tops out at
+    # 127.615 and the strip ends at 160.760, which leaves 6.455 um below and
+    # 5.065 above, about eight met4 tracks on the thinner side. It costs the
+    # twelve macro-bound nets 5.07 um each, and it is the deliberate trade.
+    #
+    # The two were 6.455 and 6.450 until the block grew 1.385 um for its
+    # antenna islands. Evening them up again -- y 133.375 -- routes and then
+    # FAILS DRC, four met1.2 and two via.4a, because a met1 route then passes
+    # 0.095 um from `dac_switches`' met1; at 134.070 the tile is clean on all
+    # five decks. Symmetry was the means and a channel is the end, so the
+    # block stays where the tile is clean.
     # Horizontally nothing moved: still 0.380 from the DAC switches' right
     # edge, so the eleven that leave pay one clearance, and `phi_conv` pays
     # 52.685 um and is one net.
-    "glue": (281.945, 133.375, "R0"),
+    "glue": (281.945, 134.070, "R0"),
 }
 
 

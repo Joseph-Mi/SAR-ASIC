@@ -432,16 +432,26 @@ def test_the_glue_keeps_a_routing_gap_above_and_below_it():
     on the DAC's stripe corridor, met4 at 0.30 wide with 0.30 spacing does not
     fit a lane in it.
 
-    So the glue is centred in its gap instead. Below it is the comparator,
-    topping out at 127.615; above is the strip's edge. Centred leaves 5.760
-    um either way, about nine met4 tracks, and costs the macro-bound nets
-    5.76 um each -- which is the trade, taken deliberately.
+    So the glue keeps a real channel on both sides. Below it is the
+    comparator, topping out at 127.615; above is the strip's edge. It sits at
+    134.070 with 6.455 um below and 5.065 above -- about eight met4 tracks on
+    the thinner side -- and that costs the macro-bound nets 5.07 um each,
+    which is the trade, taken deliberately.
 
-    The figures were 6.455 and 6.450 until the block grew 1.385 um to carry
-    its antenna islands, which lifted its top toward the strip's edge and left
-    5.065 above against 6.455 below. Re-centring is a placement change and not
-    a new argument: the reasoning above is why the gap exists at all, and the
-    band only changed how much of it sits on each side.
+    **Centring it was tried and is measured to be worse.** The two gaps were
+    6.455 and 6.450 until the block grew 1.385 um for its antenna islands,
+    which left 5.065 above. Moving it down 0.695 um to even them up routes --
+    48 nets, 0 failed -- and the tile then FAILS DRC: four `met1.2` and two
+    `via.4a` violations, where a met1 route passes 0.095 um from
+    `dac_switches`' own met1 against a 0.140 rule, and `route-repair` refuses
+    24 notch fills instead of 1 rather than risk a short for them. At 134.070
+    the same tile is clean on all five decks.
+
+    So this asserts a CHANNEL on each side and not symmetry. Symmetry was a
+    means -- the docstring above says the point is room to turn -- and when
+    the means costs six DRC violations and the end is already met, the end is
+    what the test should hold. `tests/test_stripe_lane.py` carries the same
+    placement and a guard that the two agree.
     """
     _, height = template.analog_strip()
     placed = dict((p[0], p) for p in floorplan.placed())
@@ -454,6 +464,11 @@ def test_the_glue_keeps_a_routing_gap_above_and_below_it():
         f"the glue has {gap_below:.3f} um below and {gap_above:.3f} above; "
         "under a micrometre is not a routing channel, it is a clearance"
     )
-    assert gap_below == pytest.approx(gap_above, abs=0.05), (
-        f"the glue is not centred in its gap: {gap_below:.3f} below against {gap_above:.3f} above"
+    # Four met4 tracks at the 0.60 um a lane needs, which the docstring's own
+    # stripe-corridor measurement is where that figure comes from. Not
+    # symmetry: see above, where symmetry is measured to cost six violations.
+    assert min(gap_below, gap_above) >= 2.4, (
+        f"the glue has {gap_below:.3f} um below and {gap_above:.3f} above; the "
+        "thinner side no longer holds four met4 lanes, which is what the nets "
+        "leaving the top face need to spread onto"
     )
