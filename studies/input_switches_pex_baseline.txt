@@ -1,25 +1,25 @@
 input switches -- extracted capacitance, by net and by pair
 
 capacitors                      99
-total                   842.149 fF
-worst_net               356.773 fF   vs
+total                   848.920 fF
+worst_net               356.774 fF   vs
 worst_pair              104.010 fF   b9 <-> vs
 
 control -- the rails, excluded from both figures above. A table
 that leaves something out has to show what it left out, or an
 exclusion cannot be told from an instrument blind to large numbers.
-phi_bot_n <-> vdd       160.370 fF
+phi_bot_n <-> vdd       160.590 fF
 
 the ten largest signal nets (fF)
-  vs                       356.773
-  b9                       227.400
-  phi_bot_n                154.397
-  b8                       145.698
-  phi_bot                  143.323
-  b7                        74.962
-  b6                        26.729
-  bd                        23.229
-  b4                        17.812
+  vs                       356.774
+  b9                       227.687
+  phi_bot_n                154.601
+  b8                       146.223
+  phi_bot                  143.022
+  b7                        79.451
+  b6                        35.586
+  bd                        22.915
+  b4                        17.875
   b5                        16.880
 
 the ten largest signal pairs (fF)
@@ -27,9 +27,9 @@ the ten largest signal pairs (fF)
   b8              vs                  54.120
   phi_bot_n       vs                  48.563
   phi_bot         vs                  48.376
-  b8              b9                  32.256
+  b8              b9                  32.434
   b7              vs                  27.745
   b9              phi_bot_n           25.619
   b9              phi_bot             24.733
-  b7              b8                  15.189
+  b7              b8                  15.390
   b6              vs                  13.875
