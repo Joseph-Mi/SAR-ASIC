@@ -1018,7 +1018,16 @@ route-draw:
 ## 	`tile-signoff` depended on the router happening not to need it. One
 ## 	re-route ended that: 22 KLayout violations and a Magic abut error,
 ## 	every one of them this pass's own defect class, every one cleared.
-route-two-layer:
+## 	Depends on `tile-draft` because it BUILDS ON IT. The router reads
+## 	build/tile/sar_tile_draft.gds for the block instances and adds routes to
+## 	it, so a draft older than the placement puts the routes at the ledger's
+## 	coordinates and the blocks at the ledger's previous ones. That happened:
+## 	lifting the array 1 um left a three-day-old draft in place and 25 nets
+## 	came out drawn-but-not-connected. The self-check caught it, but only
+## 	because the placement moved far enough to break connectivity outright --
+## 	a change inside a block would leave the draft stale and the nets joined,
+## 	and nothing would say so.
+route-two-layer: tile-draft
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/route-two-layer.py
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):sim:layout $(PYTHON) scripts/route-repair.py \
 		$(BUILD_DIR)/tile/sar_tile_routed.gds $(BUILD_DIR)/tile/sar_tile_routed.repaired.gds

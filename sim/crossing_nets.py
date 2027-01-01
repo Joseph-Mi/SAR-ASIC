@@ -204,9 +204,26 @@ _DRAWN = set(INSTANCES) | set(UNSHEETED)
 
 
 def _attemptable(net) -> bool:
-    """Two or more parties that a route can actually land on."""
+    """Two or more parties that a route can actually land on.
+
+    `PAD` counts, and that it did not is why the tile had no `vin` net.
+    `vin`'s only drawn terminal is the input switches and its other party is
+    a pad, so it scored one and was never attempted -- which reads in the
+    router's report as "fewer than two drawn terminals", exactly like a net
+    with nothing at the far end. It is the same defect `crossing_nets`
+    records for `bit_dac[9:0]` and the same one `SETTLED` records for
+    `vref`: **a net that was never attempted looks identical to a net that
+    was tried and lost**, and this file has now paid for that three times.
+
+    What changed is that the pads became reachable rather than that the
+    rule was wrong. They are template pins with declared geometry
+    (`pad_ports`), so a route can be given a coordinate to land on; until
+    something read the DEF there was nowhere to send it.
+    """
     reachable = len([t for t in net.terminals if t[0] in _DRAWN])
     if DIGITAL in net.elsewhere:
+        reachable += 1
+    if PAD in net.elsewhere:
         reachable += 1
     return reachable >= 2
 
@@ -435,6 +452,87 @@ def macro_ports(path: pathlib.Path) -> list[Port]:
         raise KeyError(f"{path} carries no pin label for {sorted(missing)}")
     _as_asked(path, found)
     return found
+
+
+#: The tile's own analog pads, as a party a route can land on. A block name
+#: rather than a block: `PLACE` offsets every port by its block's origin, and
+#: these are already in tile coordinates, so the router places it at (0, 0).
+PADS = "analog_pads"
+
+
+def pad_ports() -> list[Port]:
+    """The analog pads this design claims, as ports a route can reach.
+
+    Deliberately not `ports()`, for `macro_ports`' reason: a pad is not a
+    block this project draws. It is the platform's, declared in the vendored
+    DEF that the pins are actually placed from, and what a tile router needs
+    from it is where it is. `escapes` and `to_face` are empty rather than
+    guessed, as the macro's are.
+
+    Which pad carries which signal is `pins.UA`, still provisional as that
+    file says -- so this reads the assignment rather than restating it, and
+    a reordering there moves the routes without touching this.
+
+    Only the pads a net actually claims are returned. A pad with no net is
+    not a port, it is a pin the project did not buy, and handing the router
+    one would be inviting it to draw metal to an unbonded pad -- which
+    `pins.ANALOG_WIDTH` exists to prevent.
+    """
+    import template
+
+    placed = {pin.bit: pin for pin in template.pins() if pin.name == "ua"}
+    found = []
+    for net, party in sorted(boundary().items()):
+        if party != PAD:
+            continue
+        bit = analog_pin(net)
+        if bit is None:
+            raise KeyError(f"{net} is a pad net with no `ua` index in pins.UA")
+        if bit not in placed:
+            raise KeyError(f"the template draws no ua[{bit}] for {net}")
+        pin = placed[bit]
+        found.append(
+            Port(
+                block=PADS,
+                terminal=f"ua[{bit}]",
+                net=net,
+                layer=pin.layer,
+                x=pin.x,
+                y=pin.y,
+                size=(0.0, 0.0),
+                to_face={},
+                escapes={},
+            )
+        )
+    return found
+
+
+def pad_shapes():
+    """What a route may land on at a pad: the pad's own rectangle.
+
+    Same contract as `net_shapes` and `macro_shapes` -- a closure from a
+    port to `{layer: [rects]}` in the block's frame, which for the pads is
+    the tile's own, since `PLACE` puts them at the origin.
+
+    THE RECTANGLE AND NOT THE POINT, which is the whole reason this exists
+    rather than the ports alone being enough. `terminals()` turns a port's
+    shapes into grid cells and a point produces none, so the first version
+    of this -- ports with no shapes, copying `macro_ports`, which gets its
+    own from `macro_shapes` -- failed all three pins with "no free metal
+    near a port". A pad is 0.9 x 1.0 um, which is a dozen cells of the
+    0.28 um grid; the label position is zero.
+    """
+    import template
+
+    rects = {
+        f"ua[{pin.bit}]": (pin.layer, pin.extent) for pin in template.pins() if pin.name == "ua"
+    }
+
+    def shapes(port):
+        found = rects.get(port.terminal)
+        return {} if found is None else {found[0]: [found[1]]}
+
+    return shapes
 
 
 #: Half a database unit of the hardened macro, which is the finest difference

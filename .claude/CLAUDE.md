@@ -3080,6 +3080,55 @@ Delete each one when it is fixed.
   at a twenty-micrometre pitch, routing does -- so it is answered when the
   strip is drawn, and `info.yaml` regenerates from the map when it is.
 
+  **The strip is drawn and the declared order routes, which is weaker than
+  deciding it.** `vin`->`ua[0]`, `vref`->`ua[1]`, `vcm`->`ua[2]` draws at 143,
+  309 and 335 um with 4, 9 and 5 vias, every tile gate green. No alternative
+  ordering has been measured, so what is established is that this one is
+  routable and not that it is the best of the six: `vin` draws shortest only
+  because `ua[0]` is the easternmost of the three pads and the input switches
+  are the easternmost block. `pins.py` keeps its provisional marking for that
+  reason.
+
+  What the routing did settle is the *corridor*, and it cost a micrometre of
+  floorplan. All three nets must run east past the array before they may turn
+  north, because DD-13 bans routing over the plates, so they share one band
+  rather than taking one each -- three met4 wires at minimum rules need
+  3 * 0.300 + 2 * 0.300 = 1.500 um and the array left 0.940. The array is
+  lifted 1.0 um off the die edge for it (`tech/floorplan.py`), which the DAC's
+  band pays for: 67.120 -> 66.120, and the worst unshared eight-row ordering
+  no longer fits. `tests/test_dac_floorplan.py` has what that is and is not.
+
+- **The router draws where the platform paints its supplies, and the lane is
+  the only thing standing between that and a short.** `route-two-layer.py`
+  never mentioned a stripe until the analog pins were routed, so the keep-out
+  `tests/test_stripe_lane.py` grades had no mechanism behind it and every
+  tile before this one missed the lane by luck. The first net ever sent to a
+  pad ran 0.490 um of met4 from y 0.035 to 90.685 at x 192.115..192.605,
+  inside `LANE` = 191.000..197.940.
+
+  **Neither half of the tile's own gate could see it.** DRC cannot, because a
+  stripe merging with route metal is one legal polygon -- DD-20's whole
+  subject. LVS cannot, because the stripes are not drawn yet: the platform
+  paints them from its own script at submission. So all five decks, LVS and
+  every term of `route-quality` called that tile clean, and the only thing
+  that disagreed was a test grading an outcome nothing produced.
+
+  `rasterise` bars it now, and **where** is the reusable half. Applied to the
+  grid `rasterise` returns at the top of `main`, the ban left the route
+  byte-identical -- 335 / 309 / 143 um and 207 vias, the same figures to the
+  micrometre -- because every net rebuilds its own maps by calling
+  `rasterise` again with its own MiM waiver. A keep-out that changes no path
+  is a keep-out that was not consulted, which is this file's rule about
+  confirming a mechanism against the mechanism that is running.
+
+  Grown by 0.245 um and not `WIRE / 2`: a via pad comes out 0.490 um across.
+  Only met4, because only met4 is painted -- `stripe_lanes` carries the DAC's
+  crossings underneath on met3 and below and that stays open.
+
+  What is still open is the rest of the stripe finding above: whether the
+  analog half wants its own pair, and how the digital macro's straps join
+  these two.
+
 ---
 
 ## Design for test (non-negotiable)

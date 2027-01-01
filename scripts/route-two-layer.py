@@ -33,6 +33,7 @@ sys.path[:0] = [str(ROOT / p) for p in ("tech", "reference", "model", "sim", "la
 import crossing_nets  # noqa: E402
 import floorplan  # noqa: E402
 import sky130  # noqa: E402
+import stripe_lanes  # noqa: E402
 import template  # noqa: E402
 
 # A 1 um wire on a 1 um grid is coarse: with the obstacle map grown by half
@@ -237,6 +238,10 @@ PLACE = {name: (x, y) for name, (x, y, _) in floorplan.PLACEMENT.items()}
 #: terminal is not attempted -- which reads identically to a net that was
 #: attempted and lost. Sixteen crossings sat in that gap.
 PLACE[crossing_nets.MACRO] = (0.0, MACRO_Y)
+# The analog pads are already in tile coordinates -- they are the template's,
+# not a block's -- so their pseudo-block sits at the origin and `PLACE` adds
+# nothing. Same shape as the macro above, for the same reason.
+PLACE[crossing_nets.PADS] = (0.0, 0.0)
 
 
 #: The block whose plates are the converter's weighting elements, and the
@@ -633,7 +638,103 @@ def rasterise(layout, nx, ny, own=None):
             maps.append(blocked)
         out.append(maps[0])
         via_out.append(maps[1])
+    _bar_the_supply_lane(out, via_out, nx, ny)
     return out, via_out
+
+
+#: The widest half-extent a route puts down on met4, measured rather than
+#: assumed: a via pad comes out 0.490 um across, so this is what keeps a
+#: track's own metal out of the lane where `WIRE / 2` would not.
+LANE_MARGIN = 0.245
+
+
+def _bar_the_supply_lane(out, via_out, nx, ny):
+    """Make the platform's met4 supply lane an obstacle, on every map.
+
+    The platform paints two met4 stripes through the strip at
+    `stripe_lanes.STRIPE_X`, and met4 drawn there merges with a stripe into
+    ONE LEGAL POLYGON -- a short to a supply that breaks no width or spacing
+    rule, so all five decks call it clean. `tests/test_stripe_lane.py`
+    exists for that reason, and this has to be an obstacle rather than
+    something checked afterwards: by the time a gate sees it the tile is
+    drawn.
+
+    Every route before this one missed the lane by luck. Nothing in this
+    file mentioned a stripe, and the first net ever sent to an analog pad
+    ran 90 um straight up the middle of it.
+
+    **It lives in `rasterise` because the search does not use the map the
+    caller holds.** Applied once to the grid `rasterise` returns at the top
+    of `main`, the ban measured as doing nothing at all: every net rebuilds
+    its own maps here with its own MiM waiver, so a ban written anywhere
+    else is overwritten before a single net is searched. The route came out
+    byte-identical, which is the tell -- a keep-out that changes no path is
+    a keep-out that was not consulted.
+
+    Only met4, because only met4 is painted. `stripe_lanes` cut the DAC's
+    met4 lanes and carried them underneath on met3 and below, and that
+    crossing stays open. Vias are barred too: a via3's met4 pad lands in the
+    lane however the wire approaches it.
+    """
+    lo = stripe_lanes.STRIPE_X[0] - LANE_MARGIN
+    hi = stripe_lanes.STRIPE_X[-1] + stripe_lanes.STRIPE_WIDTH + LANE_MARGIN
+    al = LAYER_INDEX["met4"]
+    for ax in range(max(0, int(math.floor(lo / STEP))), min(nx, int(math.ceil(hi / STEP)) + 1)):
+        for ay in range(ny):
+            out[al][ay * nx + ax] = 1
+            via_out[al][ay * nx + ax] = 1
+
+
+def _terminal_runs(paths, px, py, layers, reach=6.0):
+    """Each path end near this port, with the straight run it finishes on.
+
+    Yields `(cells, layer, across)`, where `across` is the index of the
+    TRANSVERSE axis -- 0 when the run travels in y and its x must move, 1
+    when the reverse. The caller redraws those cells at the port's own
+    coordinate on that axis.
+
+    Walks back while the transverse index holds and the layer does not
+    change, so a run stops at the first corner and at a via. That is what
+    makes moving it safe without a collision search of its own: **a corner
+    absorbs the offset by changing its LENGTH rather than its width**, and a
+    via's pad is 0.490 um against a 0.300 um wire, so it swallows the shift.
+    The move itself is bounded by half a track, 0.140 um.
+
+    Two guards, because this draws metal somewhere the search did not put
+    it. The end must be within `reach` of the port along the travel axis,
+    so a path that merely happens to end on this layer is not dragged; and
+    it must already be within one STEP across, so what moves is a run that
+    was aiming at this port and missed by the grid, never one aimed
+    elsewhere.
+    """
+    for path in paths:
+        if len(path) < 2:
+            continue
+        for end in (0, -1):
+            cell = path[end]
+            if cell[2] not in layers:
+                continue
+            nxt = path[1] if end == 0 else path[-2]
+            if nxt[2] != cell[2]:
+                continue
+            if nxt[0] == cell[0] and nxt[1] != cell[1]:
+                across, want, have = 0, px, cell[0] * STEP
+                along = abs(cell[1] * STEP - py)
+            elif nxt[1] == cell[1] and nxt[0] != cell[0]:
+                across, want, have = 1, py, cell[1] * STEP
+                along = abs(cell[0] * STEP - px)
+            else:
+                continue
+            if along > reach or abs(want - have) > STEP or abs(want - have) < 1e-9:
+                continue
+            order = path if end == -1 else list(reversed(path))
+            run = []
+            for step in reversed(order):
+                if step[2] != cell[2] or step[across] != cell[across]:
+                    break
+                run.append((step[0], step[1]))
+            if len(run) > 1:
+                yield tuple(run), cell[2], across
 
 
 def search(
@@ -1011,6 +1112,7 @@ def main():
     dbu = layout.dbu
     nx, ny = int((W - EDGE) / STEP), int((H - EDGE) / STEP)
     blocked, via_blocked = rasterise(layout, nx, ny)
+
     for i, (_, _, _) in enumerate(LAYERS):
         free = nx * ny - sum(blocked[i])
         name = {v: k for k, v in LAYER_INDEX.items()}.get(i, f"layer{i}")
@@ -1039,6 +1141,12 @@ def main():
         for port in crossing_nets.macro_ports(MACRO_GDS):
             by_net.setdefault(port.net, []).append(port)
 
+    # The tile's own analog pads, read from the vendored DEF. Without these
+    # `vin` has one endpoint and is skipped, which is why the routed tile
+    # carried no `vin` net at all while reporting 47 of 47 drawn.
+    for port in crossing_nets.pad_ports():
+        by_net.setdefault(port.net, []).append(port)
+
     # One extraction per block, reused for every port in it. `net_shapes`
     # runs KLayout's netlist extractor, which is seconds a block, so doing
     # it per port would be minutes of the run.
@@ -1052,6 +1160,7 @@ def main():
 
     if MACRO_GDS is not None:
         shaped[crossing_nets.MACRO] = crossing_nets.macro_shapes(MACRO_GDS)
+    shaped[crossing_nets.PADS] = crossing_nets.pad_shapes()
 
     def SHAPES(port):
         fn = shaped.get(port.block)
@@ -2003,6 +2112,17 @@ def main():
     drawn_by_net: dict = {}
     #: Every port bridge's grid residual, so the span below can report itself.
     bridged: list[float] = []
+    #: Cells whose DRAWN coordinate is the port's rather than the track's.
+    #: Keyed by the path cell, valued by the real micrometre point to draw
+    #: it at, so the terminal run of a landing comes out as one rectangle of
+    #: constant width centred on the thing it lands on.
+    moved: dict[tuple[int, int, int], tuple[float, float]] = {}
+    #: `(straightened, refused)`, because a pass that did not run and a pass
+    #: with nothing to do print the same nothing.
+    straight = [0, 0]
+    #: `(px, py, layer)` of each landing whose run now arrives on the
+    #: port's axis, so the bridge there has nothing left to reconcile.
+    straightened_at: set = set()
 
     #: Every rectangle this run drew, with the net and the call site that
     #: drew it, when ROUTE_DUMP=1. The slivers this router leaves are two
@@ -2057,6 +2177,39 @@ def main():
             for layers in touched.values():
                 here |= layers
 
+            # STRAIGHTEN THE TERMINAL RUN ONTO THE PORT'S AXIS.
+            #
+            # The search runs on `STEP` tracks and a port sits wherever its
+            # block put it: measured over this tile, 197 of 200 port axes are
+            # off-track, by up to STEP/2. Reconciled afterwards -- by the
+            # bridge below, or by `route-repair.flush_landings` -- the wire
+            # ends up 0.360 um wide where WIRE is 0.300, centred on neither
+            # axis, for as far as the repair reaches. On `force_en` that
+            # bulge is 3.8 um long.
+            #
+            # There is no grid to snap to instead. Only the 0.005 um
+            # manufacturing grid catches all 200 axes, a 3-billion-cell
+            # search against today's 0.96 million; half the step buys two
+            # ports of two hundred. So the coarse grid stays for the SEARCH
+            # and the final approach gets its exact geometry: the terminal
+            # straight run is DRAWN at the port's own axis, end to end, one
+            # rectangle of constant width concentric with the port.
+            #
+            # **Above the ledger check on purpose.** That check skips every
+            # port of the hardened macro, because the macro is placed by the
+            # split rather than by the ledger and is not in
+            # `floorplan.drawn()` -- so the first version of this sat inside
+            # the corridor loop below and reported `0 straightened, 0 left`,
+            # which is what a pass that never runs reports.
+            for run, al, across in _terminal_runs(paths, px, py, here):
+                for cx, cy in run:
+                    moved[(cx, cy, al)] = (
+                        px if across == 0 else cx * STEP,
+                        py if across == 1 else cy * STEP,
+                    )
+                straightened_at.add((px, py, al))
+                straight[0] += 1
+
             # The escape corridor has to be DRAWN, not merely freed. Freeing
             # it let the search begin anywhere along it, so a path could join
             # two points in freed space 139 um from the ports they stood for
@@ -2099,6 +2252,7 @@ def main():
                         spots.append((al, v))
             for al, spot in spots:
                 tx, ty, face = spot[0], spot[1], spot[2]
+                straightened = (px, py, al) in straightened_at
                 # THE BRIDGE SPANS BOTH GRIDS, which is what keeps its edges
                 # collinear with the wire it joins.
                 #
@@ -2118,12 +2272,29 @@ def main():
                 # bounded by the FEATURE rather than by the shape it joins
                 # -- DD-20's rule, whose three failures all ran a fill to
                 # the far end of a trunk.
+                # Where the run was straightened the bridge has nothing to
+                # reconcile -- the wire already arrives on the port's axis --
+                # so it is drawn at that axis too, which makes it a
+                # continuation of the same rectangle rather than a wider box
+                # laid over the end of it.
+                ax_x = px if (straightened and face in ("bottom", "top")) else tx
+                ax_y = py if (straightened and face in ("left", "right")) else ty
                 if face in ("left", "right"):
-                    run = (min(px, tx), min(py, ty) - half, max(px, tx), max(py, ty) + half)
-                    residual = abs(py - ty)
+                    run = (
+                        min(px, tx),
+                        min(py, ax_y) - half,
+                        max(px, tx),
+                        max(py, ax_y) + half,
+                    )
+                    residual = abs(py - ax_y)
                 else:
-                    run = (min(px, tx) - half, min(py, ty), max(px, tx) + half, max(py, ty))
-                    residual = abs(px - tx)
+                    run = (
+                        min(px, ax_x) - half,
+                        min(py, ty),
+                        max(px, ax_x) + half,
+                        max(py, ty),
+                    )
+                    residual = abs(px - ax_x)
                 # SAY WHAT THE SPAN WAS WORTH, because a patch that did not
                 # run and a patch that had nothing to do print the same
                 # nothing. The residual is the distance between the port's
@@ -2247,8 +2418,12 @@ def main():
                         e = max(h + enc, PAD_HALF)
                         routes.shapes(metal).insert(dbox(dbu, cx - e, cy - e, cx + e, cy + e))
                     continue
-                px0, px1 = sorted((ax * STEP, bx * STEP))
-                py0, py1 = sorted((ay * STEP, by * STEP))
+                # A straightened cell is drawn at its port's axis; every
+                # other cell is drawn at its track, which is the default.
+                fax, fay = moved.get((ax, ay, al), (ax * STEP, ay * STEP))
+                fbx, fby = moved.get((bx, by, bl), (bx * STEP, by * STEP))
+                px0, px1 = sorted((fax, fbx))
+                py0, py1 = sorted((fay, fby))
                 emit(
                     al,
                     dbox(dbu, px0 - WIRE / 2, py0 - WIRE / 2, px1 + WIRE / 2, py1 + WIRE / 2),
@@ -2269,6 +2444,10 @@ def main():
         total += length
         print(f"{name:10s} {length:6.0f}u {nv:5d}  drawn")
     print(f"\n  {drawn} nets drawn, {failed} failed, {total:.0f} um, {vias} vias")
+    print(
+        f"  terminal runs on their port's axis: {straight[0]} straightened, "
+        f"{straight[1]} left on the track"
+    )
     if crowded_pads:
         print(
             f"  {len(crowded_pads)} landing pads had no legal room and were "

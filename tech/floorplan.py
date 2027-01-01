@@ -217,10 +217,34 @@ PLACEMENT: dict[str, tuple[float, float, str]] = {
     # 0.215 is a measured figure and is the gap, not a floor to raise: forced
     # to the 0.380 implant rule the strip does not close at all, which the
     # search twice reported as "nothing fits".
-    "cap_array": (0.0, 0.0, "R0"),
+    # LIFTED 1.0 um OFF THE DIE EDGE, TO OPEN THE ANALOG PADS.
+    #
+    # `ua[0..2]` are met4 pads 0.9 x 1.0 um at y 0.5, at x 152.26, 132.94
+    # and 113.62 -- all three inside this block's footprint, which nothing
+    # noticed until a net was asked to reach one. The band under the array
+    # is free of met4 for the whole width of the die, so a corridor along
+    # the bottom edge is legal; what caps it is this block's own plates,
+    # whose lowest `capm` sat at y 0.940. Three met4 wires at the minimum
+    # rules need 3 x 0.300 of wire and 2 x 0.300 of space = 1.500 um, and
+    # all three nets must run east past x 199.170 before they can turn,
+    # because DD-13 forbids going north over the array. At 0.940 the band
+    # held two of the three.
+    #
+    # One micrometre is what the third costs: the band becomes 1.940 and the
+    # arrangement is otherwise untouched. The strip has 6.455 um of slack
+    # above `glue`, so this spends about a sixth of it.
+    #
+    # Only this block and the DAC switches move. The band's ceiling is this
+    # block's plates alone -- `input_switches` and `phase_gen` do not overlap
+    # it in x, and their own met4 starts at 53.765 and 83.700 -- so lifting
+    # them would buy nothing and cost the clearances they were measured at.
+    "cap_array": (0.0, 1.0, "R0"),
     "input_switches": (199.385, 0.0, "R0"),  # 0.215; measured clean abutted
     "phase_gen": (199.845, 64.315, "R0"),  # clears the array by 0.380 in x
-    "dac_switches": (0.0, 94.020, "R0"),  # top edge 1.9 um from the macro
+    # Follows the array up, to keep the 0.380 it was measured at: the array
+    # now tops out at 94.640. Its own top edge goes to 154.855, still clear
+    # of the strip's 160.760.
+    "dac_switches": (0.0, 95.020, "R0"),  # top edge 1.9 um from the macro
     "comparator": (281.945, 94.020, "R0"),
     "top_switch": (308.095, 94.020, "R0"),
     # Ranked rather than chosen. Of the 67 positions that hold the box at the
