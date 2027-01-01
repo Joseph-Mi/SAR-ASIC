@@ -130,7 +130,9 @@ def main(argv: list[str]) -> int:
                     f"at {key[2]} no longer reproduce -- take the row(s) out"
                 )
                 continue
-            for ratio, was in zip(got, want):
+            # strict: the two lengths are compared just above, so a mismatch
+            # here would be a bug in that comparison rather than in the data.
+            for ratio, was in zip(got, want, strict=True):
                 if ratio > was * (1.0 + TOLERANCE):
                     bad.append(
                         f"{block}: {key[1]} at {key[2]} got worse, "
