@@ -63,15 +63,33 @@
 # KNOWN AND UNFIXED. The repairs, corrected by that measurement:
 #
 #   * Move the long run UP to met4, so met3 carries only a short stub beside
-#     the gate and the junction attaches at met4. No devices, the router's to
-#     do, bounded and collision-checked per DD-20. Proven by the `hop_up`
-#     control: same junction, same 100 um conductor, clean.
+#     the gate and the junction attaches at met4. Proven by the `hop_up`
+#     control -- same junction, same 100 um conductor, clean -- and TRIED in
+#     the router, where it DOES NOT ROUTE. Holding the fourteen nets the macro
+#     drives to met4 outside a 4 um stub of their own terminals left nine of
+#     them with no path; disciplining a single net alone fails IDENTICALLY,
+#     same message and same free-cell counts (start 42/54, goal 52/52), so
+#     the met4-only path does not exist rather than being contested by the
+#     other thirteen. Per `docs/routing-lessons.md` that is an accusation
+#     against the obstacle model and WHICH obstacle is not yet named -- met4
+#     is 92.4% free over the strip, so it is not broad occupancy. Reopening
+#     this means naming it, and then either opening a met4 corridor (a
+#     floorplan change) or raising the stub, which costs the budget below.
 #   * An antenna diode on each of the six nets at the glue's edge -- a
 #     junction reachable at met1, so relief at every plane. Local and robust,
 #     and it adds devices, so the netlist, the sheet and LVS move with it.
-#     Proven by the `diode` control. Note the tech file says "checks w/diode
-#     diffusion are not modeled"; that is about diode DEVICES, and a plain
-#     diffusion region is credited -- measured, not assumed.
+#     Proven by the `diode` control, and with the met4 hop not routing this
+#     is now the leading candidate rather than the fallback. Note the tech
+#     file says "checks w/diode diffusion are not modeled"; that is about
+#     diode DEVICES, and a plain diffusion region IS credited -- measured,
+#     not assumed.
+#
+#     What it would take: six diffusion regions with a met1 contact at the
+#     glue's edge, on `dac_b[0,1,2,5,9]` and the sixth row's net, each tied
+#     to its net where the route lands. `analog.force_glue_devices` gains
+#     them, so the glue's netlist, its schematic and `make lvs-glue` all move
+#     together -- which is the cost, and it is bounded and local, where the
+#     routing repair is neither.
 #   * Buffer those inputs inside the glue, giving each gate a local drain.
 #     Root cause, most work.
 #

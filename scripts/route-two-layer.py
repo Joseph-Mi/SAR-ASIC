@@ -287,6 +287,23 @@ ROUTED = crossing_nets.routed()
 #: the antenna rules below met3 are stricter. Neither binds for `dac_b`, which
 #: is buffer-driven and only has to settle. `top` is the net to keep off met1,
 #: being the floating node every decision is taken from.
+#:
+#: **"Neither binds for `dac_b`" is wrong, and the tile measured it.** All six
+#: of the tile's antenna violations are `dac_b` gates, at met3, against the
+#: bare limit of 400. The argument that failed is the one above: being
+#: buffer-driven earns relief only if the buffer's junction is REACHABLE at
+#: the plane being etched, and these reach theirs -- the macro's output driver
+#: -- by climbing to met4. Magic's `model partial` gives plane met3 the metal
+#: up to met3 only, so while met3 is etched the gate is attached to the whole
+#: run with nowhere to send the charge. `make antenna-model` is that mechanism
+#: on eight synthetic cases.
+#:
+#: **And neither is `top` kept off met1: there is no per-net layer ban here at
+#: all.** That sentence reads as a statement of what the router does and is a
+#: note of what someone intended; nothing implements it. Holding these nets to
+#: met4 was tried for the antenna repair and does not route -- a single net
+#: disciplined alone fails identically to all fourteen, so the met4-only path
+#: does not exist rather than being contested. See the tile antenna baseline.
 #: The clearance a route owes OTHER metal on each layer, strictest rule
 #: first and a grid step of margin on top.
 #:
