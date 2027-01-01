@@ -74,6 +74,24 @@ def sources() -> list[pathlib.Path]:
     return [p for p in ROOT.rglob("*.py") if not SKIP.intersection(p.relative_to(ROOT).parts)]
 
 
+def mentions(line: str, name: str) -> bool:
+    """Is `name` in `line` as a filename, rather than as the tail of one?
+
+    One committed table's basename can be a suffix of another's -- the tile
+    scope of a per-block measurement is named by prefixing it -- and then a
+    plain `in` finds the SHORT name inside the long path, goes looking for
+    the short name joined to this directory, does not find that, and reports
+    a correctly written line as wrong.
+
+    The names are described rather than quoted here on purpose: the sweep
+    below forbids a bare basename in any Python source, so spelling them out
+    made this docstring fail the test it documents. That is the second time
+    a test in this repository has broken the test beside it by naming its
+    subject.
+    """
+    return re.search(rf"(?<![A-Za-z0-9_]){re.escape(name)}", line) is not None
+
+
 def squeezed(line: str) -> str:
     """A path expression with everything but its segments taken out.
 
@@ -115,7 +133,7 @@ def test_no_source_names_a_committed_artifact_outside_its_own_directory():
         for source in sources()
         for number, line in enumerate(source.read_text().splitlines(), 1)
         for name in names
-        if name in line and not any(d + name in squeezed(line) for d in DIRECTORY)
+        if mentions(line, name) and not any(d + name in squeezed(line) for d in DIRECTORY)
     ]
     assert not wrong, "an artifact named outside studies/output:\n" + "\n".join(wrong)
 

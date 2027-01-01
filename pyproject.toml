@@ -75,6 +75,8 @@ known-first-party = [
     "measure",
     "metrics",
     "macro_blackbox",
+    "macro_identity",
+    "macro_trespass",
     "mismatch",
     "ngspice",
     "noise",

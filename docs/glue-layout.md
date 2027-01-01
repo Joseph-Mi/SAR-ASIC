@@ -26,10 +26,38 @@ All of it on `build/layout/glue.gds` at `GLUE_ROWS` 4, 18.180 x 20.240 um.
 | Magic DRC, `drc(full)` | clean |
 | KLayout FEOL, BEOL, pin, zero-area | clean |
 | netgen | 148 devices, 89 nets, circuits match uniquely, no property errors |
-| antenna (Magic `antennacheck`) | 0 violations; the control fires 6 |
+| antenna (Magic `antennacheck`) | 0 violations **as a block**; the control fires 6. Six in the TILE -- see below |
 | density (max, `met_min_ca_density`) | li1 17.85%, m1 24.65%, m2 26.89%, m3/m4/m5 0.00%, against 60% / 76%; the control fires at 69.44% |
 | ERC (`m1.x`..`m5.x`, `floating_met=true`) | 0; the control fires `m1.x` and `m2.x` |
 | PEX | 501 capacitors, 143.391 fF at cthresh 0.01 fF |
+
+**This block is antenna-clean on its own and is not antenna-clean in the
+tile.** Both are true and they are different measurements. `make antenna`
+checks this block against its own geometry and finds nothing -- the log
+carries `antennacheck finished`, so the check ran. `make tile-antenna`
+finds **six** violations on these gates, metal3, 670 to 2071 against a
+limit of 400.
+
+Nothing about the block changed. Antenna is a ROUTING quantity: a
+conductor gathers plasma charge while it is etched and discharges through
+whatever is attached to it, so the metal that counts is the metal the net
+owns, and in the tile that includes the inter-block routes this block does
+not contain. The worst gate sits at (283.400, 135.490) inside this block's
+footprint; its conductor begins at (283.955, 158.515), four micrometres
+outside it.
+
+**And these gates are the exposed ones for a reason.** A gate is at risk
+only where its net reaches no junction at the layer being etched. Most nets
+crossing the tile land on a gate whose driver's drain is a few hundred
+nanometres away in the same block, tied at met1, so the charge drains long
+before met3 is cut. This block's inputs come from the digital macro, across
+the tile, so the gate's only connection is the route and there is no local
+drain at all.
+
+The six are recorded in `studies/output/tile_antenna_baseline.txt` as known
+and unfixed, with three candidate repairs costed there. The row above says
+"as a block" because a reader who takes it for "antenna-clean" is reading a
+scope this block cannot answer for.
 
 **Density is two rules and only one of them is a block's.** The maximum --
 a layer over 60% of the boundary, metal5 over 76% -- is
