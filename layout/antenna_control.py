@@ -237,6 +237,57 @@ def build_hop(path: str, up: bool):
     print(f"  {'hop_up' if up else 'hop_down'}: written to {path}")
 
 
+class _Shim:
+    """Enough of `glue_cells.Drawing` for `antenna_diode` to draw into klayout.
+
+    The shipped generator draws through gdspy and this harness through
+    klayout, and the point of the `drawn` case is that the construction
+    MEASURED here is the construction SHIPPED -- so the adapter goes here
+    rather than a second copy of the island going in the control.
+    """
+
+    def __init__(self, cell, layout):
+        self.cell, self.layout = cell, layout
+
+    def rect(self, x0, y0, x1, y1, layer):
+        box(self.cell, self.layout, layer, min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
+
+    def square(self, x, y, side, layer):
+        self.rect(x - side / 2, y - side / 2, x + side / 2, y + side / 2, layer)
+
+
+def build_drawn(path: str):
+    """`bare`, plus the island `antenna_diode` actually draws.
+
+    `diode` above proves a 1.0 um square junction earns relief; this proves
+    the 0.41 um one that will be built does. They are not the same claim, and
+    an attempt to settle it by arithmetic on the deck's coefficient measured a
+    contact that had missed its own diffusion instead -- so it is measured on
+    the real construction, through the real generator.
+    """
+    import klayout.db as db
+
+    import antenna_diode
+
+    ly = db.Layout()
+    ly.dbu = 0.001
+    top = ly.create_cell("drawn")
+
+    px, py = transistor(top, ly, 0.0, 0.0)
+    gate_riser(top, ly, px, py)
+    box(top, ly, MET3, px, py, px + WIRE_W, py + WIRE_LEN)
+
+    shim = _Shim(top, ly)
+    dx = px + 1.2
+    antenna_diode.island(shim, dx, py)
+    antenna_diode.reach(shim, dx, py, py)
+    # metal1 from the island across to the gate's own met1 riser
+    box(top, ly, MET1, px, py - 0.22, dx, py + 0.15)
+
+    ly.write(path)
+    print(f"  drawn: written to {path}")
+
+
 def build_far(path: str):
     """The tile reproduced: long met3 on the gate, junction only through met4.
 
@@ -285,4 +336,5 @@ if __name__ == "__main__":
     build_hop("build/ant/hop_up.gds", True)
     build_hop("build/ant/hop_down.gds", False)
     build_far("build/ant/far.gds")
+    build_drawn("build/ant/drawn.gds")
     sys.exit(0)

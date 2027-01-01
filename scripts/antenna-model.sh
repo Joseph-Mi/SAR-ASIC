@@ -16,10 +16,11 @@ PYTHON=${PYTHON:-python3}
 OUTDIR=${OUTDIR:-build/ant}
 
 # variant:plane-that-must-violate, empty plane meaning it must come back clean
-CASES="bare:metal3 far:metal3 diode: child: siblings: nested: hop_up: hop_down:"
+CASES="bare:metal3 far:metal3 diode: drawn: child: siblings: nested: hop_up: hop_down:"
 
 mkdir -p "$OUTDIR"
-"$PYTHON" layout/antenna_control.py > "$OUTDIR/build.log"
+PYTHONPATH="tech:reference:model:sim:layout${PYTHONPATH:+:$PYTHONPATH}" \
+    "$PYTHON" layout/antenna_control.py > "$OUTDIR/build.log"
 
 FAIL=0
 for case in $CASES; do
@@ -49,11 +50,11 @@ done
 # Magic writes its intermediates into the working directory; these are the
 # control's own cells and nothing tracked is named like them.
 rm -f ./bare.ext ./far.ext ./diode.ext ./child.ext ./siblings.ext \
-      ./nested.ext ./hop_up.ext ./hop_down.ext \
+      ./nested.ext ./hop_up.ext ./hop_down.ext ./drawn.ext \
       ./junction_cell.ext ./gate_cell.ext ./macro_cell.ext
 
 if [ "$FAIL" -ne 0 ]; then
     echo "antenna model: $FAIL case(s) disagree with the documented mechanism" >&2
     exit 1
 fi
-echo "antenna model: 8 cases, every verdict as documented"
+echo "antenna model: 9 cases, every verdict as documented"
