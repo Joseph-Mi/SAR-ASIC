@@ -930,6 +930,62 @@ lvs-dac-switch: dac-switch-layout
 ## 	which no packing can beat. Writes build/tile/sar_tile_draft.gds.
 tile-draft:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):layout $(PYTHON) scripts/tile-draft.py
+## tile-boundary: does any route weld itself to the hardened macro?
+## 	The half tile-lvs cannot reach. It drops sar_top by CELL SELECTION, so
+## 	the macro's wires, the analog pads and the glue are ungraded -- and a
+## 	route shorting to the macro's own metal is invisible to everything
+## 	else: DRC cannot see a short (merged metal is one legal polygon), and
+## 	tile-lvs compares against xschem/sar_analog.sch, which has no macro on
+## 	it.
+##
+## 	So the macro is stripped to interconnect -- every conductor kept, all
+## 	10,805 transistors gone, which LibreLane's own netgen step already
+## 	matched and which nothing here can change -- and union-find over
+## 	Magic's .ext grades its 60 pin labels beside the blocks' 100 terminals.
+## 	No schematic is needed, which is the point: the far side of the
+## 	boundary has no netlist in this repository.
+##
+## 	Mutation-checked both ways. A met4 bar across the macro edge is
+## 	reported as a weld of four nets (it crosses the power straps), and
+## 	dropping the met4 label purpose makes the script REFUSE rather than
+## 	pass -- without those labels a weld collides with nothing and reads
+## 	clean, which is this check's own failure mode.
+##
+## 	What it cannot see, and the flat extraction is what would: a weld to a
+## 	macro net that reaches no pin, and a tile built against the WRONG
+## 	macro, which template.macro_gds records happening once already.
+tile-boundary:
+	@PYTHON=$(PYTHON) sh scripts/tile-boundary.sh
+## tile-lvs-flat: NOT BUILT -- device LVS over the whole tile, macro included
+## 	The pre-submission check. `tile-boundary` proves no route welds to the
+## 	macro's metal, and it trusts two things it cannot test: that a weld to
+## 	a macro net reaching NO pin would be caught (it would not -- there is
+## 	no label to collide with), and that the tile instantiated the RIGHT
+## 	macro. The second is not hypothetical; `template.macro_gds` records
+## 	three callers carrying literals where two named the 70 um run against
+## 	a declared split of 65, differing in 44 of 60 pins.
+##
+## 	Why it is a stub and not a flag: the extraction is the easy half. The
+## 	work is the SCHEMATIC side, because `tile-lvs` compares against
+## 	xschem/sar_analog.sch, which has no macro on it. Enumerated:
+##
+## 	  1. a top netlist instantiating sar_top beside the six analog blocks;
+## 	     today's sheet is the analog half alone
+## 	  2. sar_top's gate-level netlist (build/lane2/runs/h65/final) mapped
+## 	     onto sky130_fd_sc_hd SPICE subcircuits
+## 	  3. reconcile the supply names across the boundary -- the macro labels
+## 	     its rails VPWR/VGND, the platform paints VDPWR/VGND, and the open
+## 	     finding on this says the tree spells them three ways
+## 	  4. decide what netgen does with fill, tap, decap and diode cells,
+## 	     which are in the layout and may not be in the netlist
+## 	  5. then extract flat: ~10,805 instances on top of the analog half's
+## 	     4,787 transistors, which Magic handles but slowly
+##
+## 	Run `make tile-boundary` for the half that exists.
+tile-lvs-flat:
+	@echo "tile-lvs-flat is not built -- see 'make help' for the five steps it needs."
+	@echo "The boundary half exists and runs: make tile-boundary"
+	@exit 1
 ## tile-lvs: LVS on the routed analog half against xschem/sar_analog.sch --
 ## 	opens and shorts, which no DRC deck sees. The digital macro is left out.
 ## 	Run in the container after route-two-layer. See scripts/tile-lvs.sh.
@@ -955,7 +1011,7 @@ drc-tile:
 ## 	nets at all (tile-lvs drops sar_top by cell selection), and
 ## 	route-quality, which is the only thing that sees metal over a MiM
 ## 	plate -- a coupling rule no deck codes.
-tile-signoff: drc-tile tile-lvs route-connected route-quality
+tile-signoff: drc-tile tile-lvs tile-boundary route-connected route-quality
 	@echo "tile signoff: DRC, LVS, connectivity and quality all passed"
 ## tile-picture: render the routes so a person can SEE which landed
 ##

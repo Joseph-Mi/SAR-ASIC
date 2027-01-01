@@ -3066,6 +3066,45 @@ Delete each one when it is fixed.
   the digital macro's straps join these two -- its own are at x about 22 and
   175, so its grid needs re-pitching or bridging. M9's.
 
+- **The tile's LVS grades the analog half, and the boundary is graded as
+  conductors rather than as a circuit.** `tile-lvs.sh` drops `sar_top` by
+  cell selection and reports the cost in its own output: sixteen nets "not
+  checkable here", each with one terminal among the analog blocks and the
+  other inside a macro it has removed.
+
+  `make tile-boundary` grades those sixteen. The macro is stripped to
+  interconnect -- every conductor kept, 0 device-layer shapes left, which
+  is measured and printed rather than asserted -- and union-find over
+  Magic's `.ext` grades its 60 pin labels beside the blocks' 100 terminals.
+  No schematic is needed, which is the point: the far side has no netlist
+  here. Measured on the routed tile: 4450 nodes, 160 labels, 48 tile nets,
+  0 open and 0 welded.
+
+  **Why it is a conductor check and not more.** A weld to the macro's metal
+  is invisible to everything else -- DRC cannot see a short because merged
+  metal is one legal polygon, and `tile-lvs`'s netgen half compares against
+  `xschem/sar_analog.sch`, which has no macro on it. Re-extracting the
+  macro's 10,805 instances would re-prove what LibreLane's own netgen step
+  already matched and what nothing here can change.
+
+  **Two things it cannot see, and `make tile-lvs-flat` is the stub for
+  both.** A weld to a macro net that reaches no pin has no label to collide
+  with. And a tile built against the WRONG macro is self-consistent here --
+  which is not hypothetical: `template.macro_gds` records three callers
+  carrying literals where two named the 70 um run against a declared 65,
+  differing in 44 of 60 pins. The stub enumerates the five steps, of which
+  the extraction is the easy one and a whole-tile schematic is not.
+
+  **Mutation-checked both ways, and the second is the one that matters.** A
+  met4 bar across the macro edge is reported as a weld of four nets, since
+  it crosses the power straps as well as two signals. And removing the met4
+  LABEL purpose from the strip makes the script refuse: without those
+  labels a weld merges with an unlabelled node, collides with nothing and
+  reads clean. The supplies are labelled from the macro's own text and not
+  from `crossing_nets.macro_ports`, which carries only the sixteen signals
+  that cross -- so the largest weld target on the die is graded from a
+  source that the obvious one does not contain.
+
 - **The clock the board is asked for is undecided**, and `info.yaml` carries
   the platform's zero placeholder until it is. The settling law fixes how
   short a conversion *step* may be at the slowest corner; the divider stands
