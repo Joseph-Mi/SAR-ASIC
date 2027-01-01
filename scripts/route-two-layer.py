@@ -730,11 +730,17 @@ def _terminal_runs(paths, px, py, layers, reach=6.0):
             order = path if end == -1 else list(reversed(path))
             run = []
             for step in reversed(order):
-                if step[2] != cell[2] or step[across] != cell[across]:
+                # Stops at the first CORNER and not at the first via. A via
+                # sits on one cell, so it passes the transverse test, and
+                # carrying the run through it is what keeps the cut centred
+                # in the wire: move the metal and leave the via where the
+                # grid put it and the via is off the centreline by the whole
+                # shift, which is what a reader sees first.
+                if step[across] != cell[across]:
                     break
-                run.append((step[0], step[1]))
+                run.append((step[0], step[1], step[2]))
             if len(run) > 1:
-                yield tuple(run), cell[2], across
+                yield tuple(run), across
 
 
 def search(
@@ -2201,13 +2207,13 @@ def main():
             # `floorplan.drawn()` -- so the first version of this sat inside
             # the corridor loop below and reported `0 straightened, 0 left`,
             # which is what a pass that never runs reports.
-            for run, al, across in _terminal_runs(paths, px, py, here):
-                for cx, cy in run:
-                    moved[(cx, cy, al)] = (
+            for run, across in _terminal_runs(paths, px, py, here):
+                for cx, cy, cl in run:
+                    moved[(cx, cy, cl)] = (
                         px if across == 0 else cx * STEP,
                         py if across == 1 else cy * STEP,
                     )
-                straightened_at.add((px, py, al))
+                    straightened_at.add((px, py, cl))
                 straight[0] += 1
 
             # The escape corridor has to be DRAWN, not merely freed. Freeing
@@ -2396,7 +2402,14 @@ def main():
                     # call was not using it. And a via is not a bare square:
                     # it wants metal on both layers enclosing it by the rule,
                     # which is the other 128.
-                    cx, cy = ax * STEP, ay * STEP
+                    # The cut and BOTH its pads ride with the run. A
+                    # perpendicular partner on the far layer ends on this
+                    # same cell, so it is in `moved` too and absorbs the
+                    # shift by changing its LENGTH -- the corner rule, which
+                    # is what makes this safe to do without a search.
+                    cx, cy = moved.get(
+                        (ax, ay, al), moved.get((bx, by, bl), (ax * STEP, ay * STEP))
+                    )
                     # The cut between two layers is CUTS[lower], with its own
                     # size and enclosures: drawn on the wrong mask it is legal
                     # where it lands and no deck reports the missing
