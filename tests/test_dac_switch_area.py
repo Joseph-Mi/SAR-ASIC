@@ -258,13 +258,17 @@ def test_the_drawn_block_now_fits_what_the_committed_split_leaves(dac, insw):
         "the split moved; the free area below is against the 65 um one"
     )
 
-    # 6,249 until the forced-input glue was drawn and placed: its 368.0 um2
-    # is the whole of the difference, 6,249 - 368 = 5,881. That is the
-    # seventh and last block of the analog half arriving, not one creeping --
-    # the other six are unchanged to the square micrometre.
+    # 6,249 until the forced-input glue was drawn and placed: its area is the
+    # whole of the difference, 6,249 - 393 = 5,856. That is the seventh and
+    # last block of the analog half arriving, not one creeping -- the other
+    # six are unchanged to the square micrometre.
+    #
+    # It read 5,881 against the glue's first 368.0 um2. The block then grew
+    # 25.1 um2, which is a band of twelve antenna islands above its bus ports
+    # (`docs/glue-layout.md`), and that 25.1 is the whole of this move.
     free = floorplan.strip_area() - floorplan.drawn_area()
-    assert free == pytest.approx(5881.3, abs=20.0), (
-        f"the strip has {free:.0f} um2 left against a recorded 5,881. Say which "
+    assert free == pytest.approx(5856.1, abs=20.0), (
+        f"the strip has {free:.0f} um2 left against a recorded 5,856. Say which "
         f"block moved -- this figure is {100 * free / floorplan.strip_area():.1f}% "
         "of the strip and a redraw either way is worth naming"
     )

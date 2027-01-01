@@ -19,7 +19,7 @@ run both gates.
 
 ## What every gate reads
 
-All of it on `build/layout/glue.gds` at `GLUE_ROWS` 4, 18.180 x 20.240 um.
+All of it on `build/layout/glue.gds` at `GLUE_ROWS` 4, 18.180 x 21.625 um -- 20.240 of devices and a 1.385 um band of antenna islands above them.
 
 | Gate | Result |
 |---|---|
@@ -156,6 +156,7 @@ neighbours is the seed's result as much as the design's:
 | setting | seeds 1, 2, 3 | bbox | area |
 |---|---|---|---|
 | **margin 4, channel 0 (shipped)** | **n/a -- no order asked** | **18.180 x 20.240** | **368.0 um2** |
+| **the same, plus the antenna band** | **n/a** | **18.180 x 21.625** | **393.1 um2** |
 | margin 4, channel 0, ordered | fail, fail, fail | -- | -- |
 | margin 12, channel 0, ordered | ok, fail, ok | 22.020 x 20.240 | 445.7 um2 |
 | margin 14, channel 0, ordered | ok, ok, ok | 22.980 x 20.240 | 465.1 um2 |
@@ -245,7 +246,7 @@ short of the spacing.
 ## Open
 
 * **The faces are the shipped ones and the placement does not settle them.**
-  `PLACEMENT` puts the block at (281.945, 134.070), centred in the gap above
+  `PLACEMENT` puts the block at (281.945, 133.375), centred in the gap above
   the comparator and 0.380 from the DAC switches' right edge -- so "the face
   the consumer is on" would read as *left* for `bit_dac[9:0]` and `phi_dac`,
   not bottom. Measured, that is not the cheap answer and not the obvious one:
@@ -289,3 +290,63 @@ short of the spacing.
   the ports spread.
 * `layout/glue_route.py` and the gencell packer in `layout/glue_place.py`
   (`pack`, `widths_of`, `best_order`) are no longer used by the driver.
+
+
+## The antenna islands
+
+Twelve n+ islands sit in a band above the bus ports, one for each net the
+digital macro drives into this block: `dac_b[0..9]`, `force_en` and
+`force_hi`. They are the repair for the six tile-scope antenna violations
+this block reports and cannot see in isolation.
+
+**Why the block needs them and cannot show why.** Antenna is a property of
+the conductor attached to a gate, and these gates' conductors are the tile's
+met3 routes -- metal this block does not contain. Checked alone it is clean,
+which is not a weaker version of being clean in the tile; it is a different
+question. The mechanism is in `studies/output/tile_antenna_baseline.txt` and
+in the `far` case of `make antenna-model`: these gates reach their only
+junction, the macro's output driver, by climbing to met4, and during the met3
+etch met4 does not exist yet. The `drawn` case of the same run is this exact
+island construction, called through the shipped generator, so what is
+measured is what is built.
+
+**What an island is.** 0.410 um square of n+ diffusion in substrate with no
+n-well over it, contacted licon -> li -> mcon -> metal1 -> via1 -> metal2,
+which is where every one of these ports surfaces. Not a device: Magic
+extracts it as junction area on the net and writes no `device` line, so the
+netlist, `xschem/glue.sch` and LVS's device count are untouched -- **148
+devices and 89 nets before and after**, which is also the proof that all
+twelve are connected, since a floating island would be a thirteenth net.
+
+**Twelve and not six.** Only wire length decides which of the twelve show up
+over the limit today, and a re-route changes that. `diode_nets()` derives the
+set from who drives each net rather than from the baseline's rows.
+
+**What it costs.** 368.0 -> 393.1 um2, +6.8%, all of it height: 1.385 um,
+which the 11.520 um gap between the comparator and the strip's edge absorbs.
+The glue is re-centred in that gap (5.760 um either way, was 6.455/6.450).
+On the area bound for the digital split it is 0.075 um of strip height.
+
+**Two things that had to be measured rather than reasoned.** The island's
+metal2 landing was first drawn at the DIFFUSION's 0.410 um, which is a figure
+about a different layer -- wider than the block's own 0.320 pads, it closed to
+0.115 um against met2's 0.140 rule. And the implant was drawn per island,
+which put cross-row edges 0.05 um apart for nine `nsdm.1` notches; one shape
+over the band is the same device with no such edges.
+
+**What it costs electrically, and the figure is a second measurement of the
+island itself.** The extraction goes 143.391 -> 145.194 fF, +1.803 fF over
+twelve islands, and each protected net gains about 0.150 fF against the 4.1 fF
+it already carried -- 3.7%, on nets whose load DD-18 measures in picofarads of
+gate. Worth having for its own sake: 0.168 um2 of n+ at the PDK's own
+zero-bias junction capacitance of 0.9123 fF/um2 predicts 0.1534 fF an island
+and 1.840 fF for twelve, against 1.803 fF extracted -- 2%. So the diffusion
+that is drawn is the diffusion that was intended, confirmed by a route with
+nothing in common with the antenna checker: one counts area against a gate,
+the other charges it.
+
+**And the island placed in an n-well would be a fix that passes its own
+gate.** There it is an ohmic contact, not a junction, so it protects nothing
+-- while still being diffusion on the net, which the checker may well credit.
+`antenna_diode.no_nwell_over` asserts the band's strip is well-free and the
+build fails if it is not.

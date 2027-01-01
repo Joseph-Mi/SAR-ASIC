@@ -113,7 +113,14 @@ BLOCKS: tuple[Block, ...] = (
     # 114.355 x 80.160 to this; DRC clean on five decks, LVS clean at 148
     # devices and 89 nets matching uniquely, extracted, and clean on antenna,
     # maximum density and the floating-metal rules.
-    Block("glue", (18.180, 20.240), "build/layout/glue.gds bounding box; make glue-layout"),
+    Block(
+        "glue",
+        (18.180, 21.625),
+        "build/layout/glue.gds bounding box; make glue-layout. The height "
+        "carries a 1.545 um band of antenna islands above the bus ports: the "
+        "twelve nets the macro drives reach their only junction by climbing "
+        "to met4, so their gates are unprotected while met3 is etched",
+    ),
 )
 
 
@@ -264,13 +271,15 @@ PLACEMENT: dict[str, tuple[float, float, str]] = {
     # spacing does not fit a lane in it.
     #
     # So it is centred in its gap instead: the comparator tops out at
-    # 127.615 and the strip ends at 160.760, which leaves 6.455 um below and
-    # 6.450 above, about ten met4 tracks either way. It costs the twelve
-    # macro-bound nets 6.45 um each, and it is the deliberate trade.
+    # 127.615 and the strip ends at 160.760, which leaves 5.760 um either
+    # way, about nine met4 tracks. It costs the twelve macro-bound nets
+    # 5.76 um each, and it is the deliberate trade. The figures were 6.455
+    # and 6.450 at a y of 134.070, before the block grew 1.385 um to carry
+    # the antenna islands its macro-driven gates need.
     # Horizontally nothing moved: still 0.380 from the DAC switches' right
     # edge, so the eleven that leave pay one clearance, and `phi_conv` pays
     # 52.685 um and is one net.
-    "glue": (281.945, 134.070, "R0"),
+    "glue": (281.945, 133.375, "R0"),
 }
 
 

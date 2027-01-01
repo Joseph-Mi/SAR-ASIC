@@ -99,10 +99,12 @@ def test_the_split_the_area_alone_would_need():
 
     Area is a lower bound no packing can beat, so this is the first thing any
     floorplan scheme has to clear and the cheapest to check. The drawn blocks
-    need 143.198 um of strip height, which leaves **82.562 um** for the
-    digital half against a declared 70.00 -- clear by 12.562 um. The glue's
-    368.0 um2 is 1.099 um of that height (368.0 / 334.880, the die's width),
-    which is the whole of the 1.099 this figure moved by.
+    need 143.273 um of strip height, which leaves **82.487 um** for the
+    digital half against a declared 70.00 -- clear by 12.487 um. The glue's
+    393.1 um2 is 1.174 um of that height (393.1 / 334.880, the die's width),
+    which is the whole of the 1.174 this figure moved by. It was 368.0 um2
+    and 1.099 um before the block grew to carry its antenna islands, so the
+    repair cost this bound 0.075 um of strip height.
 
     **That figure is not a split the tile closes at**, and the distinction is
     the whole reason this test says "area alone". A corner-point search over
@@ -134,8 +136,8 @@ def test_the_split_the_area_alone_would_need():
     """
     die_width, die_height = template.die_area()
     need = floorplan.drawn_area() / die_width
-    assert need == pytest.approx(143.198, abs=0.01)
-    assert die_height - need == pytest.approx(82.562, abs=0.01)
+    assert need == pytest.approx(143.273, abs=0.01)
+    assert die_height - need == pytest.approx(82.487, abs=0.01)
     assert die_height - need > template.DIGITAL_HEIGHT, (
         "the declared split no longer clears even the area bound, which is "
         "the weakest of the three -- say which block grew"
@@ -278,9 +280,10 @@ def test_the_split_is_the_lever_it_is_claimed_to_be():
         "strip means the reserve is not needed at all, above 80's means no "
         "split closes it -- see test_the_split_the_area_alone_would_need"
     )
-    # 1,226.0 until the glue was drawn and its 368.0 um2 joined the ledger,
-    # which is the entire difference: 1,226.0 - 368.0 = 858.0.
-    assert at_80 - floorplan.drawn_area() == pytest.approx(858.1, abs=5.0), (
+    # 1,226.0 until the glue was drawn and its area joined the ledger, which
+    # is the entire difference: 1,226.0 - 393.1 = 832.9. The glue was 368.0
+    # um2 (leaving 858.1) before it grew a band of antenna islands.
+    assert at_80 - floorplan.drawn_area() == pytest.approx(832.9, abs=5.0), (
         "the area margin at the hardened split has moved; it is the figure a "
         "reader will weigh against the packing's needing 70"
     )
@@ -430,9 +433,15 @@ def test_the_glue_keeps_a_routing_gap_above_and_below_it():
     fit a lane in it.
 
     So the glue is centred in its gap instead. Below it is the comparator,
-    topping out at 127.615; above is the strip's edge. Centred leaves 6.455
-    and 6.450 um, about ten met4 tracks either way, and costs the macro-bound
-    nets 6.45 um each -- which is the trade, taken deliberately.
+    topping out at 127.615; above is the strip's edge. Centred leaves 5.760
+    um either way, about nine met4 tracks, and costs the macro-bound nets
+    5.76 um each -- which is the trade, taken deliberately.
+
+    The figures were 6.455 and 6.450 until the block grew 1.385 um to carry
+    its antenna islands, which lifted its top toward the strip's edge and left
+    5.065 above against 6.455 below. Re-centring is a placement change and not
+    a new argument: the reasoning above is why the gap exists at all, and the
+    band only changed how much of it sits on each side.
     """
     _, height = template.analog_strip()
     placed = dict((p[0], p) for p in floorplan.placed())
