@@ -170,3 +170,113 @@ def test_the_baseline_says_what_it_was_measured_with(tmp_path):
     text = BASELINE.read_text()
     for stated in ("iic-osic-tools", "Magic 8.3", "sky130A", "make antenna", "sidewall"):
         assert stated in text, f"the baseline does not record {stated!r}"
+
+
+# --------------------------------------------------------------- the tile
+
+TILE_BASELINE = REPO / "studies/output/tile_antenna_baseline.txt"
+TILE_CELL = "sar_tile_routed"
+
+
+def tile_rows() -> list[tuple[str, str, str, float, float]]:
+    found = []
+    for line in TILE_BASELINE.read_text().splitlines():
+        if body := line.split("#", 1)[0].strip():
+            block, device, plane, ratio, limit = body.split()
+            found.append((block, device, plane, float(ratio), float(limit)))
+    return found
+
+
+def grade_with(baseline, directory, blocks):
+    return subprocess.run(
+        [sys.executable, str(GRADER), str(baseline), str(directory), *blocks],
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_the_tile_records_violations_the_per_block_run_cannot_see():
+    """Antenna is a ROUTING quantity, so the two scopes ask different things.
+
+    Six of the tile's violations are on the glue block's gates, and the
+    glue block ALONE is clean -- its own log reports nothing with
+    `antennacheck finished`, so the check ran. Their conductor is
+    inter-block route metal, which the block does not contain. This test
+    is what stops the two baselines being read as the same measurement at
+    different sizes.
+    """
+    tile = tile_rows()
+    glue_in_tile = [r for r in tile if r[1] == "glue_0"]
+    assert len(glue_in_tile) == 6, f"expected six glue rows, got {len(glue_in_tile)}"
+    assert all(plane == "metal3" for _, _, plane, _, _ in glue_in_tile)
+    assert all(ratio > limit for *_, ratio, limit in glue_in_tile)
+    assert not [r for r in rows() if "glue" in r[0]], (
+        "the per-block baseline now records a glue violation, so the two scopes "
+        "no longer differ the way this file says they do"
+    )
+
+
+def test_the_two_scopes_agree_on_the_violations_they_share():
+    """The control: `dac_switches`' two rows carry over unchanged.
+
+    A tile run that measured something subtly different -- a scale, a rule
+    set, a layer map -- would move these as well, and then the six new ones
+    would say nothing about routing.
+    """
+    block = {(d, p): (r, lim) for b, d, p, r, lim in rows() if b == "dac_switches"}
+    tile = {(d, p): (r, lim) for b, d, p, r, lim in tile_rows() if d in {"dnd", "dn0"}}
+    assert block, "the per-block baseline records no dac_switches rows"
+    assert block == tile, f"the shared rows disagree: block {block} against tile {tile}"
+
+
+def test_the_tile_baseline_names_only_the_tile():
+    named = {block for block, *_ in tile_rows()}
+    assert named == {TILE_CELL}, f"unexpected cell names in the tile baseline: {named}"
+
+
+def test_the_grader_takes_repeats_as_separate_violations(tmp_path):
+    """Six violations on one device and plane are six, not a typo.
+
+    `baseline()` used to refuse a repeated (block, device, plane) as a
+    duplicated row, which the tile's glue block disproves. The protection
+    that refusal gave is kept by comparing the ratios as a sorted list:
+    a row recorded twice expects two violations, so one of them then fails
+    to reproduce.
+    """
+    log = tmp_path / "logs"
+    log.mkdir()
+    body = "Running antenna checks.\n"
+    for ratio in (900.0, 800.0):
+        body += violation("gg", "metal3", ratio, 400.0)
+    (log / "blk.antenna.log").write_text(body + "antennacheck finished.\n")
+
+    both = tmp_path / "both.txt"
+    both.write_text("blk gg metal3 900.0 400\nblk gg metal3 800.0 400\n")
+    done = grade_with(both, log, ["blk"])
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "2 known violation(s)" in done.stdout, done.stdout
+
+    one = tmp_path / "one.txt"
+    one.write_text("blk gg metal3 900.0 400\n")
+    done = grade_with(one, log, ["blk"])
+    assert done.returncode == 1
+    assert "1 NEW antenna violation(s)" in done.stdout, done.stdout
+
+    three = tmp_path / "three.txt"
+    three.write_text("blk gg metal3 900.0 400\nblk gg metal3 800.0 400\nblk gg metal3 700.0 400\n")
+    done = grade_with(three, log, ["blk"])
+    assert done.returncode == 1
+    assert "no longer reproduce" in done.stdout, done.stdout
+
+
+def test_the_tile_baseline_says_what_it_was_measured_with():
+    """Normalised first, because a comment block wraps where it likes.
+
+    Searching the raw text for "gates analysed" failed on a line break
+    between the two words -- a brittle test rather than a missing fact,
+    which is worth not repeating: a provenance check that depends on where
+    prose happens to wrap reports the formatting.
+    """
+    text = re.sub(r"\s+", " ", TILE_BASELINE.read_text().replace("#", " "))
+    for needed in ("iic-osic-tools", "Magic", "sky130A", "gates analysed", "0.005 um"):
+        assert needed in text, f"the tile baseline does not record {needed!r}"

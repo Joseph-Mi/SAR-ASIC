@@ -3149,6 +3149,99 @@ Delete each one when it is fixed.
   that cross -- so the largest weld target on the die is graded from a
   source that the obvious one does not contain.
 
+- **Six antenna violations live only at tile scope, and every gate this
+  project had was blind to them.** `make antenna` checks each drawn block
+  against its own geometry. Antenna is a ROUTING phenomenon -- a conductor
+  collects plasma charge while it is etched and discharges through whatever
+  is attached to it -- so the quantity depends on metal a block does not
+  contain, and the inter-block routes are the longest conductors on the die.
+  Checking the blocks is therefore not a weaker version of checking the tile.
+  It is a different question.
+
+  `make tile-antenna` asks it. Measured on the routed tile, 3,600 gates and
+  89 minutes because the macro's devices are extracted too:
+
+  ```
+    glue_0   metal3   2071.24 1937.51 1792.99 837.32 721.78 670.87   limit 400
+    dnd      metal4   7649.07                                        limit 2786.92
+    dn0      metal3    434.72                                        limit 400
+  ```
+
+  **The last two are the control and they carry over to six digits** -- they
+  are `dac_switches`' rows in `antenna_baseline.txt`, so this run measures
+  the same quantity as the per-block one. The six `glue_0` rows are new, and
+  **the glue block alone is clean**: `build/antenna/glue.antenna.log` reports
+  0 with `antennacheck finished`, so the check ran and found nothing.
+
+  **Why those gates.** A gate is only at risk when its net reaches no
+  junction at the layer being etched. Most crossing nets land on a gate whose
+  driver's drain is a few hundred nanometres away in the same block, tied at
+  met1, so the charge drains long before met3 is cut. The glue's inputs are
+  driven by the MACRO, across the tile, so the gate's only connection is the
+  route -- no local diffusion, nothing to bleed into. The worst gate is at
+  (283.400, 135.490) inside glue's footprint and its conductor begins at
+  (283.955, 158.515), four micrometres outside it, where `inter_block_routes`
+  has met3 starting at exactly that y.
+
+  **It is predicted wrong if you reason only about the metal.** 2,123 um2 of
+  route metal over 48 nets is 44 um2 a net, which against a 400:1 limit needs
+  0.11 um2 of gate where the smallest sky130 gate is 0.063 -- so the bound
+  said "marginal" and the mechanism above said "protected", and the answer was
+  neither. The diffusion argument is right for most nets and wrong for
+  exactly the ones whose driver is on the other side of the boundary.
+
+  Recorded in `studies/output/tile_antenna_baseline.txt` as KNOWN AND UNFIXED
+  with three candidate repairs, cheapest first: an antenna diode on each of
+  the six nets at the glue's edge (local, robust, adds devices so the sheet
+  and LVS move with it); breaking each met3 run with a via down to met2 and
+  back (no devices, the router's to do, bounded and collision-checked per
+  DD-20); or buffering those inputs inside the glue so each gate gains a
+  local drain (root cause, most work).
+
+  **Not a DRC question, which is why it sat unseen.** The running KLayout
+  decks carry no antenna rule at all and `sak-drc.sh` never issues
+  `antennacheck`, so all five decks are clean on a question none of them asks.
+
+  The grader now takes repeats as separate violations; it used to refuse a
+  repeated `(block, device, plane)` as a duplicated row, and the glue block
+  puts six in one key. The protection that refusal gave is kept by comparing
+  the ratios as a sorted list, so a row recorded twice expects two violations.
+
+- **The routed tile has no boundary of its own and inherits the macro's,
+  which is 28.8% of the die.** Found by `make tile-density` refusing to run.
+  `sar_top` draws a `(235,4)` prBoundary over `(0,0; 334880,65000)` -- correct
+  for a 334.88 x 65.00 um macro -- and the tile, placing it at y 160.76, ends
+  up stating that as the boundary of a 334.88 x 225.76 um die.
+
+  **A boundary that does not cover what is measured is worse than none.**
+  `met_min_ca_density.lydrc` divides every layer's area by
+  `input(235,4).area`: with no boundary that is a division by zero, and
+  `stamp-boundary.py` already records that klayout then exits 0, logs
+  `-Infinity` and `NaN`, and emits **no items at all** -- indistinguishable
+  from clean. With the macro's boundary it is a division by 28.8% of the
+  area, so every density reads about 3.5x high and nothing looks wrong. The
+  first is caught by the finiteness assertion that script was built around;
+  the second would not have been.
+
+  So a non-covering boundary is replaced with the extent and the replacement
+  is ANNOUNCED, naming the cell that drew it, rather than either refused
+  (which blocks a well-defined measurement) or used quietly. Tile density is
+  then clean with room to spare: li1 17.07%, m1 20.35%, m2 8.18%, m3 15.29%,
+  m4 6.25%, m5 0.00%, against 60% and m5's 76%.
+
+  What is still open is whether the submitted tile should carry a die-sized
+  prBoundary of its own. Nothing downstream here reads it, and the density
+  run now supplies its own, so this is a submission question rather than a
+  measurement one -- but a consumer that reads prBoundary to mean "the
+  design's extent" gets the digital half.
+
+  **Only the MAXIMUM rule is answerable at this size, and that is the
+  process's own doing.** sky130A states a minimum density of 35% too, in
+  `magic/check_density.py`, evaluated in a 700 x 700 um window stepped by
+  70 um and refused below ten tiles a side -- against a whole tile of
+  334.88 x 225.76 um, under half a window each way. Minimum density is the
+  shuttle's at chip assembly.
+
 - **The clock the board is asked for is undecided**, and `info.yaml` carries
   the platform's zero placeholder until it is. The settling law fixes how
   short a conversion *step* may be at the slowest corner; the divider stands

@@ -62,8 +62,8 @@ def measured(log: pathlib.Path) -> list[tuple[str, str, float, float]]:
     return found
 
 
-def baseline(path: pathlib.Path) -> dict[tuple[str, str, str], tuple[float, float]]:
-    rows: dict[tuple[str, str, str], tuple[float, float]] = {}
+def baseline(path: pathlib.Path) -> dict[tuple[str, str, str], list[tuple[float, float]]]:
+    rows: dict[tuple[str, str, str], list[tuple[float, float]]] = {}
     for number, line in enumerate(path.read_text().splitlines(), 1):
         if not (body := line.split("#", 1)[0].strip()):
             continue
@@ -71,10 +71,13 @@ def baseline(path: pathlib.Path) -> dict[tuple[str, str, str], tuple[float, floa
         if len(field) != 5:
             raise SystemExit(f"{path}:{number}: want 5 fields, got {len(field)}: {body!r}")
         block, device, plane, ratio, limit = field
-        key = (block, device, plane)
-        if key in rows:
-            raise SystemExit(f"{path}:{number}: {block} {device} {plane} is listed twice")
-        rows[key] = (float(ratio), float(limit))
+        # A device may violate MORE THAN ONCE on one plane, which this used to
+        # refuse as a typo. The tile's glue block does it six times on metal3 --
+        # six separate gates, six ratios -- so a repeated key is data. They are
+        # compared as a sorted list below, which keeps the protection a
+        # duplicate-check was giving: a row listed twice expects two
+        # violations, and one of them then fails to reproduce.
+        rows.setdefault((block, device, plane), []).append((float(ratio), float(limit)))
     return rows
 
 
@@ -102,27 +105,47 @@ def main(argv: list[str]) -> int:
         hits = measured(log)
         if not hits:
             print(f"  {block:15s} clean")
+
+        # Grouped, because one device can violate repeatedly on one plane, and
+        # sorted worst-first so the order Magic happens to report in is not
+        # part of the contract.
+        found: dict[tuple[str, str, str], list[tuple[float, float]]] = {}
         for device, plane, ratio, limit in hits:
-            key = (block, device, plane)
+            found.setdefault((block, device, plane), []).append((ratio, limit))
+
+        for key, pairs in sorted(found.items()):
             seen.add(key)
-            if key not in recorded:
+            got = sorted((r for r, _ in pairs), reverse=True)
+            want = sorted((r for r, _ in recorded.get(key, [])), reverse=True)
+            limit = pairs[0][1]
+            if len(got) > len(want):
                 bad.append(
-                    f"{block}: NEW antenna violation on {device} at {plane}, "
-                    f"ratio {ratio:g} > limit {limit:g}"
+                    f"{block}: {len(got) - len(want)} NEW antenna violation(s) on "
+                    f"{key[1]} at {key[2]}, worst ratio {got[0]:g} > limit {limit:g}"
                 )
                 continue
-            was, _ = recorded[key]
-            if ratio > was * (1.0 + TOLERANCE):
+            if len(got) < len(want):
                 bad.append(
-                    f"{block}: {device} at {plane} got worse, "
-                    f"ratio {ratio:g} against the recorded {was:g}"
+                    f"{block}: {len(want) - len(got)} recorded violation(s) on {key[1]} "
+                    f"at {key[2]} no longer reproduce -- take the row(s) out"
                 )
-            else:
-                how = "as recorded" if ratio >= was * (1.0 - TOLERANCE) else "BETTER than recorded"
-                print(
-                    f"  {block:15s} known: {device} at {plane}, "
-                    f"ratio {ratio:g} / limit {limit:g} ({how})"
-                )
+                continue
+            for ratio, was in zip(got, want):
+                if ratio > was * (1.0 + TOLERANCE):
+                    bad.append(
+                        f"{block}: {key[1]} at {key[2]} got worse, "
+                        f"ratio {ratio:g} against the recorded {was:g}"
+                    )
+                else:
+                    how = (
+                        "as recorded"
+                        if ratio >= was * (1.0 - TOLERANCE)
+                        else "BETTER than recorded"
+                    )
+                    print(
+                        f"  {block:15s} known: {key[1]} at {key[2]}, "
+                        f"ratio {ratio:g} / limit {limit:g} ({how})"
+                    )
 
     for key in sorted(set(recorded) - seen):
         bad.append(
@@ -134,9 +157,13 @@ def main(argv: list[str]) -> int:
         print()
         for line in bad:
             print(f"  {line}")
-        print(f"\nantenna: {len(bad)} disagreement(s) with studies/output/antenna_baseline.txt")
+        print(f"\nantenna: {len(bad)} disagreement(s) with {argv[1]}")
         return 1
-    print(f"\nantenna: {len(seen)} known violation(s), none new, none worse")
+    # Violations, not keys. `seen` holds one entry per (block, device, plane)
+    # and the glue block puts six violations in one of them, so reporting its
+    # length said "3 known" over eight graded rows.
+    graded = sum(len(recorded[key]) for key in seen)
+    print(f"\nantenna: {graded} known violation(s), none new, none worse")
     return 0
 
 

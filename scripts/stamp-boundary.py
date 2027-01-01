@@ -40,8 +40,43 @@ def main(argv: list[str]) -> int:
     box = top.dbbox()
     if box.empty() or box.width() <= 0 or box.height() <= 0:
         raise SystemExit(f"{source}: top cell {top.name} has no extent to bound")
-    if not db.Region(top.begin_shapes_rec(layout.layer(*PRBOUNDARY_GDS))).is_empty():
-        raise SystemExit(f"{source} already carries a {PRBOUNDARY_GDS} boundary")
+    existing = db.Region(top.begin_shapes_rec(layout.layer(*PRBOUNDARY_GDS)))
+    if not existing.is_empty():
+        # A layout that already states its own boundary is the TILE, whose
+        # boundary is the die and is the very rectangle this would draw. So it
+        # passes through rather than being refused -- but only if it covers
+        # what is being measured. A boundary smaller than the extent divides
+        # by too little and reports densities above one, which is a wrong
+        # number rather than a missing one and reads entirely plausible.
+        have, want = existing.bbox(), top.bbox()
+        if have.contains(want.p1) and have.contains(want.p2):
+            print(
+                f"{source} states its own {PRBOUNDARY_GDS} boundary "
+                f"({have.width() / 1000:.2f} x {have.height() / 1000:.2f} um), kept"
+            )
+            layout.write(out)
+            return 0
+        # A boundary that does not cover what is being measured is WORSE than
+        # none, because the deck divides by its area and returns a plausible
+        # number instead of an infinity. The routed tile is the case: it has no
+        # boundary of its own and inherits the macro's, 334.88 x 65.00 um of a
+        # 334.88 x 225.76 um die, so every density would read about 3.5x high.
+        #
+        # Replaced rather than refused, because refusing blocks a measurement
+        # that is perfectly well defined -- and announced rather than replaced
+        # quietly, because which cell owned that boundary is worth knowing.
+        owners = sorted(
+            cell.name
+            for cell in layout.each_cell()
+            if cell.shapes(layout.layer(*PRBOUNDARY_GDS)).size()
+        )
+        print(
+            f"{source}: its {PRBOUNDARY_GDS} boundary {have.to_s()} covers only "
+            f"{100 * have.area() / want.area():.1f}% of the extent {want.to_s()} "
+            f"-- drawn by {owners}, replaced with the extent"
+        )
+        for cell in layout.each_cell():
+            cell.shapes(layout.layer(*PRBOUNDARY_GDS)).clear()
     top.shapes(layout.layer(*PRBOUNDARY_GDS)).insert(box.to_itype(layout.dbu))
     pathlib.Path(out).parent.mkdir(parents=True, exist_ok=True)
     layout.write(out)

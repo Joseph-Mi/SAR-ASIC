@@ -930,6 +930,46 @@ lvs-dac-switch: dac-switch-layout
 ## 	which no packing can beat. Writes build/tile/sar_tile_draft.gds.
 tile-draft:
 	@PYTHONPATH=$(TECH_DIR):$(REF_DIR):$(MODEL_DIR):layout $(PYTHON) scripts/tile-draft.py
+## tile-antenna: antenna on the ROUTED TILE -- routes included, macro included
+## 	NOT in tile-signoff and not a PR gate: 89 minutes, because the macro's
+## 	devices are extracted too. Run it deliberately, like make thresholds.
+##
+## 	Why the per-block run is not a weaker version of this one. Antenna is a
+## 	ROUTING phenomenon -- a conductor collects plasma charge while it is
+## 	etched and discharges through whatever is attached -- so the quantity
+## 	depends on metal a block does not contain. make antenna checks each
+## 	block against its own geometry and is structurally blind to the
+## 	inter-block routes, which are the longest conductors on the die.
+##
+## 	Six violations live only in that gap, all on the glue block's gates.
+## 	The block ALONE is clean -- build/antenna/glue.antenna.log reports 0
+## 	with "antennacheck finished", so the check ran -- while in the tile the
+## 	same gates read 670 to 2071 against a limit of 400, their conductors
+## 	being route met3 four micrometres outside the block. They are exposed
+## 	because the macro drives them from across the tile, so the gate's only
+## 	connection is the route and there is no local drain to bleed into.
+##
+## 	Graded against studies/output/tile_antenna_baseline.txt, which records
+## 	those six as KNOWN AND UNFIXED with the three candidate repairs, plus
+## 	the two dac_switches rows that carry over unchanged to six digits --
+## 	those are the control that this run measures the same quantity.
+tile-antenna:
+	@OUT=$(BUILD_DIR)/tileantenna GDS=$(BUILD_DIR)/tile/sar_tile_routed.gds \
+	    sh scripts/antenna-check.sh || true
+	@$(PYTHON) scripts/antenna-baseline.py \
+	    studies/output/tile_antenna_baseline.txt $(BUILD_DIR)/tileantenna sar_tile_routed
+
+## tile-density: the maximum-density deck on the routed tile
+## 	Only the MAXIMUM rule, and that is the process's own limit rather than a
+## 	choice: sky130A states a minimum of 35% too, but magic/check_density.py
+## 	evaluates it in a 700 x 700 um window stepped by 70 um and refuses
+## 	anything under ten tiles on a side, while the whole Tiny Tapeout tile is
+## 	334.88 x 225.76 um -- under half a window each way. Minimum density is
+## 	the shuttle's business at chip assembly, not ours.
+tile-density:
+	@OUT=$(BUILD_DIR)/tiledensity GDS=$(BUILD_DIR)/tile/sar_tile_routed.gds \
+	    sh scripts/density-check.sh
+
 ## tile-boundary: does any route weld itself to the hardened macro?
 ## 	The half tile-lvs cannot reach. It drops sar_top by CELL SELECTION, so
 ## 	the macro's wires, the analog pads and the glue are ungraded -- and a

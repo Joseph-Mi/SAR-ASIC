@@ -1,0 +1,70 @@
+# Magic `antennacheck` on the ROUTED TILE: one row per violation it reports.
+#
+# Why this file exists beside the per-block one. Antenna is a ROUTING
+# phenomenon -- a conductor collects plasma charge during etch and discharges
+# through whatever is attached to it -- so the quantity depends on metal that
+# a block does not contain. `make antenna` checks each block against its own
+# geometry and cannot see the inter-block routes, which are the longest
+# conductors on the die and the whole reason the rule exists. Checking the
+# blocks is therefore not a weaker version of checking the tile; it is a
+# different question, and six violations live only in the gap between them.
+#
+# Taken with: `make tile-antenna` on build/tile/sar_tile_routed.gds, in
+# hpretl/iic-osic-tools:2026.07, Magic 8.3 rev 678, sky130A. 3,600 gates
+# analysed, 89 minutes -- the macro's devices are extracted too, which is what
+# makes it a deliberate run and not a PR gate. Magic reports positions in
+# internal units of 0.005 um, so a gate at (56680, 27098) is at
+# (283.400, 135.490) um of the tile.
+#
+# WHAT IS NEW HERE, and it was invisible to every gate this project had:
+#
+#   glue_0  six gates of the forced-input glue, metal3, 670 to 2071 against a
+#           limit of 400. The block ALONE is clean -- `build/antenna/
+#           glue.antenna.log` reports 0 with `antennacheck finished`, so the
+#           check ran and found nothing. In the tile the same gates carry
+#           inter-block route metal: the worst gate sits at (283.400, 135.490)
+#           inside glue's bbox of x 281.945..300.125, y 134.070..154.310, and
+#           its conductor is at (283.955, 158.515) -- four micrometres ABOVE
+#           the block, where `inter_block_routes` has met3 beginning at exactly
+#           y 158.515. The three worst share a row at y 135.490 on a regular
+#           4.32 um pitch.
+#
+#           WHY these gates and not the analog blocks'. A gate is only at risk
+#           when its net reaches no junction at the layer being etched. Most
+#           crossing nets land on a gate whose driver's DRAIN is a few hundred
+#           nanometres away inside the same block, connected at met1, so the
+#           charge drains before met3 is ever cut. The glue's inputs are driven
+#           by the MACRO, across the tile, so the gate's only connection is the
+#           route -- no local diffusion, nothing to bleed into. That is the
+#           exposure class, and it is structural rather than a drawing mistake.
+#
+# WHAT IS CARRIED OVER, unchanged to six digits, which is the control that this
+# run measures the same quantity as the per-block one:
+#
+#   dnd  metal4 7649.07 / 2786.92   dn0  metal3 434.721 / 400
+#
+# Both are `dac_switches` rows of `antenna_baseline.txt`, reproduced here
+# because the tile reports every violation in it. Their reasoning is in that
+# file and is not repeated: the binary-sized switches put a full branch's
+# routing on 1/512 of the MSB's gate.
+#
+# KNOWN AND UNFIXED. The three candidate repairs for the glue rows, cheapest
+# first: an antenna diode on each of the six nets at the glue's edge, which is
+# local and robust and adds devices, so the netlist, the sheet and LVS all move
+# with it; breaking each route's met3 run with a via down to met2 and back,
+# which costs no devices and is the router's to do, bounded and collision-
+# checked per DD-20; or driving those inputs from a buffer inside the glue, so
+# the gate gains a local drain, which is the root cause and the most work. None
+# is a DRC question -- the running KLayout decks carry no antenna rule at all
+# and `sak-drc.sh` never issues `antennacheck`, so all five decks are clean on
+# a question none of them asks.
+#
+# block            device  plane   ratio    limit
+  sar_tile_routed  glue_0  metal3  2071.24  400
+  sar_tile_routed  glue_0  metal3  1937.51  400
+  sar_tile_routed  glue_0  metal3  1792.99  400
+  sar_tile_routed  glue_0  metal3  837.319  400
+  sar_tile_routed  glue_0  metal3  721.775  400
+  sar_tile_routed  glue_0  metal3  670.872  400
+  sar_tile_routed  dnd     metal4  7649.07  2786.92
+  sar_tile_routed  dn0     metal3  434.721  400
