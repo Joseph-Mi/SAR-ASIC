@@ -67,7 +67,7 @@ a layer over 60% of the boundary, metal5 over 76% -- is
 by 70; that script refuses anything smaller than one window. The whole Tiny
 Tapeout tile is 334.88 x 225.76 um, under half a window on each axis, so
 neither this block nor the tile has a minimum-density figure the process
-defines, and filling 368 um2 to 35% would add metal over the block's own
+defines, and filling 393 um2 to 35% would add metal over the block's own
 signals for a rule evaluated across an area 1,300 times larger. **Minimum
 density and fill are chip assembly's, not ours.**
 

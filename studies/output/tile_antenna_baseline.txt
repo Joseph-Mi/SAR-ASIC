@@ -16,14 +16,19 @@
 # internal units of 0.005 um, so a gate at (56680, 27098) is at
 # (283.400, 135.490) um of the tile.
 #
-# WHAT IS NEW HERE, and it was invisible to every gate this project had:
+# WHAT WAS NEW HERE, and it was invisible to every gate this project had.
+# These six are FIXED and no longer in the table below; the account is kept
+# because the mechanism is the reusable part and the scope lesson is
+# permanent. Figures are as measured at the time, on the glue before its
+# island band, whose bbox then ended at y 154.310 rather than 155.695:
 #
 #   glue_0  six gates of the forced-input glue, metal3, 670 to 2071 against a
 #           limit of 400. The block ALONE is clean -- `build/antenna/
 #           glue.antenna.log` reports 0 with `antennacheck finished`, so the
 #           check ran and found nothing. In the tile the same gates carry
 #           inter-block route metal: the worst gate sits at (283.400, 135.490)
-#           inside glue's bbox of x 281.945..300.125, y 134.070..154.310, and
+#           inside glue's bbox of x 281.945..300.125, y 134.070..154.310 (as
+#           it then was), and
 #           its conductor is at (283.955, 158.515) -- four micrometres ABOVE
 #           the block, where `inter_block_routes` has met3 beginning at exactly
 #           y 158.515. The three worst share a row at y 135.490 on a regular
