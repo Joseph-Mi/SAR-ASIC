@@ -126,3 +126,103 @@ def vias_for_current(current: float, per_via_ma: float) -> int:
     if per_via_ma <= 0:
         raise ValueError("a via with no current limit cannot be counted")
     return math.ceil(current * 1e3 / per_via_ma)
+
+
+#: Fraction of a via array's rung count that sets its crowding, by where the
+#: current enters the upper layer and where it leaves the lower one. Same as
+#: `FEED`'s reasoning one layer down: a current that enters and leaves at the
+#: same end traverses the whole array, and one that crosses it sees each half.
+VIA_FEED = {"same": 1.0, "opposite": 0.5}
+
+
+def via_ladder_length(rung_ohm: float, series_ohm: float, layers: int = 2) -> float:
+    """`lambda`, the array length over which a via array stops sharing, in rungs.
+
+    A via array is a ladder: the two metal layers are the rails, each row of
+    cuts a rung. Current entering the upper rail prefers the first rung it
+    meets, because every later one costs two traverses of sheet metal to
+    reach. `lambda` is where that preference becomes material -- an array
+    shorter than it shares nearly equally, and one much longer than it is
+    paying for cuts that carry almost nothing.
+
+    `series_ohm` is the sheet resistance of ONE layer between two adjacent
+    rungs, and `layers` how many rails carry the current (2 unless one of
+    them is a plane stiff enough to ignore).
+
+    Worth knowing, and why this takes resistances rather than a geometry:
+    for an array as wide as its metal, `lambda` comes out
+    `sqrt(rung_ohm_per_cut / (layers * sheet))` -- **independent of the
+    pitch and of how many cuts are in a row**, because widening a row divides
+    the rung resistance and the series resistance by the same factor. So
+    widening an array is free of crowding and lengthening it is not, which is
+    the whole design rule.
+    """
+    if rung_ohm <= 0 or series_ohm <= 0:
+        raise ValueError("a ladder needs a rung and a rail with resistance")
+    if layers < 1:
+        raise ValueError("a ladder needs at least one rail")
+    return math.sqrt(rung_ohm / (layers * series_ohm))
+
+
+def via_crowding(rungs: int, ladder_length: float, feed: str = "same") -> float:
+    """Worst rung's current over the average rung's, for a uniform array.
+
+    The continuum solution of the ladder above: the rung current follows a
+    `cosh` away from the far end, so with `u` the array's effective length in
+    units of `lambda`,
+
+        crowding = u * coth(u)
+
+    which is 1 for a short array and grows linearly once `u` passes 1. The
+    same expression serves both feeds and only `u` changes, exactly as
+    `FEED`'s factors differ only in the effective length.
+
+    Conservative by a few percent against a discrete nodal solve, because a
+    continuum cannot see that a rung collects over its own width rather than
+    at a point. That direction is deliberate.
+    """
+    if feed not in VIA_FEED:
+        raise KeyError(f"{feed} is not a via feed: {sorted(VIA_FEED)}")
+    if rungs < 1:
+        raise ValueError("an array with no rungs carries nothing")
+    if ladder_length <= 0:
+        raise ValueError("a ladder with no length cannot be solved")
+    u = rungs * VIA_FEED[feed] / ladder_length
+    return u / math.tanh(u)
+
+
+def via_array_for_current(
+    current: float,
+    per_via_ma: float,
+    per_rung: int,
+    rung_ohm: float,
+    series_ohm: float,
+    feed: str = "same",
+    layers: int = 2,
+    max_rungs: int = 1000,
+) -> tuple[int, float]:
+    """Rungs needed so the WORST cut is inside its limit, and the crowding.
+
+    `vias_for_current` answers the same question assuming every cut carries
+    the same current, which is the thing a ladder does not do. Because adding
+    rungs adds crowding, the count is a fixed point rather than a division,
+    and it is solved by walking up from the uniform answer.
+
+    Raises at `max_rungs` rather than returning it: past `lambda` the array
+    is adding cuts that carry nothing, and the fix is a wider array or a
+    second tap, not a longer one.
+    """
+    if per_rung < 1:
+        raise ValueError("a rung needs at least one cut")
+    lam = via_ladder_length(rung_ohm, series_ohm, layers)
+    rungs = max(1, math.ceil(vias_for_current(current, per_via_ma) / per_rung))
+    while rungs <= max_rungs:
+        crowd = via_crowding(rungs, lam, feed)
+        if current * 1e3 * crowd / (rungs * per_rung) <= per_via_ma:
+            return rungs, crowd
+        rungs += 1
+    raise ValueError(
+        f"no array up to {max_rungs} rungs carries {current * 1e3:.3f} mA at "
+        f"{per_rung} cuts a rung: crowding outruns the cuts past lambda = "
+        f"{lam:.2f} rungs -- widen the array or add a tap"
+    )
