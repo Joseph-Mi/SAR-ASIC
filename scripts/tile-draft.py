@@ -233,6 +233,26 @@ def main() -> int:
         f"    each stops {power_stripes.INSET:.3f} um from the die edge, "
         f"inside the platform's {tt.POWER_STRIPE_INSET_MAX:.3f} um bound"
     )
+
+    # The via farm, drawn with the stripe rather than left to whatever single
+    # cut the router happens to place. A cut is fixed in size, so current
+    # between two layers is a count, and one cut under a stripe sized for
+    # 20 mA carries 41.7x its limit and 160 mV -- over the whole budget.
+    feet = power_stripes.draw_feet(tile, die_h)
+    limit = sky130.via_current_limit("via3")
+    print("\n  supply via farms:")
+    for net, spec in sorted(feet.items()):
+        x0, y0, x1, y1 = spec["pad"]
+        cuts = len(spec["cuts"])
+        worst = tt.I_PDN_DROP * 1e3 * spec["crowding"] / cuts
+        print(
+            f"    {net:8} {spec['rows']}x{spec['cols']} = {cuts} cuts at "
+            f"x {x0:7.3f} .. {x1:7.3f}  y {y0:7.3f} .. {y1:7.3f}"
+        )
+        print(
+            f"             crowding {spec['crowding']:.4f}, worst cut {worst:.4f} mA "
+            f"of {limit:.2f}, {sky130.via_resistance('via3') / cuts * tt.I_PDN_DROP * 1e3:.3f} mV"
+        )
     print("    drawn, not delivered: nothing is connected to them yet")
 
     OUT.mkdir(parents=True, exist_ok=True)

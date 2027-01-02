@@ -76,37 +76,118 @@ is a collision search, which is what the router already is; DD-20 is in
 while reporting COUNT 0 on five decks.
 
 ```
-  analog half   one via3 per stripe:  VDPWR (193.480, 21.000)
-                                      VGND  (197.400, 12.880)
-                0.000 um2 of metal4 joined outside either stripe
+  analog half   a drawn via farm per stripe, 8 rows x 7 cuts = 56 cuts:
+                  VDPWR  pad x 191.080..193.860  y 110.690..113.810
+                  VGND   pad x 195.080..197.860  y  59.940.. 63.060
+                0.000 um2 of metal4 joined outside either stripe, and
+                0.000 um2 of via3 under either stripe OUTSIDE its farm
   digital half  route metal4 over y 160.760 .. 161.150 on each strap
                 VPWR's polygon and VGND's share 0.000000 um2
 ```
 
-The analog routes **approach on metal3 and come up through the stripe**, so
-each stripe's merged polygon is still exactly the stripe — which is why the
-short check below stays a real check rather than being relaxed to accommodate
-the fix.
+**The analog routes land on the farm's metal3 pad, not on the stripe.** That
+is what puts the farm in the current's path by construction rather than by
+hoping the router chose the same spot: since no via3 sits under a stripe
+outside its farm, the 56 cuts are the only way between the two layers there.
+
+It also means the route puts **no metal4 in the lane at all** — 1268.6688 um2
+of metal4 in the lane, and 1268.6688 of it the stripes. The lane check used to
+need an exemption for the two via3 pads a supply landed with, and recorded a
+soft spot it could not close: geometry cannot tell a pad carrying `vdd` inside
+the `VDPWR` stripe from one inside `VGND`'s, and the second is a dead chip. The
+farm closes it by removing the case, so that check is an equality now.
 
 The straps were measured to be reachable before any of this was written: each
 runs down to exactly y 160.760, the macro's own edge, with **0.000 um2 of
 metal4 in the 6 um below it**. That is the same fact `macro_shapes` already
 records for the macro's sixteen signal stubs.
 
+## The via farm
+
+A cut is fixed in size — the process etches one geometry and fills it, so a
+wider hole is not an option and only the count varies. Current between two
+layers is therefore a **count**, not a width, and the 2.940 um the stripe was
+sized to says nothing about what gets down off it.
+
+```
+  one via3 cut    0.48 mA   electromigration, PDK technology LEF
+                  8.0 ohm   LEF `RESISTANCE 8.0`, Magic `contact via3 8000`
+  one cut at 20 mA          41.7x the current limit
+                            160 mV, 1.60x this project's whole V_PDN_DROP
+  56 cuts at 20 mA          0.4579 mA worst cut, 2.857 mV
+```
+
+So the single via3 the first routed tile landed with failed **both** laws
+independently, and the IR half was new — nothing had read a via's resistance
+until the farm needed it.
+
+**Why 56 and not 42.** `pdn.vias_for_current` divides the current by a cut's
+limit, which assumes every cut carries the same. A via array does not: it is a
+ladder, the two metal layers its rails and each row of cuts a rung, and current
+entering the upper rail prefers the first rung it meets because every later one
+costs two traverses of sheet metal. The closed form is `u * coth(u)` with `u`
+the array's length in units of
+
+    lambda = sqrt(via_ohm / (2 * sheet)) = sqrt(8.0 / 0.112) = 8.4515 rungs
+
+**`lambda` does not depend on the pitch or on how many cuts are in a row** —
+widening a row divides the rung and the rail resistance by the same factor — so
+widening an array is free of crowding and lengthening it is not. That is the
+whole design rule, and it is why the farm takes every cut its stripe can cover
+(7, from via3's 0.065 metal4 enclosure) before it grows an eighth row.
+
+At 6 rows of 7 the worst cut carries 0.535 mA against 0.48, 11% over. The count
+is a fixed point rather than a division, because adding rungs adds crowding, and
+it solves at 8 rows — 56 cuts, crowding 1.2822, foot 2.780 x 3.120 um.
+
+**Two things this cost, both the recurring shape.** `foot_columns` first read
+`tt.POWER_STRIPE_WIDTH_DRAWN`, the platform init script's 2.0 um, instead of the
+2.940 these stripes are drawn at. That gives 5 cuts across where 7 fit, and a
+narrower farm does not fail — it needs **105** cuts instead of 56, because
+crowding grows as it lengthens. A figure correct for the layer it came from and
+wrong for the one it was read into, for the sixth time in this project.
+
+And the metal3 enclosure is stated as **two** numbers, not one: 0.06 all round
+and 0.09 in one direction (`ENCLOSURE BELOW 0.06 0.09`; `via3.4` and `via3.5`).
+Grown by 0.06 both ways the pad draws perfectly well and fires sixteen
+`via3.5` violations, four at each corner of each farm, each exactly the missing
+0.03 um. `VIA3_METAL3_ENCLOSURE_CORNER` had been declared in `tech` and asked of
+nothing until this.
+
+**Where a farm may sit is not free.** Searched over the drawn tile for a band of
+each stripe clear of every other net's metal3 and via3: `VGND` has 64.5 um of
+clear band through the analog strip, and **`VDPWR` has none at all below
+y 110**, because the capacitor array's twelve metal3 trunks run under its x
+range. Its widest band in reach is 4.63 um between the DAC's metal3 crossings,
+which takes a 3.12 um foot with 1.5 um to spare. `FOOT_Y` is the measurement;
+`tests/test_via_farm.py` re-runs the constraint.
+
+**Gated, and mutation-checked both ways.** A second via3 on a stripe away from
+its farm fails `test_the_farm_is_the_only_path_between_the_stripe_and_metal3` —
+the defect that matters, because drawing 56 cuts proves nothing if the current
+found one cut of its own elsewhere. A deleted cut fails
+`test_every_planned_cut_is_drawn`. The tile was restored byte-identical after
+each.
+
 ## Two rules that had to learn whose net they protect
 
 **The lane ban.** `_bar_the_supply_lane` makes the whole corridor an obstacle
-on metal4 for every net, so applied to a supply it seals that supply away from
-its own pin: the two nets that *must* land in the lane were the two that could
-not. `_free_a_supply_its_own_stripe` gives back that net's own landing window
-and nothing wider — not the whole lane, which would let `vdd` run metal4
-alongside `VGND`'s stripe, and not the part above the strip, which crosses the
-hardened macro. One rectangle serves the terminal, the cells given back and the
-shapes a route may stand on, because three that can disagree is how a net gets
-a terminal it is not allowed to reach.
+on metal4 for every net, so applied to a supply it sealed that supply away
+from its own pin: the two nets that *must* reach into the lane were the two
+that could not. That is DD-13 applied to the top plate all over again, in the
+same file — a rule protecting a net from everything else, turned on the net it
+protects.
 
-This is DD-13 applied to the top plate all over again, in the same file: a rule
-protecting a net from everything else, turned on the net it protects.
+It was first fixed with a waiver, `_free_a_supply_its_own_stripe`, giving back
+that net's own landing window and nothing wider — not the whole lane, which
+would let `vdd` run metal4 alongside `VGND`'s stripe, and not the part above
+the strip, which crosses the hardened macro.
+
+**The via farm retired the waiver rather than tuning it**, and that was not
+why the farm was built. A supply lands on the farm's metal3 pad now, so it
+does not want metal4 in the lane at all: the ban needs no exception and the
+two nets reach in on a layer nothing is painted on. A rule that needs an
+exemption for the one case it was aimed at is a rule aimed one layer too high.
 
 **The boundary grader.** With the straps joined it reported two welds,
 `macro:VPWR = vdd` and `macro:VGND = vss`, each being the macro's rail on the
@@ -145,7 +226,9 @@ one legal polygon.
 | `make tile-boundary` | 0 opens, 0 welds, macro identity matches, 0 um2 foreign metal |
 | `make route-connected` / `route-quality` | both pass |
 | `make tile-density` | metal4 6.25% -> 7.87% against a 60% rule |
+| `make tile-antenna` | 2 known, none new, none worse |
 | `tests/test_power_stripes.py` | 13 tests: extent, width, spacing, labels, the pin, the short check, the rail tables |
+| `tests/test_via_farm.py` | 10 tests: the sizing from the model, the worst cut, the IR, where a farm may sit, every cut drawn, the farm being the only path, the route reaching the pad |
 
 Two mutations, because both of these gates were written or changed in the same
 sitting as the thing they grade:
@@ -174,25 +257,12 @@ stripe comes back as part of its polygon.
 * **The macro is fed on one strap per rail.** Its four straps are tied by its
   own internal grid, so one is electrically sufficient; feeding both ends
   would halve the drop across that grid and has not been measured.
-* **The taps are one via3 each, against 42 the budget asks for.** Read from
-  the PDK's own technology LEF: `sky130.via_current_limit("via3")` is
-  **0.48 mA a cut**, so `pdn.vias_for_current(20 mA, 0.48)` is **42**. Each
-  stripe presently brings the analog half down on a single cut — which is
-  word for word the failure `pdn.vias_for_current`'s own docstring names:
-  "a wide stripe landing on a single via is the usual way a compliant width
-  still fails". No DRC deck states a current rule, so all five call it clean,
-  and this is the same shape as the electromigration finding that sized the
-  stripe in the first place.
-
-  What it needs is a via farm at each landing rather than a cut: 7 cuts fit
-  across a 2.940 um stripe at a 0.400 um pitch inside via3's 0.065 um metal4
-  enclosure, so 42 cuts is 6 rows and a foot about 2.940 x 2.600 um. The
-  room exists -- the router found a clear via3 site at each stripe already.
-
-  **The figure to size against is a judgement and is stated rather than
-  derived.** `I_PDN_DROP` is "a budget for everything the project switches at
-  once", which is dominated by the digital half, and nobody has measured how
-  that 20 mA divides between the two halves. Sizing each tap for the whole
-  budget needs no such measurement and is the conservative reading; using a
-  smaller figure for the cuts than for the width the stripe was drawn to
-  would be incoherent.
+* **Both stripes are fed at one end.** `model/pdn.py` puts a stripe fed from
+  one end at 192 mV of IR drop against a 100 mV budget and both ends spread at
+  24 mV, so where the shuttle's grid lands on the tile decides this and that
+  is not a fact this project has. The electromigration figure — the one that
+  binds, since the whole current passes the narrowest point whatever the feed
+  does — is already met by the 2.940 um width.
+* **The macro is fed on one strap per rail.** Its four straps are tied by its
+  own internal grid, so one is electrically sufficient; feeding both ends
+  would halve the drop across that grid and has not been measured.

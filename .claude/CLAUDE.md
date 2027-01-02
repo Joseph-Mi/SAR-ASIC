@@ -3083,35 +3083,96 @@ Delete each one when it is fixed.
   three vocabularies for two rails, reconciled in `reference` because
   `layout` and `sim` may not import each other.
 
-- **The supply taps are one via3 each against 42 the budget asks for, and no
-  deck states a current rule.** Read from the PDK's own technology LEF:
-  `sky130.via_current_limit("via3")` is **0.48 mA a cut**, so
-  `pdn.vias_for_current(I_PDN_DROP, 0.48)` is **42**. Each stripe brings the
-  analog half down on a single cut.
+- ~~**The supply taps are one via3 each against 42 the budget asks for.**~~
+  Fixed: a drawn via farm of 56 cuts per stripe, every tile gate still green.
+  Kept because the count was wrong in the direction nobody checks and because
+  what it cost to draw is this file's most repeated mistake twice over.
 
-  Which is word for word what `pdn.vias_for_current`'s docstring already
-  warned about -- "a wide stripe landing on a single via is the usual way a
-  compliant width still fails" -- written when the stripe width was sized and
-  then not applied to the landing that width feeds. **A model that predicts a
-  failure is not a gate against it**, and this is the third time in this file
-  that a figure was computed correctly and never asked of the thing it
-  governs.
+  **A cut is fixed in size, so current between two layers is a COUNT.** The
+  process etches one geometry and fills it; a wider hole is not on offer. So
+  the 2.940 um the stripe was sized to says nothing about what gets down off
+  it, and `pdn.vias_for_current`'s own docstring had said so -- "a wide stripe
+  landing on a single via is the usual way a compliant width still fails" --
+  written when the width was sized and never asked of the landing it feeds. **A
+  model that predicts a failure is not a gate against it.**
 
-  All five decks are clean, because none of them carries a current rule at
-  all; the same blindness that made the stripe width invisible.
+  ```
+    one via3 cut     0.48 mA    electromigration, the PDK's technology LEF
+                     8.0 ohm    LEF `RESISTANCE 8.0`, Magic `contact via3 8000`
+    one cut, 20 mA   41.7x the current limit
+                     160 mV, which is 1.60x the whole V_PDN_DROP budget
+    56 cuts, 20 mA   0.4579 mA worst cut, 2.857 mV
+  ```
 
-  What it needs is a via farm rather than a cut: 7 cuts fit across a 2.940 um
-  stripe at a 0.400 um pitch inside via3's 0.065 um metal4 enclosure, so 42
-  cuts is 6 rows and a foot about 2.940 x 2.600 um. The room exists -- the
-  router found a clear via3 site on each stripe already.
+  So the single cut failed **both** laws independently, and the IR half was
+  new: nothing had read a via's resistance. `sky130.via_resistance` does now,
+  and the LEF spells it with the same keyword as a metal's sheet and a
+  different quantity -- plain `RESISTANCE 8.0 ;` against `RESISTANCE RPERSQ
+  0.056 ;` -- so the parser tells them apart by whether digits follow the
+  keyword, and a regex that did not would read 0.056 as ohms a cut and size
+  every farm 143x too small. Corroborated the way met4's sheet is: Magic
+  states it in milliohms per contact and the two agree across all three
+  corners, exactly rather than within a rounding.
 
-  The figure to size against is a judgement rather than a measurement, and
-  saying so is part of the finding: `I_PDN_DROP` is "a budget for everything
-  the project switches at once", dominated by the digital half, and **nobody
-  has measured how the 20 mA divides between the two halves**. Sizing each tap
-  for the whole budget needs no such measurement and is the conservative
-  reading; using a smaller figure for the cuts than for the width the stripe
-  was drawn to would be incoherent.
+  **And 42 was not enough, which is the part worth carrying.** That figure
+  divides the current by a cut's limit, which assumes every cut carries the
+  same. A via array does not: it is a ladder, the two metal layers its rails
+  and each row of cuts a rung, and current entering the upper rail prefers the
+  first rung it meets because every later one costs two traverses of sheet
+  metal. `model/pdn.py` already had this reasoning for the stripe, in `FEED`,
+  and not for the via the stripe lands on. The closed form is `u * coth(u)`,
+  the same expression for both feeds with only the effective length differing,
+  and `u` is the array's length in units of
+
+      lambda = sqrt(via_ohm / (layers * sheet)) = sqrt(8.0 / 0.112) = 8.4515 rungs
+
+  **`lambda` is independent of the pitch and of how many cuts are in a row**,
+  because widening a row divides the rung and the rail by the same factor. So
+  widening an array is free of crowding and lengthening it is not, and that is
+  the whole design rule: take every cut the stripe can cover before growing a
+  row. At 6 rows of 7 -- the widest a 2.940 um stripe takes -- the worst cut
+  carries 0.535 mA against 0.48, 11% over, and the count is a fixed point
+  rather than a division because adding rungs adds crowding. It solves at 8
+  rows, 56 cuts, crowding 1.2822.
+
+  Checked against a nodal solve of the same ladder at six lengths and both
+  feeds, the way `FEED`'s factors are checked against a solved line: the closed
+  form must be conservative and within 25%, since a `coth` that came out BELOW
+  the solve would undersize the array while every gate passed.
+
+  **Two things drawing it cost, both the wrong-layer figure.** `foot_columns`
+  first read `tt.POWER_STRIPE_WIDTH_DRAWN`, the platform init script's 2.0 um,
+  instead of the 2.940 these stripes are drawn at. That gives 5 cuts across
+  where 7 fit, and a narrower farm does not fail -- it needs **105** cuts
+  instead of 56. And the metal3 enclosure is stated as TWO numbers, 0.06 all
+  round and 0.09 in one direction (`ENCLOSURE BELOW 0.06 0.09`, `via3.4` and
+  `via3.5`); grown by 0.06 both ways the pad draws perfectly well and fires
+  sixteen `via3.5` violations, four at each corner of each farm, each exactly
+  the missing 0.03 um. `VIA3_METAL3_ENCLOSURE_CORNER` had been declared in
+  `tech` and asked of nothing until this.
+
+  **Where a farm may sit is not free**, which is worth knowing before the next
+  one. Searched over the drawn tile for a band of each stripe clear of every
+  other net's metal3 and via3: `VGND` has 64.5 um through the analog strip,
+  and `VDPWR` has **none at all below y 110**, because the capacitor array's
+  twelve metal3 trunks run under its x range. Its widest band in reach is
+  4.63 um between the DAC's metal3 crossings.
+
+  **The gate is that the farm is the only path between the layers**, not that
+  56 cuts exist. Drawing them proves nothing if the route brought the current
+  down through a cut of its own elsewhere on the stripe -- the farm would be a
+  decoration on a net that still melts. So the route lands on the farm's
+  metal3 pad and no via3 may sit under a stripe outside its farm: measured,
+  0.000 um2. Mutation-checked both ways, a second cut and a deleted cut.
+
+  **It also retired a waiver rather than tuning one.** A supply no longer
+  wants metal4 in the lane at all, so `_free_a_supply_its_own_stripe` is gone
+  and the lane holds the two stripes and nothing else -- 1268.6688 um2 of
+  metal4 in the lane, 1268.6688 of it the stripes. The lane check is an
+  equality now instead of a subtraction with an exemption, which closes the
+  soft spot it used to record: geometry cannot tell a pad carrying `vdd`
+  inside the VDPWR stripe from one inside VGND's, and the farm removes the
+  case rather than deferring to LVS for it.
 
 - **The tile's LVS grades the analog half, and the boundary is graded as
   conductors rather than as a circuit.** `tile-lvs.sh` drops `sar_top` by

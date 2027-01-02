@@ -57,6 +57,7 @@ every DRC deck calls that clean (DD-20).
 from __future__ import annotations
 
 import interface
+import pdn
 import sky130
 import stripe_lanes
 import tinytapeout as tt
@@ -205,6 +206,146 @@ def draw(cell, die_height: float) -> dict[str, tuple[float, float, float, float]
             )
         )
     return boxes
+
+
+#: Where each stripe's via farm sits: the y of the foot's lower edge. Found by
+#: searching the drawn tile for a band of the stripe clear of every other net's
+#: metal3 and via3 (`build/viafarm/sites.py`), then centred in the band it was
+#: found in. Declared rather than searched at build time, because a search over
+#: geometry that includes the farm is circular -- so the measurement is here and
+#: `tests/test_via_farm.py` re-runs it against the blocks alone.
+#:
+#: The two are far apart because the stripes cross different things. `VGND` has
+#: 64.5 um of clear band through the analog strip; `VDPWR` has none at all
+#: below y 110, because the capacitor array's twelve metal3 trunks run under
+#: its x range, and the widest band it has in reach is 4.63 um between the DAC's
+#: metal3 crossings. A farm is not free to sit anywhere, and that is the reason.
+FOOT_Y = {tt.SUPPLY: 110.750, tt.GROUND: 60.000}
+
+#: Cuts across the stripe, and rows of them. `COLS` is what the stripe's width
+#: takes inside via3's metal4 enclosure and `ROWS` is `pdn.via_array_for_current`
+#: at the pessimistic same-end feed -- both recomputed and asserted by the test,
+#: because a farm sized by a constant nobody checks is the single via again.
+FOOT_COLS = 7
+FOOT_ROWS = 8
+
+
+def foot_columns() -> int:
+    """How many via3 cuts fit across a stripe, from the drawing rules.
+
+    The cuts must sit inside the metal4 above them by `VIA3_METAL4_ENCLOSURE`
+    at both edges; within what is left they run at one side plus a spacing
+    each, so `n` of them span `SIDE * n + SPACING * (n - 1)`.
+
+    Measured against `stripe_lanes.STRIPE_WIDTH`, the width these stripes are
+    DRAWN at, and deliberately not `tt.POWER_STRIPE_WIDTH_DRAWN`, which is the
+    platform init script's 2.0 um. Reading the second gives 5 cuts where the
+    drawn 2.940 um takes 7, and a narrower farm needs 105 cuts against 56
+    because crowding grows as it lengthens -- so the wrong-layer figure does
+    not fail, it quietly quadruples the farm. That mistake was made here and
+    caught by printing the number.
+    """
+    usable = stripe_lanes.STRIPE_WIDTH - 2 * sky130.VIA3_METAL4_ENCLOSURE
+    pitch = sky130.VIA3_SIDE + sky130.VIA3_SPACING
+    return int((usable + sky130.VIA3_SPACING) // pitch)
+
+
+def foot_rows(cols: int | None = None, feed: str = "same") -> tuple[int, float]:
+    """Rows of cuts the supply budget needs, and the crowding at that count.
+
+    The conservative feed by default: the current reaches this farm along the
+    stripe and leaves on metal3 at the farm, so it turns back rather than
+    crossing, and `pdn`'s crossed factor would be the optimistic reading of an
+    arrangement nobody has established.
+    """
+    cols = cols or foot_columns()
+    sheet = sky130.sheet_resistance(LAYER)
+    pitch = sky130.VIA3_SIDE + sky130.VIA3_SPACING
+    rung = sky130.via_resistance("via3") / cols
+    # One row-pitch of each rail, spanning the row's own width.
+    rail = sheet * pitch / (cols * pitch)
+    return pdn.via_array_for_current(
+        tt.I_PDN_DROP, sky130.via_current_limit("via3"), cols, rung, rail, feed
+    )
+
+
+def foot(die_height: float) -> dict[str, dict]:
+    """Each stripe's via farm: the cut rectangles and the metal3 pad under them.
+
+    The pad is the farm's footprint grown by via3's metal3 enclosure, which the
+    process states as TWO numbers and not one: 0.06 all round AND 0.09 in one
+    direction (`ENCLOSURE BELOW 0.06 0.09` in the LEF, `via3.4` and `via3.5` in
+    Magic). Grown by 0.06 both ways the pad draws perfectly well and fires
+    sixteen `via3.5` violations, four at each corner of each farm, each exactly
+    the missing 0.03 um. So the wide figure goes on x and the narrow on y --
+    `VIA3_METAL3_ENCLOSURE_CORNER` was declared in `tech` and asked of nothing
+    until this, which is the shape this project keeps paying for.
+
+    The metal4 side needs no such care: the LEF states 0.065 both ways there,
+    and the stripe covers the cuts by 0.170 in x and the whole die in y.
+    """
+    cols, (rows, crowd) = foot_columns(), foot_rows()
+    pitch = sky130.VIA3_SIDE + sky130.VIA3_SPACING
+    span_x = sky130.VIA3_SIDE * cols + sky130.VIA3_SPACING * (cols - 1)
+    span_y = sky130.VIA3_SIDE * rows + sky130.VIA3_SPACING * (rows - 1)
+    enc_x = sky130.VIA3_METAL3_ENCLOSURE_CORNER
+    enc_y = sky130.VIA3_METAL3_ENCLOSURE
+    out = {}
+    for net, (x0, _, x1, _) in geometry(die_height).items():
+        left = round((x0 + x1 - span_x) / 2, 3)
+        bottom = FOOT_Y[net]
+        cuts = [
+            (
+                round(left + c * pitch, 3),
+                round(bottom + r * pitch, 3),
+                round(left + c * pitch + sky130.VIA3_SIDE, 3),
+                round(bottom + r * pitch + sky130.VIA3_SIDE, 3),
+            )
+            for r in range(rows)
+            for c in range(cols)
+        ]
+        out[net] = {
+            "cuts": cuts,
+            "pad": (
+                round(left - enc_x, 3),
+                round(bottom - enc_y, 3),
+                round(left + span_x + enc_x, 3),
+                round(bottom + span_y + enc_y, 3),
+            ),
+            "rows": rows,
+            "cols": cols,
+            "crowding": crowd,
+        }
+    return out
+
+
+def draw_feet(cell, die_height: float) -> dict[str, dict]:
+    """Paint every stripe's via farm: its cuts and the metal3 pad beneath.
+
+    No metal4 is added -- the stripe already covers the cuts with far more
+    than the enclosure asks, which is what lets the farm be drawn inside a
+    wire that was sized for a different rule entirely.
+    """
+    import gdspy
+
+    feet = foot(die_height)
+    for spec in feet.values():
+        for rect in spec["cuts"]:
+            cell.add(
+                gdspy.Rectangle(
+                    (rect[0], rect[1]),
+                    (rect[2], rect[3]),
+                    layer=sky130.VIA3_GDS[0],
+                    datatype=sky130.VIA3_GDS[1],
+                )
+            )
+        x0, y0, x1, y1 = spec["pad"]
+        cell.add(
+            gdspy.Rectangle(
+                (x0, y0), (x1, y1), layer=sky130.METAL3_GDS[0], datatype=sky130.METAL3_GDS[1]
+            )
+        )
+    return feet
 
 
 #: Name of the pseudo-block the tile router places these under, for

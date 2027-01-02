@@ -301,20 +301,23 @@ def test_the_routes_keep_out_of_the_lane():
     )
     hit = region & window(LANE[0], LANE[1], dbu)
 
-    # A supply landing on its own stripe is inside the lane by construction,
-    # and is the connection the lane was opened for -- so the ban is on metal4
-    # in the lane that is NOT inside a stripe. Two via3 pads of 0.490 um sit
-    # there now, one per supply, and each lies wholly within its own stripe's
-    # rectangle: (193.480, 21.000) on VDPWR and (197.400, 12.880) on VGND.
+    # **The route puts no metal4 in the lane at all now, and the exemption
+    # this used to need is gone.** It used to carry one: a supply landing on
+    # its own stripe is inside the lane by construction, so the ban had to be
+    # on metal4 in the lane that is NOT inside a stripe, and two via3 pads of
+    # 0.490 um sat there, one per supply.
     #
-    # **What makes that safe is not this test, and saying so is the point.**
-    # Geometry cannot tell a pad carrying `vdd` inside the VDPWR stripe from
+    # That exemption had a soft spot this test recorded and could not close:
+    # geometry cannot tell a pad carrying `vdd` inside the VDPWR stripe from
     # one carrying `vdd` inside the VGND stripe, and the second is a dead
-    # chip. The authority on which is which is the tile's LVS: `vdd` and
-    # `vss` both read whole with 0 shorts over 234 nets, which they could not
-    # if a pad were on the wrong stripe. This test's job is the other half --
-    # that nothing ELSE is in the lane -- and the pair is the gate, which is
-    # DD-20's rule about never accepting one of the two.
+    # chip. It deferred to the tile's LVS for which was which.
+    #
+    # The via farm closed it by removing the case. A supply lands on the
+    # farm's metal3 pad instead of the stripe's metal4, so the lane holds the
+    # two stripes and nothing else -- measured, 1268.6688 um2 of metal4 in
+    # the lane and 1268.6688 of it the stripes. The assertion is therefore an
+    # equality now rather than a subtraction, which is a strictly stronger
+    # statement and needs no second gate to interpret it.
     import power_stripes
     import template
 
@@ -322,12 +325,19 @@ def test_the_routes_keep_out_of_the_lane():
     inside = _db().Region()
     for x0, y0, x1, y1 in power_stripes.geometry(die_h).values():
         inside.insert(_db().Box(int(x0 / dbu), int(y0 / dbu), int(x1 / dbu), int(y1 / dbu)))
-    hit = hit - inside.merged()
-    assert hit.is_empty(), (
-        f"the routes put {hit.count()} met4 shape(s) in the supply lane and "
+    stray = hit - inside.merged()
+    assert stray.is_empty(), (
+        f"the routes put {stray.count()} met4 shape(s) in the supply lane and "
         f"outside every stripe, at "
-        f"{[str(p.bbox().to_dtype(dbu)) for p in hit.each()][:4]}; a stripe "
+        f"{[str(s.bbox().to_dtype(dbu)) for s in stray.each()][:4]}; a stripe "
         f"there would merge with them into one polygon and no deck would say so"
+    )
+    landed = hit & inside.merged()
+    assert landed.is_empty(), (
+        f"{landed.area() * dbu * dbu:.4f} um2 of route metal4 lies inside a "
+        "stripe. That is no longer how a supply lands -- it lands on its via "
+        "farm's metal3 pad -- so this is a route on a supply's metal4, and "
+        "whether it is the RIGHT supply is a question geometry cannot answer"
     )
 
 
