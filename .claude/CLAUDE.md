@@ -3149,8 +3149,11 @@ Delete each one when it is fixed.
   that cross -- so the largest weld target on the die is graded from a
   source that the obvious one does not contain.
 
-- **Six antenna violations live only at tile scope, and every gate this
-  project had was blind to them.** `make antenna` checks each drawn block
+- ~~**Six antenna violations live only at tile scope, and every gate this
+  project had was blind to them.**~~ Fixed: twelve n+ islands in the glue,
+  all six gone at an unchanged route, with both `dac_switches` control rows
+  carrying over to six digits. Kept because the scope lesson is permanent and
+  because what the repair cost is not what this finding predicted. `make antenna` checks each drawn block
   against its own geometry. Antenna is a ROUTING phenomenon -- a conductor
   collects plasma charge while it is etched and discharges through whatever
   is attached to it -- so the quantity depends on metal a block does not
@@ -3190,13 +3193,41 @@ Delete each one when it is fixed.
   neither. The diffusion argument is right for most nets and wrong for
   exactly the ones whose driver is on the other side of the boundary.
 
-  Recorded in `studies/output/tile_antenna_baseline.txt` as KNOWN AND UNFIXED
-  with three candidate repairs, cheapest first: an antenna diode on each of
-  the six nets at the glue's edge (local, robust, adds devices so the sheet
-  and LVS move with it); breaking each met3 run with a via down to met2 and
-  back (no devices, the router's to do, bounded and collision-checked per
-  DD-20); or buffering those inputs inside the glue so each gate gains a
-  local drain (root cause, most work).
+  **What fixed it, and it is cheaper than this finding predicted.** Twelve n+
+  islands of 0.410 um square in a band above the glue's bus ports
+  (`layout/antenna_diode.py`, `docs/glue-layout.md`), each a junction reachable at met1 and so
+  attached from the first metal etch onward. Twelve and not six: only wire
+  length decides which cross the limit on a given route, so the set is derived
+  from who DRIVES each net, and the six rows were one route's exposure.
+
+  **The predicted cost was wrong in the useful direction.** This finding said
+  a diode "adds devices so the sheet and LVS move with it". It adds none:
+  Magic extracts a bare diffusion as junction area on the NET and writes no
+  `device` line, so the netlist, the schematic and LVS are untouched -- 148
+  devices and 89 nets before and after. That count is two results at once,
+  since no device confirms the extraction finding and no NET confirms every
+  island is connected, a floating one being an eighty-ninth.
+
+  **And one of the three repairs was impossible, which the controls caught
+  before the router did.** "A via down to met2 and back" cannot work: met2 is
+  already present while met3 is etched, so the run stays attached to the gate.
+  Moving UP to met4 is proven by the `hop_up` control and measured not to
+  route -- a single net disciplined alone fails identically to all fourteen,
+  so the path does not exist rather than being contested.
+
+  **What it cost:** the glue 368.0 -> 393.1 um2, all height, and 0.150 fF a
+  net. That capacitance is a second and independent measurement of the
+  islands -- 0.168 um2 at the PDK's own zero-bias junction capacitance
+  predicts 1.840 fF over twelve against 1.803 fF extracted, 2% -- taken by a
+  route with nothing in common with the antenna checker, which is what would
+  have caught a contact landing outside its own island.
+
+  **The trap it had to avoid is the reusable part.** An n+ island inside an
+  N-WELL is an ohmic contact and not a junction: it protects nothing while
+  still being diffusion on the net, which the checker may well credit. That
+  is a fix which passes its own gate and leaves the chip exposed, so
+  `antenna_diode.no_nwell_over` asserts the band is well-free and the build
+  fails if it is not.
 
   **Not a DRC question, which is why it sat unseen.** The running KLayout
   decks carry no antenna rule at all and `sak-drc.sh` never issues

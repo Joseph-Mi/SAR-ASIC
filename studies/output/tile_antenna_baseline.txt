@@ -16,14 +16,19 @@
 # internal units of 0.005 um, so a gate at (56680, 27098) is at
 # (283.400, 135.490) um of the tile.
 #
-# WHAT IS NEW HERE, and it was invisible to every gate this project had:
+# WHAT WAS NEW HERE, and it was invisible to every gate this project had.
+# These six are FIXED and no longer in the table below; the account is kept
+# because the mechanism is the reusable part and the scope lesson is
+# permanent. Figures are as measured at the time, on the glue before its
+# island band, whose bbox then ended at y 154.310 rather than 155.695:
 #
 #   glue_0  six gates of the forced-input glue, metal3, 670 to 2071 against a
 #           limit of 400. The block ALONE is clean -- `build/antenna/
 #           glue.antenna.log` reports 0 with `antennacheck finished`, so the
 #           check ran and found nothing. In the tile the same gates carry
 #           inter-block route metal: the worst gate sits at (283.400, 135.490)
-#           inside glue's bbox of x 281.945..300.125, y 134.070..154.310, and
+#           inside glue's bbox of x 281.945..300.125, y 134.070..154.310 (as
+#           it then was), and
 #           its conductor is at (283.955, 158.515) -- four micrometres ABOVE
 #           the block, where `inter_block_routes` has met3 beginning at exactly
 #           y 158.515. The three worst share a row at y 135.490 on a regular
@@ -48,23 +53,98 @@
 # file and is not repeated: the binary-sized switches put a full branch's
 # routing on 1/512 of the MSB's gate.
 #
-# KNOWN AND UNFIXED. The three candidate repairs for the glue rows, cheapest
-# first: an antenna diode on each of the six nets at the glue's edge, which is
-# local and robust and adds devices, so the netlist, the sheet and LVS all move
-# with it; breaking each route's met3 run with a via down to met2 and back,
-# which costs no devices and is the router's to do, bounded and collision-
-# checked per DD-20; or driving those inputs from a buffer inside the glue, so
-# the gate gains a local drain, which is the root cause and the most work. None
-# is a DRC question -- the running KLayout decks carry no antenna rule at all
-# and `sak-drc.sh` never issues `antennacheck`, so all five decks are clean on
-# a question none of them asks.
+# THE MECHANISM, measured rather than argued (`make antenna-model`, eight
+# synthetic one-gate cases, seconds each). A junction anywhere on the net
+# grants relief, and no cell boundary or nesting depth hides it -- so these
+# are NOT an artifact of checking a hierarchy. Relief arrives only once the
+# junction is REACHABLE at the plane being etched: Magic's `model partial`
+# gives plane met3 the metal up to met3 only. These gates reach their only
+# junction -- the macro's output driver -- by climbing to met4, so while met3
+# is etched the charge has nowhere to go. That is why every metal3 row here
+# reads the bare limit 400 while the one metal4 row reads 2786.92: the same
+# junction is connected by then. The `far` control reproduces it at 2258.01
+# against the glue's 2071.24, on the same 0.075 um2 gate.
+#
+# FIXED, by the second repair below, and this file now records only the two
+# `dac_switches` rows that were always here. What the fix measured:
+#
+#   before   glue_0 metal3  2071.24 1937.51 1792.99 837.319 721.775 670.872
+#   after    none -- all six gone, at an unchanged route (48 nets, 0 failed)
+#   control  dnd metal4 7649.07 and dn0 metal3 434.721, CARRIED OVER to six
+#            digits, which is what says this run measured the same quantity
+#            as the one above rather than quietly measuring less
+#
+# Twelve islands were drawn, not six: only wire length decides which of the
+# macro-driven nets cross the limit on any given route, so the set is derived
+# from who DRIVES each net (`scripts/glue-layout.py:diode_nets`). The six rows
+# above are what one particular route happened to expose.
+#
+# The repairs as they were written, with the one that worked marked:
+#
+#   * Move the long run UP to met4, so met3 carries only a short stub beside
+#     the gate and the junction attaches at met4. Proven by the `hop_up`
+#     control -- same junction, same 100 um conductor, clean -- and TRIED in
+#     the router, where it DOES NOT ROUTE. Holding the fourteen nets the macro
+#     drives to met4 outside a 4 um stub of their own terminals left nine of
+#     them with no path; disciplining a single net alone fails IDENTICALLY,
+#     same message and same free-cell counts (start 42/54, goal 52/52), so
+#     the met4-only path does not exist rather than being contested by the
+#     other thirteen. Per `docs/routing-lessons.md` that is an accusation
+#     against the obstacle model and WHICH obstacle is not yet named -- met4
+#     is 92.4% free over the strip, so it is not broad occupancy. Reopening
+#     this means naming it, and then either opening a met4 corridor (a
+#     floorplan change) or raising the stub, which costs the budget below.
+#   * TAKEN: an antenna diode on each of the six nets at the glue's edge -- a
+#     junction reachable at met1, so relief at every plane. Local and robust,
+#     and it adds devices, so the netlist, the sheet and LVS move with it.
+#     Proven by the `diode` control, and with the met4 hop not routing this
+#     is now the leading candidate rather than the fallback. Note the tech
+#     file says "checks w/diode diffusion are not modeled"; that is about
+#     diode DEVICES, and a plain diffusion region IS credited -- measured,
+#     not assumed.
+#
+#     What it actually took, and it cost LESS than this file predicted. The
+#     prediction was that `analog.force_glue_devices`, the glue's schematic
+#     and `make lvs-glue` would all move together. They did not move at all:
+#     Magic extracts a bare diffusion as junction area attributed to the NET
+#     and writes no `device` line, so LVS reads 148 devices and 89 nets
+#     before and after. That count is two results -- no device confirms the
+#     extraction finding, and no NET confirms every island is connected,
+#     since a floating one would be an eighty-ninth.
+#
+#     Twelve islands of 0.410 um square, in a band above the bus ports, in
+#     substrate with no n-well over it -- `layout/antenna_diode.py`, drawn by
+#     `make glue-layout`, measured by the `drawn` case of `make
+#     antenna-model`, which is this exact construction called through the
+#     shipped generator rather than a stand-in beside it.
+#
+#     Cost: the glue goes 368.0 -> 393.1 um2, all of it height, and 0.150 fF
+#     on each protected net. That capacitance is a second, independent
+#     measurement of the islands: 0.168 um2 at the PDK's own zero-bias
+#     junction capacitance predicts 1.840 fF over twelve against 1.803 fF
+#     extracted, 2% -- so the diffusion drawn is the diffusion intended,
+#     confirmed by a route with nothing in common with the antenna checker.
+#
+#     The trap it had to avoid: an n+ island inside an N-WELL is an ohmic
+#     contact, not a junction. It would protect nothing while still being
+#     diffusion on the net, which the checker may well credit -- a fix that
+#     passes its own gate and leaves the chip exposed. `no_nwell_over`
+#     asserts the band is well-free and the build fails if it is not.
+#   * Buffer those inputs inside the glue, giving each gate a local drain.
+#     Root cause, most work.
+#
+# WHAT THIS FILE SAID BEFORE, and it was wrong: "a via down to met2 and back".
+# Hopping DOWN cannot help, because met2 is already present while met3 is
+# etched, so the run stays attached to the gate; the violation follows the
+# long run to whichever plane it is put on. The `hop_down` control comes back
+# clean for a reason that does not transfer -- its met2 reaches the gate only
+# through met3, so it is not attached during met2 etch at all -- and reading
+# that as "down works too" is the trap the control is kept to mark.
+#
+# None of it is a DRC question -- the running KLayout decks carry no antenna
+# rule at all and `sak-drc.sh` never issues `antennacheck`, so all five decks
+# are clean on a question none of them asks.
 #
 # block            device  plane   ratio    limit
-  sar_tile_routed  glue_0  metal3  2071.24  400
-  sar_tile_routed  glue_0  metal3  1937.51  400
-  sar_tile_routed  glue_0  metal3  1792.99  400
-  sar_tile_routed  glue_0  metal3  837.319  400
-  sar_tile_routed  glue_0  metal3  721.775  400
-  sar_tile_routed  glue_0  metal3  670.872  400
   sar_tile_routed  dnd     metal4  7649.07  2786.92
   sar_tile_routed  dn0     metal3  434.721  400

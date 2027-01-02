@@ -22,7 +22,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / p) for p in ("tech", "reference", "model", "sim", "layout")]
 
 import analog  # noqa: E402
+import antenna_diode  # noqa: E402
 import comparator_layout  # noqa: E402
+import crossing_nets  # noqa: E402
 import devices  # noqa: E402
 import glue_cells  # noqa: E402
 
@@ -70,18 +72,57 @@ def faces() -> dict:
     return out
 
 
+def diode_nets() -> list:
+    """Which nets get an antenna island, derived from who drives them.
+
+    A net the DIGITAL half drives reaches its only junction -- the macro's
+    output driver -- by climbing to met4, so while met3 is etched its gates
+    here have no discharge path. The tile measured six of them over the
+    limit; all twelve have the same exposure and only wire length decides
+    which show it, so all twelve are protected rather than today's six.
+
+    Nets the analog side drives are excluded and need nothing: their junction
+    is the driving transistor's own drain, a few hundred nanometres away.
+    """
+    nets = crossing_nets.crossing_nets()
+    return sorted(
+        name
+        for name, net in nets.items()
+        if "glue" in net.blocks and crossing_nets.DIGITAL in net.elsewhere
+    )
+
+
 def main() -> int:
     # Delete first, so a crash cannot leave a stale file for a deck to pass.
     OUT.unlink(missing_ok=True)
     found = comparator_layout.devices_from(netlist())
     built = glue_cells.build(found, analog.force_glue_terminals(), faces(), ROWS, top=TOP)
+    # Islands BEFORE the write, or the file is the block without them while
+    # every figure printed below describes the block with them -- which is how
+    # a DRC and an LVS run came back clean on geometry that was not there.
+    nets = diode_nets()
+    grew = antenna_diode.protect(built, nets)
     OUT.parent.mkdir(parents=True, exist_ok=True)
     built.drawing.library.write_gds(str(OUT))
     print(f"  {len(found)} devices in {ROWS} rows, {built.shared_ends} cell ends shared")
     print(
-        f"  wrote {OUT}: bbox {built.width:.3f} x {built.height:.3f} um "
-        f"= {built.width * built.height:.1f} um2"
+        f"  {len(nets)} antenna island(s) of {antenna_diode.SIDE:.3f} um square, "
+        f"reaching {grew:.3f} um above the bus ports"
     )
+    # Measured off the drawing, not built.height plus what `protect` says it
+    # added: the first version of that arithmetic was relative to the ports
+    # rather than to the block's own top edge and printed 21.785 for a block
+    # that measures 21.625. The ledger compares against the GDS, so the number
+    # printed here may as well come from the same place.
+    (bx0, by0), (bx1, by1) = built.drawing.cell.get_bounding_box()
+    width, height = bx1 - bx0, by1 - by0
+    print(f"  wrote {OUT}: bbox {width:.3f} x {height:.3f} um = {width * height:.1f} um2")
+    # The islands are diodes only where no n-well sits over them; in a well an
+    # n+ region is an ohmic contact, which protects nothing while still being
+    # diffusion the checker may credit.
+    band_from = max(built.ports[n][2] for n in nets)
+    if not antenna_diode.no_nwell_over(OUT, band_from):
+        raise SystemExit(f"n-well reaches the island band above y={band_from:.3f}")
     return 0
 
 

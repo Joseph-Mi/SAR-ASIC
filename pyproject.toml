@@ -76,6 +76,8 @@ known-first-party = [
     "metrics",
     "macro_blackbox",
     "macro_identity",
+    "antenna_control",
+    "antenna_diode",
     "macro_trespass",
     "mismatch",
     "ngspice",

@@ -99,10 +99,12 @@ def test_the_split_the_area_alone_would_need():
 
     Area is a lower bound no packing can beat, so this is the first thing any
     floorplan scheme has to clear and the cheapest to check. The drawn blocks
-    need 143.198 um of strip height, which leaves **82.562 um** for the
-    digital half against a declared 70.00 -- clear by 12.562 um. The glue's
-    368.0 um2 is 1.099 um of that height (368.0 / 334.880, the die's width),
-    which is the whole of the 1.099 this figure moved by.
+    need 143.273 um of strip height, which leaves **82.487 um** for the
+    digital half against a declared 70.00 -- clear by 12.487 um. The glue's
+    393.1 um2 is 1.174 um of that height (393.1 / 334.880, the die's width),
+    which is the whole of the 1.174 this figure moved by. It was 368.0 um2
+    and 1.099 um before the block grew to carry its antenna islands, so the
+    repair cost this bound 0.075 um of strip height.
 
     **That figure is not a split the tile closes at**, and the distinction is
     the whole reason this test says "area alone". A corner-point search over
@@ -134,8 +136,8 @@ def test_the_split_the_area_alone_would_need():
     """
     die_width, die_height = template.die_area()
     need = floorplan.drawn_area() / die_width
-    assert need == pytest.approx(143.198, abs=0.01)
-    assert die_height - need == pytest.approx(82.562, abs=0.01)
+    assert need == pytest.approx(143.273, abs=0.01)
+    assert die_height - need == pytest.approx(82.487, abs=0.01)
     assert die_height - need > template.DIGITAL_HEIGHT, (
         "the declared split no longer clears even the area bound, which is "
         "the weakest of the three -- say which block grew"
@@ -278,9 +280,10 @@ def test_the_split_is_the_lever_it_is_claimed_to_be():
         "strip means the reserve is not needed at all, above 80's means no "
         "split closes it -- see test_the_split_the_area_alone_would_need"
     )
-    # 1,226.0 until the glue was drawn and its 368.0 um2 joined the ledger,
-    # which is the entire difference: 1,226.0 - 368.0 = 858.0.
-    assert at_80 - floorplan.drawn_area() == pytest.approx(858.1, abs=5.0), (
+    # 1,226.0 until the glue was drawn and its area joined the ledger, which
+    # is the entire difference: 1,226.0 - 393.1 = 832.9. The glue was 368.0
+    # um2 (leaving 858.1) before it grew a band of antenna islands.
+    assert at_80 - floorplan.drawn_area() == pytest.approx(832.9, abs=5.0), (
         "the area margin at the hardened split has moved; it is the figure a "
         "reader will weigh against the packing's needing 70"
     )
@@ -429,10 +432,26 @@ def test_the_glue_keeps_a_routing_gap_above_and_below_it():
     on the DAC's stripe corridor, met4 at 0.30 wide with 0.30 spacing does not
     fit a lane in it.
 
-    So the glue is centred in its gap instead. Below it is the comparator,
-    topping out at 127.615; above is the strip's edge. Centred leaves 6.455
-    and 6.450 um, about ten met4 tracks either way, and costs the macro-bound
-    nets 6.45 um each -- which is the trade, taken deliberately.
+    So the glue keeps a real channel on both sides. Below it is the
+    comparator, topping out at 127.615; above is the strip's edge. It sits at
+    134.070 with 6.455 um below and 5.065 above -- about eight met4 tracks on
+    the thinner side -- and that costs the macro-bound nets 5.07 um each,
+    which is the trade, taken deliberately.
+
+    **Centring it was tried and is measured to be worse.** The two gaps were
+    6.455 and 6.450 until the block grew 1.385 um for its antenna islands,
+    which left 5.065 above. Moving it down 0.695 um to even them up routes --
+    48 nets, 0 failed -- and the tile then FAILS DRC: four `met1.2` and two
+    `via.4a` violations, where a met1 route passes 0.095 um from
+    `dac_switches`' own met1 against a 0.140 rule, and `route-repair` refuses
+    24 notch fills instead of 1 rather than risk a short for them. At 134.070
+    the same tile is clean on all five decks.
+
+    So this asserts a CHANNEL on each side and not symmetry. Symmetry was a
+    means -- the docstring above says the point is room to turn -- and when
+    the means costs six DRC violations and the end is already met, the end is
+    what the test should hold. `tests/test_stripe_lane.py` carries the same
+    placement and a guard that the two agree.
     """
     _, height = template.analog_strip()
     placed = dict((p[0], p) for p in floorplan.placed())
@@ -445,6 +464,11 @@ def test_the_glue_keeps_a_routing_gap_above_and_below_it():
         f"the glue has {gap_below:.3f} um below and {gap_above:.3f} above; "
         "under a micrometre is not a routing channel, it is a clearance"
     )
-    assert gap_below == pytest.approx(gap_above, abs=0.05), (
-        f"the glue is not centred in its gap: {gap_below:.3f} below against {gap_above:.3f} above"
+    # Four met4 tracks at the 0.60 um a lane needs, which the docstring's own
+    # stripe-corridor measurement is where that figure comes from. Not
+    # symmetry: see above, where symmetry is measured to cost six violations.
+    assert min(gap_below, gap_above) >= 2.4, (
+        f"the glue has {gap_below:.3f} um below and {gap_above:.3f} above; the "
+        "thinner side no longer holds four met4 lanes, which is what the nets "
+        "leaving the top face need to spread onto"
     )

@@ -1,35 +1,35 @@
 forced-input glue -- extracted capacitance, by net and by pair
 
-capacitors                     501
-total                   143.391 fF
-worst_net                17.942 fF   a_213_2151#
+capacitors                     510
+total                   145.194 fF
+worst_net                17.943 fF   a_213_2151#
 worst_pair                1.148 fF   bit_dac[6] <-> dac_b[3]
 
 control -- the rails, excluded from both figures above. A table
 that leaves something out has to show what it left out, or an
 exclusion cannot be told from an instrument blind to large numbers.
-vdd <-> vss              32.774 fF
+vdd <-> vss              33.435 fF
 
 the ten largest signal nets (fF)
-  a_213_2151#               17.942
-  a_405_3255#               16.641
-  bit_dac[7]                 6.091
+  a_213_2151#               17.943
+  a_405_3255#               16.924
+  bit_dac[7]                 6.100
   bit_dac[6]                 5.172
   bit_dac[8]                 4.864
   bit_dac[9]                 4.254
+  dac_b[2]                   4.187
   phi_conv                   4.168
-  dac_b[3]                   4.096
-  dac_b[2]                   4.053
-  bit_dac[4]                 4.035
+  dac_b[3]                   4.158
+  force_en                   4.139
 
 the ten largest signal pairs (fF)
   bit_dac[6]      dac_b[3]             1.148
   a_213_2151#     a_405_3255#          1.138
+  a_405_3255#     force_en             1.012
   a_213_2151#     bit_dac[8]           1.004
   a_213_1431#     a_213_2151#          0.995
-  a_405_3255#     force_en             0.968
   bit_dac[8]      dac_b[1]             0.890
   a_213_2151#     dac_b[0]             0.809
+  dac_b[0]        force_hi             0.794
+  a_405_3255#     dac_b[2]             0.784
   bit_dac[9]      dac_b[0]             0.764
-  a_405_3255#     dac_b[2]             0.760
-  a_405_3255#     bit_dac[8]           0.758
