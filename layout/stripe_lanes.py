@@ -1,10 +1,12 @@
 """Open met4-free vertical lanes through a routed block for the supply stripes.
 
-The platform paints vertical metal4 stripes spanning the tile
-(`tinytapeout.POWER_STRIPE_LAYER`), and a stripe painted over a block's own
-metal4 merges with it into one polygon: a short that no DRC deck reports. The
-DAC switches' metal4 is horizontal lanes running up to 260 um, so no corridor
-exists unless the lanes are broken where a stripe will cross.
+The tile carries vertical metal4 stripes spanning it
+(`tinytapeout.POWER_STRIPE_LAYER`), drawn by `layout/power_stripes.py` -- this
+module said "the platform paints" them, which is wrong and is corrected there;
+the lane is needed either way. A stripe over a block's own metal4 merges with
+it into one polygon: a short that no DRC deck reports. The DAC switches'
+metal4 is horizontal lanes running up to 260 um, so no corridor exists unless
+the lanes are broken where a stripe will cross.
 
 Each lane crossing a keep-out window is cut there and carried under it on a
 lower layer. A straight met3 bar is tried first, then met2, then met1, each

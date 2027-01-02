@@ -93,3 +93,31 @@ PORTS = TO_ANALOG + TO_DIGITAL + ANALOG_ONLY
 def declarations() -> dict[str, str]:
     """Port names as the symbol declares them, keyed by name."""
     return {p.declaration: p.direction for p in PORTS}
+
+
+#: The two supply rails, in each of the three vocabularies that name them.
+#:
+#: Reconciled here, once, because the tile holds all three at the same time
+#: and nothing else can see all three: `tech/tinytapeout.py` knows what the
+#: platform bonds but not what this project calls its nets, `layout/` may not
+#: import `sim/` and `sim/` may not import `layout/`, and the hardened macro's
+#: own rail names come from the sky130 standard cells rather than from either.
+#: `reference` is the one layer both halves are allowed to read.
+#:
+#: Why a table and not a rule. `VGND` and `vss` are the same rail spelled
+#: differently; `VPWR` and `VDPWR` differ by one letter and are the standard
+#: cells' rail and the platform's pin respectively. Anything deriving one
+#: name from another gets supply right by luck and is one rename away from
+#: tying the analog half to ground -- which is a dead chip that passes DRC,
+#: since merged metal of two supplies is one legal polygon.
+#:
+#: Measured on the tile before they were joined: ground was ONE NAME on two
+#: disjoint conductors, which an extraction reads as an open, and supply was
+#: TWO NAMES on two disjoint conductors, which reads as two unrelated nets.
+#: Neither failed any gate, because no gate knew the names were the same rail.
+PLATFORM_RAIL = {"vdd": "VDPWR", "vss": "VGND"}
+
+#: What LibreLane's own power grid calls them inside the hardened macro. Not
+#: derived from the above: `vss` and `vdd` map to names that agree on ground
+#: and disagree on supply, which is the whole reason this is written down.
+MACRO_RAIL = {"vdd": "VPWR", "vss": "VGND"}

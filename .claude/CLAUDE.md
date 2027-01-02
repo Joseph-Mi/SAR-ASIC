@@ -3062,9 +3062,56 @@ Delete each one when it is fixed.
     no linearity gate would see. The lane costs 0.00 fF by the same
     extraction, which is what makes that zero a measurement.
 
-  What is still open is whether the analog half wants its own pair, and how
-  the digital macro's straps join these two -- its own are at x about 22 and
-  175, so its grid needs re-pitching or bridging. M9's.
+  **The straps question is answered and the stripes are drawn.** They are
+  drawn by THIS PROJECT, which is the correction the finding above needed:
+  `magic_init_project.tcl` is an init script a designer runs once, not a
+  submission step, so nothing was ever going to paint into the cleared lane.
+  Believing otherwise is why the tile reached a green signoff with no supply
+  stripes at all, the analog `vdd`/`vss` connected to nothing outside the
+  strip, and the macro's grid a closed island -- three separate things, with
+  ground as ONE NAME on two disjoint conductors and supply as TWO NAMES on
+  two. No gate asked whether a supply reaches a pin.
+  Closed in `docs/tile-power.md`: stripes at x 191.000 and 195.000, 2.940 um
+  wide, y 5.000 to 220.760, each a pin over its whole length; the analog half
+  on one via3 per stripe with 0.000 um2 of metal4 merged outside either; the
+  macro's straps landed on over y 160.760..161.150, measured first to have
+  0.000 um2 of metal4 in the 6 um below them. The macro needed no re-pitching
+  and no bridge across its own straps -- every strap reaches its bottom edge,
+  so the analog strip reaches all four from below.
+  The analog half does not want its own pair: it shares these two, which is
+  what makes `interface.PLATFORM_RAIL` and `interface.MACRO_RAIL` necessary --
+  three vocabularies for two rails, reconciled in `reference` because
+  `layout` and `sim` may not import each other.
+
+- **The supply taps are one via3 each against 42 the budget asks for, and no
+  deck states a current rule.** Read from the PDK's own technology LEF:
+  `sky130.via_current_limit("via3")` is **0.48 mA a cut**, so
+  `pdn.vias_for_current(I_PDN_DROP, 0.48)` is **42**. Each stripe brings the
+  analog half down on a single cut.
+
+  Which is word for word what `pdn.vias_for_current`'s docstring already
+  warned about -- "a wide stripe landing on a single via is the usual way a
+  compliant width still fails" -- written when the stripe width was sized and
+  then not applied to the landing that width feeds. **A model that predicts a
+  failure is not a gate against it**, and this is the third time in this file
+  that a figure was computed correctly and never asked of the thing it
+  governs.
+
+  All five decks are clean, because none of them carries a current rule at
+  all; the same blindness that made the stripe width invisible.
+
+  What it needs is a via farm rather than a cut: 7 cuts fit across a 2.940 um
+  stripe at a 0.400 um pitch inside via3's 0.065 um metal4 enclosure, so 42
+  cuts is 6 rows and a foot about 2.940 x 2.600 um. The room exists -- the
+  router found a clear via3 site on each stripe already.
+
+  The figure to size against is a judgement rather than a measurement, and
+  saying so is part of the finding: `I_PDN_DROP` is "a budget for everything
+  the project switches at once", dominated by the digital half, and **nobody
+  has measured how the 20 mA divides between the two halves**. Sizing each tap
+  for the whole budget needs no such measurement and is the conservative
+  reading; using a smaller figure for the cuts than for the width the stripe
+  was drawn to would be incoherent.
 
 - **The tile's LVS grades the analog half, and the boundary is graded as
   conductors rather than as a circuit.** `tile-lvs.sh` drops `sar_top` by

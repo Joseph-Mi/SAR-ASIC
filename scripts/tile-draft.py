@@ -20,8 +20,11 @@ sys.path[:0] = [str(ROOT / p) for p in ("tech", "reference", "model", "layout")]
 import gdspy  # noqa: E402
 
 import floorplan  # noqa: E402
+import power_stripes  # noqa: E402
+import sky130  # noqa: E402
 import template  # noqa: E402
 import tile_draft  # noqa: E402
+import tinytapeout as tt  # noqa: E402
 
 OUT = ROOT / "build" / "tile"
 
@@ -207,6 +210,30 @@ def main() -> int:
             + ".\n  The occupancy above is a lower bound on area and says "
             "nothing about whether an arrangement exists."
         )
+
+    # The supply stripes are the project's own geometry, not something the
+    # platform paints in later (`layout/power_stripes.py` has the reading that
+    # corrected that). They go in the draft rather than after routing so the
+    # router's existing metal4 ban over the lane is what keeps a route off
+    # them, and so every gate downstream -- DRC, LVS, boundary, density,
+    # antenna -- sees the tile that would be submitted.
+    stripes = power_stripes.draw(tile, die_h)
+    print("\n  supply stripes:")
+    for net, (x0, y0, x1, y1) in sorted(stripes.items()):
+        print(
+            f"    {net:8} x {x0:7.3f} .. {x1:7.3f}  y {y0:6.3f} .. {y1:7.3f}"
+            f"   {x1 - x0:.3f} um wide, {y1 - y0:.3f} um tall"
+        )
+    gap = power_stripes.spacing(die_h)
+    print(
+        f"    gap between them {gap:.3f} um against metal4's "
+        f"{sky130.METAL4_SPACING:.3f} spacing rule"
+    )
+    print(
+        f"    each stops {power_stripes.INSET:.3f} um from the die edge, "
+        f"inside the platform's {tt.POWER_STRIPE_INSET_MAX:.3f} um bound"
+    )
+    print("    drawn, not delivered: nothing is connected to them yet")
 
     OUT.mkdir(parents=True, exist_ok=True)
     path = OUT / "sar_tile_draft.gds"

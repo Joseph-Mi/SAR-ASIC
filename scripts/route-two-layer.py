@@ -32,6 +32,7 @@ sys.path[:0] = [str(ROOT / p) for p in ("tech", "reference", "model", "sim", "la
 
 import crossing_nets  # noqa: E402
 import floorplan  # noqa: E402
+import power_stripes  # noqa: E402
 import sky130  # noqa: E402
 import stripe_lanes  # noqa: E402
 import template  # noqa: E402
@@ -242,6 +243,7 @@ PLACE[crossing_nets.MACRO] = (0.0, MACRO_Y)
 # not a block's -- so their pseudo-block sits at the origin and `PLACE` adds
 # nothing. Same shape as the macro above, for the same reason.
 PLACE[crossing_nets.PADS] = (0.0, 0.0)
+PLACE[power_stripes.STRIPES] = (0.0, 0.0)
 
 
 #: The block whose plates are the converter's weighting elements, and the
@@ -402,7 +404,7 @@ def dbox(dbu, x0, y0, x1, y1):
     )
 
 
-def rasterise(layout, nx, ny, own=None):
+def rasterise(layout, nx, ny, own=None, net=None):
     dbu = layout.dbu
     tops = [c for c in layout.top_cells() if c.name != "inter_block_routes"]
     assert len(tops) == 1, [c.name for c in tops]
@@ -655,7 +657,7 @@ def rasterise(layout, nx, ny, own=None):
             maps.append(blocked)
         out.append(maps[0])
         via_out.append(maps[1])
-    _bar_the_supply_lane(out, via_out, nx, ny)
+    _bar_the_supply_lane(out, via_out, nx, ny, net)
     return out, via_out
 
 
@@ -665,7 +667,7 @@ def rasterise(layout, nx, ny, own=None):
 LANE_MARGIN = 0.245
 
 
-def _bar_the_supply_lane(out, via_out, nx, ny):
+def _bar_the_supply_lane(out, via_out, nx, ny, net=None):
     """Make the platform's met4 supply lane an obstacle, on every map.
 
     The platform paints two met4 stripes through the strip at
@@ -700,6 +702,69 @@ def _bar_the_supply_lane(out, via_out, nx, ny):
         for ay in range(ny):
             out[al][ay * nx + ax] = 1
             via_out[al][ay * nx + ax] = 1
+    _free_a_supply_its_own_stripe(out, via_out, nx, ny, net)
+
+
+def _stripe_windows() -> dict:
+    """Where each supply may land on its own stripe, keyed by analog net.
+
+    One call site for the rectangle, used three times over: the terminal the
+    router is given, the cells the lane ban gives back, and the shapes a
+    route may stand on. The three disagreeing is exactly how a net gets a
+    terminal it is not allowed to reach.
+    """
+    _width, strip_top = template.analog_strip()
+    _die_w, die_h = template.die_area()
+    return power_stripes.landing(die_h, strip_top)
+
+
+def _stripe_shapes():
+    """What a route may land on at a stripe: its landing window.
+
+    THE RECTANGLE AND NOT THE POINT, for the reason `pad_shapes` records --
+    `terminals()` turns a port's shapes into grid cells and a point produces
+    none, so a port without shapes fails with "no free metal near a port".
+    """
+    windows = _stripe_windows()
+
+    def shapes(port):
+        found = windows.get(port.terminal)
+        return {} if found is None else {power_stripes.LAYER: [found]}
+
+    return shapes
+
+
+def _free_a_supply_its_own_stripe(out, via_out, nx, ny, net):
+    """Give `vdd` and `vss` back the one stripe each is supposed to reach.
+
+    **The ban above, applied to a supply, seals that supply away from its own
+    pin.** It exists so a signal cannot merge with a stripe, and a supply
+    merging with its own stripe is the connection the tile is for -- so
+    without this the two nets that must land in the lane are the two that
+    cannot. Which is the same mistake, in the same file, as DD-13 applied to
+    the top plate: a rule protecting a net from everything else, turned on
+    the net it protects.
+
+    The waiver is that net's own landing window and nothing wider. Freeing
+    the whole lane would let `vdd` run metal4 up it alongside `VGND`'s
+    stripe, where a short is one spacing violation away and reads clean; and
+    freeing the window above the analog strip would let a via3 land on the
+    part of the stripe that crosses the hardened macro. `power_stripes.
+    landing` is the rectangle and is the same one the port is built from, so
+    the terminal a route is given and the cells it is allowed to use cannot
+    disagree.
+    """
+    if net is None:
+        return
+    window = _stripe_windows().get(net)
+    if window is None:
+        return
+    x0, y0, x1, y1 = window
+    al = LAYER_INDEX[power_stripes.LAYER]
+    for ax in range(max(0, int(math.ceil(x0 / STEP))), min(nx, int(math.floor(x1 / STEP)))):
+        for ay in range(max(0, int(math.ceil(y0 / STEP))), min(ny, int(math.floor(y1 / STEP)))):
+            out[al][ay * nx + ax] = 0
+            via_out[al][ay * nx + ax] = 0
 
 
 def _terminal_runs(paths, px, py, layers, reach=6.0):
@@ -1163,12 +1228,44 @@ def main():
     if MACRO_GDS is not None:
         for port in crossing_nets.macro_ports(MACRO_GDS):
             by_net.setdefault(port.net, []).append(port)
+        # And its power straps, which are a closed island otherwise: the
+        # macro was hardened standalone, so nothing ties its grid to the
+        # tile's supplies. See `macro_supply_ports`.
+        for port in crossing_nets.macro_supply_ports(MACRO_GDS):
+            by_net.setdefault(port.net, []).append(port)
 
     # The tile's own analog pads, read from the vendored DEF. Without these
     # `vin` has one endpoint and is skipped, which is why the routed tile
     # carried no `vin` net at all while reporting 47 of 47 drawn.
     for port in crossing_nets.pad_ports():
         by_net.setdefault(port.net, []).append(port)
+
+    # The tile's own supply stripes. `vdd` and `vss` were already routed and
+    # already read whole, so these are a THIRD terminal on a net that had
+    # two -- which is the point: whole among the analog blocks and connected
+    # to nothing outside them is what the tile measured before this.
+    #
+    # Why the router and not a drawn spur: the nearest metal4 on those nets
+    # sits 41.725 um and 62.935 um east of where it has to get to, behind 56
+    # metal4 routes that all stop dead at the lane's edge. Drawing that by
+    # hand is a collision search, which is what the router already is -- and
+    # DD-20 exists because three hand-drawn repairs shorted ten bit lines to
+    # a trunk while reading COUNT 0 on five decks.
+    for net, window in sorted(_stripe_windows().items()):
+        x0, y0, x1, y1 = window
+        by_net.setdefault(net, []).append(
+            crossing_nets.Port(
+                block=power_stripes.STRIPES,
+                terminal=net,
+                net=net,
+                layer=power_stripes.LAYER,
+                x=(x0 + x1) / 2,
+                y=(y0 + y1) / 2,
+                size=(x1 - x0, y1 - y0),
+                to_face={},
+                escapes={},
+            )
+        )
 
     # One extraction per block, reused for every port in it. `net_shapes`
     # runs KLayout's netlist extractor, which is seconds a block, so doing
@@ -1184,6 +1281,7 @@ def main():
     if MACRO_GDS is not None:
         shaped[crossing_nets.MACRO] = crossing_nets.macro_shapes(MACRO_GDS)
     shaped[crossing_nets.PADS] = crossing_nets.pad_shapes()
+    shaped[power_stripes.STRIPES] = _stripe_shapes()
 
     def SHAPES(port):
         fn = shaped.get(port.block)
@@ -1647,7 +1745,7 @@ def main():
                             math.ceil((r[3] + oy) / STEP),
                         )
                     )
-        maps = rasterise(layout, nx, ny, {k: v.merged() for k, v in own_region.items()})
+        maps = rasterise(layout, nx, ny, {k: v.merged() for k, v in own_region.items()}, net=name)
         # DD-13 keeps OTHER nets off the array. It cannot keep the top
         # plate off the array: the plate's own met4 comb runs across it by
         # construction, so banning those cells for `top` blocked the very

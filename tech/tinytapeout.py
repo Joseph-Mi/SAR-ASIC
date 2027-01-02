@@ -22,11 +22,23 @@ from __future__ import annotations
 #:     name, and **no supply among the 51 `PINS`**. Both halves are read out
 #:     of the file by `template.special_nets()` and `template.pins()` rather
 #:     than trusted here, and asserted in `tech/tests/test_template.py`.
-#:   * the platform's own Magic script is what puts supplies on a submitted
-#:     layout. It reads the template for what its comment calls "the pin
+#:   * the platform's own Magic script is where the names on the drawn metal
+#:     come from. It reads the template for what its comment calls "the pin
 #:     positions", then paints met4 and labels it itself, from
 #:     `POWER_STRIPES { VDPWR 1um  VGND 4um }` with `VAPWR` on a commented
 #:     line for the 3.3 V templates.
+#:
+#:     **It is an init script, not a submission step, and reading it as the
+#:     latter was wrong.** The specification offers it as "a quick way to get
+#:     started" and then says a project saves "the resulting GDS file in the
+#:     gds folder, and the LEF file in the lef folder" -- so a designer runs
+#:     it once to draw and label the stripes and builds on them. Nothing at
+#:     submission could do this instead, because nothing at submission knows
+#:     where a project's own supplies are; and the LEF the shuttle reads is
+#:     the project's, written from those ports. The local reading of it is
+#:     corroborated by the line below it: a template declaring power with no
+#:     geometry is a template that expects the geometry from the project.
+#:     `layout/power_stripes.py` draws them and says what it costs.
 #:
 #: So `VPWR` never reaches a layout, and nothing downstream has to choose: the
 #: Verilog ports, the specification's pin list and the labels on the drawn

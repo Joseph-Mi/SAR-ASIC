@@ -454,6 +454,74 @@ def macro_ports(path: pathlib.Path) -> list[Port]:
     return found
 
 
+def macro_supply_ports(path: pathlib.Path) -> list[Port]:
+    """The macro's own power straps, as terminals on `vdd` and `vss`.
+
+    **Without these the digital half is not connected to anything.** The
+    macro was hardened standalone, so its power grid is a closed island:
+    four metal4 straps at x 21.96..23.56, 25.26..26.86, 175.56..177.16 and
+    178.86..180.46, each spanning the macro's whole height, tied together by
+    its own internal grid and tied to the rest of the tile by nothing. The
+    tile passed DRC, LVS, boundary, connectivity, quality and antenna in
+    that state, because no gate asked whether a supply reaches a pin.
+
+    Deliberately separate from `macro_ports` rather than folded into it.
+    That function validates what it found against `template.macro_pins`, the
+    committed record of the sixteen signals the macro was hardened to
+    publish, and supplies are not among them -- so folding these in would
+    either fail that check or require loosening it, and loosening the one
+    check that holds the macro to its template is a bad trade for saving a
+    function.
+
+    The rail names are `interface.MACRO_RAIL`, which is the sky130 standard
+    cells' vocabulary and not the platform's: the macro says `VPWR` where
+    the shuttle bonds `VDPWR`, and says `VGND` where the shuttle agrees. One
+    of the two pairs matching is exactly why that table is written out rather
+    than derived.
+
+    `macro_shapes` needs no change to serve these: it keys on the port's
+    terminal, finds that label, and returns the merged metal4 it sits on --
+    which for a strap is the strap. Its docstring's measured claim carries
+    over too, and was re-measured here: every strap runs down to y = 0 in the
+    macro's frame with **no metal4 at all in the 6 um below it**, so each is
+    reachable from the analog strip without entering the macro.
+    """
+    import klayout.db as db
+
+    import interface
+
+    layout = db.Layout()
+    layout.read(str(path))
+    top = layout.top_cell()
+    wanted = {rail: net for net, rail in interface.MACRO_RAIL.items()}
+    found = []
+    for shape in top.shapes(layout.layer(*METALS["met4"][1])).each():
+        if not shape.is_text() or shape.text.string not in wanted:
+            continue
+        label = shape.text.string
+        found.append(
+            Port(
+                block=MACRO,
+                terminal=label,
+                net=wanted[label],
+                layer="met4",
+                x=shape.text.x * layout.dbu,
+                y=shape.text.y * layout.dbu,
+                size=(0.0, 0.0),
+                to_face={},
+                escapes={},
+            )
+        )
+    missing = set(wanted) - {port.terminal for port in found}
+    if missing:
+        raise KeyError(
+            f"{path} carries no metal4 label for {sorted(missing)}: the digital "
+            "half's power grid has no terminal and a route to it would have "
+            "nothing to land on"
+        )
+    return found
+
+
 #: The tile's own analog pads, as a party a route can land on. A block name
 #: rather than a block: `PLACE` offsets every port by its block's origin, and
 #: these are already in tile coordinates, so the router places it at (0, 0).
