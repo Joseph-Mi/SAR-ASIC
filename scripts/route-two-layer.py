@@ -1228,6 +1228,11 @@ def main():
     if MACRO_GDS is not None:
         for port in crossing_nets.macro_ports(MACRO_GDS):
             by_net.setdefault(port.net, []).append(port)
+        # And its power straps, which are a closed island otherwise: the
+        # macro was hardened standalone, so nothing ties its grid to the
+        # tile's supplies. See `macro_supply_ports`.
+        for port in crossing_nets.macro_supply_ports(MACRO_GDS):
+            by_net.setdefault(port.net, []).append(port)
 
     # The tile's own analog pads, read from the vendored DEF. Without these
     # `vin` has one endpoint and is skipped, which is why the routed tile

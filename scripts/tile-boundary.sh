@@ -75,10 +75,21 @@ inst = next(i for i in top.each_inst() if i.cell.name == "sar_top")
 # largest target on the die.
 import template
 
-carries = {
-    port.terminal: port.net
-    for port in crossing_nets.macro_ports(template.macro_gds(pathlib.Path(".")))
-}
+_macro = template.macro_gds(pathlib.Path("."))
+carries = {port.terminal: port.net for port in crossing_nets.macro_ports(_macro)}
+# And the power straps. They are the same TILE nets as the analog half's
+# `vdd` and `vss` -- the macro just spells them the standard cells' way --
+# so once they are joined, leaving them out would report the connection the
+# tile exists to make as a weld. Which is what happened: the first routed
+# tile to reach them came back with two welds reading
+# `macro:VPWR = vdd` and `macro:VGND = vss`, each being the macro's rail on
+# the same node as every analog block's terminal.
+#
+# This is a RENAMING and not a waiver, and the distinction is the whole
+# point. A signal welded to a supply still collides with a name and is still
+# reported; it now reports as `b3 = vdd` rather than `b3 = macro:VGND`,
+# which is the same catch under the right name.
+carries.update({port.terminal: port.net for port in crossing_nets.macro_supply_ports(_macro)})
 
 labels = []
 for li in layout.layer_indexes():
@@ -96,11 +107,19 @@ macro_labels = len(labels)
 # label purpose and nowhere in `macro_ports`.
 if not macro_labels:
     raise SystemExit("no macro pin labels survived: every weld would read clean")
-rails = {n for _, _, _, n, _ in labels if n.startswith("macro:V")}
-if not rails:
+# The supplies are the largest target on the die and the easiest to lose,
+# so their labels are asserted to have survived the strip. Checked by the
+# net they now carry rather than by a `macro:` prefix: they are tile nets
+# since the straps were joined, and a check looking for the old spelling
+# would have quietly stopped checking anything the moment that changed.
+import interface
+
+rails = {n for _, _, _, n, _ in labels if n in set(interface.MACRO_RAIL)}
+if rails != set(interface.MACRO_RAIL):
     raise SystemExit(
-        "no macro supply label survived the strip -- a route welded to the "
-        "power grid would collide with nothing and this check would pass"
+        f"macro supply labels did not survive the strip: have {sorted(rails)}, "
+        f"want {sorted(interface.MACRO_RAIL)} -- a route welded to the power "
+        "grid would collide with nothing and this check would pass"
     )
 
 blocks = set(crossing_nets.INSTANCES)

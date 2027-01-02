@@ -215,3 +215,41 @@ def test_no_other_metal4_touches_a_stripe(drawn, boxes):
         )
         missing = (window - whole).area() * dbu * dbu
         assert missing < 1e-6, f"{net}'s stripe is {missing:.3f} um2 short of solid"
+
+
+# --- the three vocabularies ------------------------------------------------
+
+
+def test_the_platform_rail_table_agrees_with_the_platform():
+    """`interface.PLATFORM_RAIL` is read by `layout/` and the macro side is
+    read by `sim/`, and neither may import the other, so the table sits in
+    `reference` where both can see it. This is the check that the half
+    `tinytapeout` owns has not drifted from the half written out there.
+    """
+    import interface
+
+    assert interface.PLATFORM_RAIL["vdd"] == tt.SUPPLY
+    assert interface.PLATFORM_RAIL["vss"] == tt.GROUND
+    assert set(interface.PLATFORM_RAIL) == set(interface.MACRO_RAIL)
+
+
+def test_the_two_rails_do_not_collapse_onto_one_name():
+    """The failure this table exists to prevent: ground and supply landing on
+    one net. `VGND` is BOTH the platform's ground and the macro's, and
+    `VPWR`/`VDPWR` differ by one letter -- so the easy mistake is a mapping
+    that sends both analog nets to the same rail.
+    """
+    import interface
+
+    for table in (interface.PLATFORM_RAIL, interface.MACRO_RAIL):
+        assert len(set(table.values())) == len(table), f"{table} names one rail twice"
+
+
+def test_the_stripes_and_the_rail_table_name_the_same_supplies(boxes):
+    """`NETS` comes from `tinytapeout` and `ANALOG` from `interface`, so they
+    can disagree -- and a disagreement is a stripe with no net or a net with
+    no stripe, either of which drops a supply in silence. `geometry` raises
+    on it; this asserts the two as built.
+    """
+    assert set(power_stripes.ANALOG) == set(boxes)
+    assert set(power_stripes.ANALOG.values()) == {"vdd", "vss"}

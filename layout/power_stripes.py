@@ -56,6 +56,7 @@ every DRC deck calls that clean (DD-20).
 
 from __future__ import annotations
 
+import interface
 import sky130
 import stripe_lanes
 import tinytapeout as tt
@@ -82,19 +83,34 @@ LAYER = tt.POWER_STRIPE_LAYER
 #: labels its own straps `VPWR` and `VGND`. Three vocabularies for two rails,
 #: and this is the half of the mapping this project owns.
 #:
-#: Stated here rather than inferred from the names, because two of the three
-#: pairs do not look alike and the third looks alike and is not: `VGND` and
-#: `vss` are the same rail spelled differently, while `VPWR` and `VDPWR`
-#: differ by one letter and are the standard cells' rail and the platform's
-#: pin respectively. A mapping by string similarity would get supply right by
-#: luck and is one rename away from tying the analog half to ground.
-ANALOG = {NETS[0]: "vdd", NETS[1]: "vss"}
+#: Read from `interface.PLATFORM_RAIL` and inverted, rather than written out
+#: again: the tile holds all three vocabularies at once and `reference` is the
+#: one layer both `layout` and `sim` are allowed to read, so that is where the
+#: table lives. `NETS` below is asserted against it, so a stripe order and a
+#: rail mapping that disagree fail rather than drawing a supply onto ground.
+ANALOG = {platform: net for net, platform in interface.PLATFORM_RAIL.items()}
 
 #: How far a landing window stays inside the stripe's ends. A route reaching
 #: a stripe puts a via3 on it, and a via3 at the very end of a stripe has its
 #: metal4 enclosure running off the end -- so the window a router is offered
 #: is the stripe shortened by more than that enclosure needs.
 LANDING_MARGIN = 1.0
+
+
+def _checked() -> dict:
+    """`ANALOG`, after checking it names exactly the stripes `NETS` draws.
+
+    The two are derived from different files -- `NETS` from `tinytapeout`'s
+    platform names, `ANALOG` from `interface`'s rail table -- so they CAN
+    disagree, and a disagreement is a stripe with no net or a net with no
+    stripe. Either one silently drops a supply.
+    """
+    if set(ANALOG) != set(NETS):
+        raise ValueError(
+            f"the stripes draw {sorted(NETS)} and the rail table names "
+            f"{sorted(ANALOG)}: one supply would go undrawn or unconnected"
+        )
+    return ANALOG
 
 
 def landing(die_height: float, strip_top: float) -> dict[str, tuple[float, float, float, float]]:
@@ -115,7 +131,7 @@ def landing(die_height: float, strip_top: float) -> dict[str, tuple[float, float
         low = y0 + LANDING_MARGIN
         if top <= low:
             raise ValueError(f"{supply}'s stripe leaves no landing window below y {strip_top:.3f}")
-        out[ANALOG[supply]] = (x0, low, x1, top)
+        out[_checked()[supply]] = (x0, low, x1, top)
     return out
 
 
