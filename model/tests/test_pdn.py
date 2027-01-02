@@ -9,6 +9,8 @@ as permission to draw 1.2 um, it is a melted stripe.
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pytest
 
@@ -245,3 +247,147 @@ def test_the_floorplan_document_states_the_widths_the_laws_give():
         ), f"{what} is {value:.4f} and no figure in the document rounds to it"
 
     assert f"{limit} mA per micrometre" in text
+
+
+# --- via arrays ------------------------------------------------------------
+
+VIA_OHM = 8.0  # sky130 via3 at the high-resistance corner, LEF and Magic agree
+#: met3/met4 at the same corner. NOT `SHEET` above, which is a unit sheet the
+#: feed-factor tests use to make `I*R` equal 1 -- a via ladder's lambda is a
+#: ratio of real resistances and a unit sheet makes it 2 rungs instead of 8.4.
+VIA_SHEET = 0.056
+CUTS = 7  # what fits across a 2.940 um stripe
+VIA_PITCH = 0.4
+
+
+def _rung_and_rail(cuts: int = CUTS, pitch: float = VIA_PITCH, sheet: float = VIA_SHEET):
+    """One row of cuts as a rung, and one row-pitch of metal as a rail."""
+    return VIA_OHM / cuts, sheet * pitch / (cuts * pitch)
+
+
+def _nodal(rungs: int, rung_ohm: float, rail_ohm: float, feed: str):
+    """Per-rung current fraction, solved as a circuit rather than integrated.
+
+    A test model for the same reason `_ladder` is one: `via_crowding` is the
+    continuum limit of this, and a `coth` that is inverted or off by a factor
+    of two reads perfectly well. Nodes 0..n-1 are the upper rail, n..2n-1 the
+    lower; current enters upper 0 and leaves lower 0 or lower n-1.
+    """
+    n = rungs
+    size = 2 * n
+    g = np.zeros((size, size))
+
+    def join(a: int, b: int, r: float) -> None:
+        y = 1.0 / r
+        g[a, a] += y
+        g[b, b] += y
+        g[a, b] -= y
+        g[b, a] -= y
+
+    for k in range(n - 1):
+        join(k, k + 1, rail_ohm)
+        join(n + k, n + k + 1, rail_ohm)
+    for k in range(n):
+        join(k, n + k, rung_ohm)
+    inject = np.zeros(size)
+    inject[0] = 1.0
+    sink = n if feed == "same" else size - 1
+    inject[sink] -= 1.0
+    keep = [i for i in range(size) if i != sink]
+    v = np.zeros(size)
+    v[keep] = np.linalg.solve(g[np.ix_(keep, keep)], inject[keep])
+    return np.array([(v[k] - v[n + k]) / rung_ohm for k in range(n)])
+
+
+@pytest.mark.parametrize("feed", ["same", "opposite"])
+@pytest.mark.parametrize("rungs", [2, 4, 6, 8, 12, 20])
+def test_via_crowding_bounds_a_solved_ladder(feed, rungs):
+    """The closed form must be conservative, and not by a silly margin.
+
+    Conservative because a continuum collects each rung's current at a point
+    where a real rung collects it over its own width. If this ever comes out
+    BELOW the solve, the array is undersized and every gate still passes.
+    """
+    rung, rail = _rung_and_rail()
+    share = _nodal(rungs, rung, rail, feed)
+    solved = float(share.max() / share.mean())
+    closed = pdn.via_crowding(rungs, pdn.via_ladder_length(rung, rail), feed)
+    assert closed >= solved - 1e-9, f"{closed} under-reports the solved {solved}"
+    assert closed <= solved * 1.25, f"{closed} is far above the solved {solved}"
+
+
+def test_a_short_array_shares_its_current():
+    """`u * coth(u)` is 1 in the limit, which is what makes the term safe to
+    ignore on a small array -- and the reason it cannot be ignored here is
+    that this one is not small against its own lambda."""
+    rung, rail = _rung_and_rail()
+    lam = pdn.via_ladder_length(rung, rail)
+    assert pdn.via_crowding(1, lam) == pytest.approx(1.0, abs=0.01)
+    assert pdn.via_crowding(2, lam) == pytest.approx(1.0, abs=0.02)
+    assert pdn.via_crowding(20, lam) > 1.3
+
+
+def test_lambda_does_not_move_with_the_pitch_or_the_width():
+    """The cancellation the docstring claims, asserted rather than described:
+    widening a row divides the rung and the rail by the same factor, so only
+    the via's own resistance and the sheet decide how long an array may be.
+    """
+    base = pdn.via_ladder_length(*_rung_and_rail())
+    for cuts in (1, 3, 7, 20):
+        for pitch in (0.3, 0.4, 1.0):
+            assert pdn.via_ladder_length(*_rung_and_rail(cuts=cuts, pitch=pitch)) == pytest.approx(
+                base, rel=1e-12
+            )
+    assert base == pytest.approx(math.sqrt(VIA_OHM / (2 * VIA_SHEET)), rel=1e-12)
+
+
+def test_the_uniform_count_is_not_enough_for_this_stripe():
+    """The finding this exists for. `vias_for_current` divides, which assumes
+    every cut carries the mean -- and at 6 rows of 7 the worst cut carries
+    0.53 mA against a 0.48 limit. The array has to be longer than the
+    division says, which is the opposite of the usual rounding direction.
+    """
+    rung, rail = _rung_and_rail()
+    uniform = pdn.vias_for_current(20e-3, 0.48)
+    assert uniform == 42
+    rungs, crowd = pdn.via_array_for_current(20e-3, 0.48, CUTS, rung, rail, "same")
+    assert rungs * CUTS > uniform, "crowding has to cost cuts or it is not modelled"
+    assert rungs == 8 and crowd == pytest.approx(1.2822, abs=5e-4)
+    assert 20e-3 * 1e3 * crowd / (rungs * CUTS) <= 0.48
+
+
+def test_crossing_the_array_needs_fewer_cuts_than_turning_back():
+    """Each half of a crossed array is its own ladder, so `u` halves -- the
+    same saving `FEED` records for a centre-fed stripe."""
+    rung, rail = _rung_and_rail()
+    same, _ = pdn.via_array_for_current(20e-3, 0.48, CUTS, rung, rail, "same")
+    opposite, _ = pdn.via_array_for_current(20e-3, 0.48, CUTS, rung, rail, "opposite")
+    assert opposite < same
+
+
+def test_a_narrow_array_cannot_be_made_long_enough():
+    """Past lambda the cuts stop helping, so the answer is a wider array and
+    the model says so rather than returning a number that does not work."""
+    rung, rail = _rung_and_rail(cuts=1)
+    with pytest.raises(ValueError, match="widen the array or add a tap"):
+        pdn.via_array_for_current(20e-3, 0.48, 1, rung, rail, "same", max_rungs=200)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        (pdn.via_ladder_length, (0.0, 1.0)),
+        (pdn.via_ladder_length, (1.0, 0.0)),
+        (pdn.via_crowding, (0, 8.0)),
+        (pdn.via_crowding, (4, 0.0)),
+    ],
+)
+def test_a_degenerate_array_is_refused(call):
+    fn, args = call
+    with pytest.raises((ValueError, KeyError)):
+        fn(*args)
+
+
+def test_an_unknown_via_feed_is_refused():
+    with pytest.raises(KeyError):
+        pdn.via_crowding(4, 8.0, "sideways")

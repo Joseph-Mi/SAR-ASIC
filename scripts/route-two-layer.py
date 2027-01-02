@@ -702,24 +702,37 @@ def _bar_the_supply_lane(out, via_out, nx, ny, net=None):
         for ay in range(ny):
             out[al][ay * nx + ax] = 1
             via_out[al][ay * nx + ax] = 1
-    _free_a_supply_its_own_stripe(out, via_out, nx, ny, net)
 
 
 def _stripe_windows() -> dict:
-    """Where each supply may land on its own stripe, keyed by analog net.
+    """Where each supply joins its stripe: the via farm's metal3 pad.
 
-    One call site for the rectangle, used three times over: the terminal the
-    router is given, the cells the lane ban gives back, and the shapes a
-    route may stand on. The three disagreeing is exactly how a net gets a
-    terminal it is not allowed to reach.
+    **Metal3 and not the metal4 stripe, which is what lets the lane ban stand
+    unqualified.** A route landing on the stripe's metal4 brings the current
+    down through whatever single via3 the router places there, and one cut is
+    41.7x over its limit under a stripe sized for 20 mA. So the farm is drawn
+    with the stripe (`power_stripes.draw_feet`), its 56 cuts are the only path
+    between the two layers, and what the router is asked for is a route to the
+    metal3 beneath them -- which puts the farm in the current's way by
+    construction rather than by hoping the router picked the same spot.
+
+    One call site for the rectangle, used twice over: the terminal the router
+    is given and the shapes a route may stand on. The two disagreeing is
+    exactly how a net gets a terminal it is not allowed to reach.
     """
-    _width, strip_top = template.analog_strip()
     _die_w, die_h = template.die_area()
-    return power_stripes.landing(die_h, strip_top)
+    feet = power_stripes.foot(die_h)
+    return {power_stripes.ANALOG[supply]: spec["pad"] for supply, spec in feet.items()}
+
+
+#: The layer a supply lands on. The stripe is metal4 and the farm's pad is
+#: metal3, and the whole point of the farm is that the route reaches the
+#: second rather than the first.
+STRIPE_LANDING_LAYER = "met3"
 
 
 def _stripe_shapes():
-    """What a route may land on at a stripe: its landing window.
+    """What a route may land on at a stripe: its via farm's metal3 pad.
 
     THE RECTANGLE AND NOT THE POINT, for the reason `pad_shapes` records --
     `terminals()` turns a port's shapes into grid cells and a point produces
@@ -729,42 +742,19 @@ def _stripe_shapes():
 
     def shapes(port):
         found = windows.get(port.terminal)
-        return {} if found is None else {power_stripes.LAYER: [found]}
+        return {} if found is None else {STRIPE_LANDING_LAYER: [found]}
 
     return shapes
 
 
-def _free_a_supply_its_own_stripe(out, via_out, nx, ny, net):
-    """Give `vdd` and `vss` back the one stripe each is supposed to reach.
-
-    **The ban above, applied to a supply, seals that supply away from its own
-    pin.** It exists so a signal cannot merge with a stripe, and a supply
-    merging with its own stripe is the connection the tile is for -- so
-    without this the two nets that must land in the lane are the two that
-    cannot. Which is the same mistake, in the same file, as DD-13 applied to
-    the top plate: a rule protecting a net from everything else, turned on
-    the net it protects.
-
-    The waiver is that net's own landing window and nothing wider. Freeing
-    the whole lane would let `vdd` run metal4 up it alongside `VGND`'s
-    stripe, where a short is one spacing violation away and reads clean; and
-    freeing the window above the analog strip would let a via3 land on the
-    part of the stripe that crosses the hardened macro. `power_stripes.
-    landing` is the rectangle and is the same one the port is built from, so
-    the terminal a route is given and the cells it is allowed to use cannot
-    disagree.
-    """
-    if net is None:
-        return
-    window = _stripe_windows().get(net)
-    if window is None:
-        return
-    x0, y0, x1, y1 = window
-    al = LAYER_INDEX[power_stripes.LAYER]
-    for ax in range(max(0, int(math.ceil(x0 / STEP))), min(nx, int(math.floor(x1 / STEP)))):
-        for ay in range(max(0, int(math.ceil(y0 / STEP))), min(ny, int(math.floor(y1 / STEP)))):
-            out[al][ay * nx + ax] = 0
-            via_out[al][ay * nx + ax] = 0
+# `_free_a_supply_its_own_stripe` used to live here, and what replaced it is
+# better than a fix. The metal4 ban over the lane, applied to a supply, sealed
+# that supply away from its own pin -- the same mistake as DD-13 applied to the
+# top plate, a rule protecting a net from everything else turned on the net it
+# protects -- and the answer was a per-net waiver of the net's own landing
+# window. Now that a supply lands on the via farm's metal3 pad instead, it does
+# not want metal4 in the lane at all, so the ban needs no exception and the two
+# nets that must reach into the lane do it on a layer nothing is painted on.
 
 
 def _terminal_runs(paths, px, py, layers, reach=6.0):
@@ -1258,7 +1248,7 @@ def main():
                 block=power_stripes.STRIPES,
                 terminal=net,
                 net=net,
-                layer=power_stripes.LAYER,
+                layer=STRIPE_LANDING_LAYER,
                 x=(x0 + x1) / 2,
                 y=(y0 + y1) / 2,
                 size=(x1 - x0, y1 - y0),

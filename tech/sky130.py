@@ -93,6 +93,10 @@ _LEF_LAYER = re.compile(r"^LAYER\s+(\S+)\s*$(.*?)^END\s+\1\s*$", re.M | re.S)
 _LEF_RPERSQ = re.compile(r"RESISTANCE\s+RPERSQ\s+([\d.]+)\s*;")
 _LEF_DC = re.compile(r"DCCURRENTDENSITY\s+AVERAGE\s+([\d.]+)\s*;")
 _LEF_RMS = re.compile(r"ACCURRENTDENSITY\s+RMS\s+([\d.]+)\s*;")
+#: A cut states its resistance outright, where a metal states it per square.
+#: The digits immediately after the keyword are what tell the two apart, so
+#: this cannot match `RESISTANCE RPERSQ 0.056 ;` and a test says so.
+_LEF_VIA_R = re.compile(r"RESISTANCE\s+([\d.]+)\s*;")
 
 
 @dataclass(frozen=True)
@@ -109,6 +113,10 @@ class Conductor:
     ohm_per_square: float | None
     dc: float | None
     rms: float | None
+    #: Ohms through ONE cut, for a via. A metal layer leaves it None and
+    #: states `ohm_per_square` instead; the two never both appear, because
+    #: the keyword is the same and only the digits after it differ.
+    via_ohm: float | None = None
 
 
 def conductors(corner: str = _TECH_LEF_CORNER) -> dict[str, Conductor]:
@@ -121,13 +129,15 @@ def conductors(corner: str = _TECH_LEF_CORNER) -> dict[str, Conductor]:
         ohm = _LEF_RPERSQ.search(body)
         dc = _LEF_DC.search(body)
         rms = _LEF_RMS.search(body)
-        if not (ohm or dc or rms):
+        cut = None if ohm else _LEF_VIA_R.search(body)
+        if not (ohm or dc or rms or cut):
             continue
         found[layer] = Conductor(
             layer=layer,
             ohm_per_square=float(ohm.group(1)) if ohm else None,
             dc=float(dc.group(1)) if dc else None,
             rms=float(rms.group(1)) if rms else None,
+            via_ohm=float(cut.group(1)) if cut else None,
         )
     if not found:
         raise ValueError(
@@ -177,6 +187,25 @@ def via_current_limit(via: str) -> float:
     value = conductor(via).dc
     if value is None:
         raise ValueError(f"{via} states no DC current density")
+    return value
+
+
+def via_resistance(via: str) -> float:
+    """Ohms through one cut of a via, as the technology LEF states it.
+
+    The companion to `via_current_limit`: that one says how much current a
+    cut may carry before electromigration ends it, this one how much voltage
+    it costs. A single cut under a wide stripe fails both at once and the
+    second is the one with no margin at all -- 8 ohms at 20 mA is 160 mV,
+    which is over this project's whole `V_PDN_DROP` budget in one cut.
+
+    Corroborated rather than trusted: Magic's technology file states the same
+    quantity in milliohms per contact, and `tech/tests/test_pdn_rules.py`
+    holds the two together, the way met4's sheet resistance is held.
+    """
+    value = conductor(via).via_ohm
+    if value is None:
+        raise ValueError(f"{via} states no per-cut resistance")
     return value
 
 

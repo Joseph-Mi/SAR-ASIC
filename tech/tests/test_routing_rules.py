@@ -128,6 +128,44 @@ def test_every_corner_agrees_with_the_magic_technology_file():
 
 
 @needs_pdk
+def test_a_cut_states_its_resistance_outright_and_magic_agrees():
+    """A via's resistance is the same keyword as a metal's and a different
+    quantity, so the parser has to tell them apart by what follows it.
+
+    Corroborated the way met4's sheet is: Magic states contact resistance in
+    milliohms per cut and the LEF in ohms, nothing in either names the unit,
+    and the two agree across all THREE corners -- exactly here rather than
+    within a rounding, because the figures are whole milliohms. A regex that
+    matched the metal keyword too would read 0.056 as ohms a cut and size
+    every via farm 143 times too small.
+    """
+    magic = re.findall(r"contact\s+via3\s+([\d.]+)", sky130.drc_magic().read_text(errors="ignore"))
+    assert len(magic) == len(sky130.TECH_LEF_CORNERS), (
+        f"Magic states {len(magic)} via3 resistances and the LEF ships "
+        f"{len(sky130.TECH_LEF_CORNERS)} corners; the pairing is no longer sound"
+    )
+    for corner, milli in zip(sky130.TECH_LEF_CORNERS, magic, strict=True):
+        lef = sky130.via_resistance("via3") if corner == "max" else None
+        read = sky130.conductor("via3", corner).via_ohm
+        assert read * 1e3 == pytest.approx(float(milli), abs=0.5), (
+            f"via3 at {corner}: {read} ohm in the LEF and {milli} mohm in Magic"
+        )
+        if lef is not None:
+            assert lef == read, "`via_resistance` does not read the `max` corner"
+
+
+@needs_pdk
+def test_a_metal_has_no_per_cut_resistance_and_a_cut_no_sheet():
+    """The control for the regex above: the two quantities are spelled with
+    the same keyword, so the only thing proving they were told apart is that
+    neither layer claims the other's figure."""
+    assert sky130.conductor("met4").via_ohm is None
+    assert sky130.conductor("via3").ohm_per_square is None
+    with pytest.raises(ValueError, match="no per-cut resistance"):
+        sky130.via_resistance("met4")
+
+
+@needs_pdk
 def test_the_corners_are_ordered_so_that_max_is_the_most_resistive():
     """The sizing reads `max`, and that is only pessimistic if it is the
     largest. A mislabelled corner would size every stripe optimistically."""
