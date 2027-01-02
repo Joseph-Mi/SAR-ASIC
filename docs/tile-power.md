@@ -226,7 +226,7 @@ one legal polygon.
 | `make tile-boundary` | 0 opens, 0 welds, macro identity matches, 0 um2 foreign metal |
 | `make route-connected` / `route-quality` | both pass |
 | `make tile-density` | metal4 6.25% -> 7.87% against a 60% rule |
-| `make tile-antenna` | 2 known, none new, none worse |
+| `make tile-antenna` | 2 known, none new, none worse; both controls identical to six digits |
 | `tests/test_power_stripes.py` | 13 tests: extent, width, spacing, labels, the pin, the short check, the rail tables |
 | `tests/test_via_farm.py` | 10 tests: the sizing from the model, the worst cut, the IR, where a farm may sit, every cut drawn, the farm being the only path, the route reaching the pad |
 
