@@ -72,6 +72,53 @@ NETS = (tt.SUPPLY, tt.GROUND)
 INSET = tt.POWER_STRIPE_INSET_DRAWN
 
 
+#: The layer a stripe is on, by the name the router and the platform both
+#: use for it. One declaration: `tinytapeout` states it because the
+#: specification does, and nothing here restates it as a GDS number.
+LAYER = tt.POWER_STRIPE_LAYER
+
+#: Which analog net each stripe carries. The analog half calls its supplies
+#: `vdd` and `vss`; the platform bonds `VDPWR` and `VGND`; the hardened macro
+#: labels its own straps `VPWR` and `VGND`. Three vocabularies for two rails,
+#: and this is the half of the mapping this project owns.
+#:
+#: Stated here rather than inferred from the names, because two of the three
+#: pairs do not look alike and the third looks alike and is not: `VGND` and
+#: `vss` are the same rail spelled differently, while `VPWR` and `VDPWR`
+#: differ by one letter and are the standard cells' rail and the platform's
+#: pin respectively. A mapping by string similarity would get supply right by
+#: luck and is one rename away from tying the analog half to ground.
+ANALOG = {NETS[0]: "vdd", NETS[1]: "vss"}
+
+#: How far a landing window stays inside the stripe's ends. A route reaching
+#: a stripe puts a via3 on it, and a via3 at the very end of a stripe has its
+#: metal4 enclosure running off the end -- so the window a router is offered
+#: is the stripe shortened by more than that enclosure needs.
+LANDING_MARGIN = 1.0
+
+
+def landing(die_height: float, strip_top: float) -> dict[str, tuple[float, float, float, float]]:
+    """The part of each stripe a route may land on, per analog net.
+
+    **Not the whole stripe, and the difference is the macro.** A stripe runs
+    the full die height, so two thirds of it lies over a hardened macro whose
+    internals this project does not own; a via3 dropped there would put metal3
+    in the middle of somebody else's placement. The window is therefore the
+    stripe below the analog strip's top, which is the half of the tile whose
+    geometry is ours.
+
+    Keyed by the ANALOG net name, because that is what the router asks by.
+    """
+    out = {}
+    for supply, (x0, y0, x1, y1) in geometry(die_height).items():
+        top = min(y1, strip_top) - LANDING_MARGIN
+        low = y0 + LANDING_MARGIN
+        if top <= low:
+            raise ValueError(f"{supply}'s stripe leaves no landing window below y {strip_top:.3f}")
+        out[ANALOG[supply]] = (x0, low, x1, top)
+    return out
+
+
 def geometry(die_height: float) -> dict[str, tuple[float, float, float, float]]:
     """Each supply's stripe as (x0, y0, x1, y1) in tile coordinates.
 
@@ -142,3 +189,18 @@ def draw(cell, die_height: float) -> dict[str, tuple[float, float, float, float]
             )
         )
     return boxes
+
+
+#: Name of the pseudo-block the tile router places these under, for
+#: `pad_ports`' reason: `PLACE` offsets a port by its block's origin and a
+#: stripe is already in tile coordinates, so the router puts it at (0, 0).
+#:
+#: The ports themselves are built in `scripts/route-two-layer.py` and not
+#: here, because `tests/test_layers.py` makes `layout` and `sim` siblings --
+#: neither may import the other -- and `Port` is `sim`'s. A script is in no
+#: layer, so it is the one place that may hold both. The first attempt put
+#: them in `crossing_nets` and the second put them here, and the layer gate
+#: refused each in turn, correctly: what they are is a join between a piece
+#: of this project's geometry and this project's netlist, which is what a
+#: script is for.
+STRIPES = "supply_stripes"

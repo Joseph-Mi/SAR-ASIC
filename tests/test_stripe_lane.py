@@ -300,8 +300,32 @@ def test_the_routes_keep_out_of_the_lane():
         "same trap ROUTES_ON_MET4 exists for one level up"
     )
     hit = region & window(LANE[0], LANE[1], dbu)
+
+    # A supply landing on its own stripe is inside the lane by construction,
+    # and is the connection the lane was opened for -- so the ban is on metal4
+    # in the lane that is NOT inside a stripe. Two via3 pads of 0.490 um sit
+    # there now, one per supply, and each lies wholly within its own stripe's
+    # rectangle: (193.480, 21.000) on VDPWR and (197.400, 12.880) on VGND.
+    #
+    # **What makes that safe is not this test, and saying so is the point.**
+    # Geometry cannot tell a pad carrying `vdd` inside the VDPWR stripe from
+    # one carrying `vdd` inside the VGND stripe, and the second is a dead
+    # chip. The authority on which is which is the tile's LVS: `vdd` and
+    # `vss` both read whole with 0 shorts over 234 nets, which they could not
+    # if a pad were on the wrong stripe. This test's job is the other half --
+    # that nothing ELSE is in the lane -- and the pair is the gate, which is
+    # DD-20's rule about never accepting one of the two.
+    import power_stripes
+    import template
+
+    _die_w, die_h = template.die_area()
+    inside = _db().Region()
+    for x0, y0, x1, y1 in power_stripes.geometry(die_h).values():
+        inside.insert(_db().Box(int(x0 / dbu), int(y0 / dbu), int(x1 / dbu), int(y1 / dbu)))
+    hit = hit - inside.merged()
     assert hit.is_empty(), (
-        f"the routes put {hit.count()} met4 shape(s) in the supply lane at "
+        f"the routes put {hit.count()} met4 shape(s) in the supply lane and "
+        f"outside every stripe, at "
         f"{[str(p.bbox().to_dtype(dbu)) for p in hit.each()][:4]}; a stripe "
         f"there would merge with them into one polygon and no deck would say so"
     )
