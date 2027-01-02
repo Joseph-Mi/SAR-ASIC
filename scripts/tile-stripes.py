@@ -1,10 +1,12 @@
 """Where a supply stripe can cross the analog strip, and what blocks it.
 
-The platform paints the supplies itself, from `magic_init_project.tcl` on
-`tt-support-tools`: vertical met4, `POWER_STRIPE_WIDTH_DRAWN` wide, running
+The supplies are vertical met4, `POWER_STRIPE_WIDTH_DRAWN` wide, running
 y = `POWER_STRIPE_INSET_DRAWN` to the same below the tile's top, at x
-positions **the project supplies**. So a lane is this project's to choose and
-the work is clearing one.
+positions **the project supplies** -- the shape `magic_init_project.tcl` draws
+when a designer runs it to start an analog project. The project draws them;
+this file used to say the platform painted them at submission, and
+`layout/power_stripes.py` has the correction. So a lane is this project's to
+choose and clearing one is the half of the work that comes first.
 
 A stripe painted over existing met4 does not fail DRC -- the two merge into a
 single legal polygon, which is a short between the supply and whatever that

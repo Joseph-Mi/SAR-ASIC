@@ -96,6 +96,7 @@ known-first-party = [
     "plots",
     "port_fan",
     "power",
+    "power_stripes",
     "probe",
     "protocol",
     "readout",

@@ -1,0 +1,144 @@
+"""The tile's own supply stripes: what the project must draw, not what it clears.
+
+`stripe_lanes` opens metal4-free corridors for these, and for a long time the
+record said the platform would paint something into them. It does not. The
+specification says "Power pins need to be vertical stripes on met4 layer" and
+that a project saves "the resulting GDS file in the gds folder, and the LEF
+file in the lef folder"; `magic_init_project.tcl` is offered as "a quick way
+to get started" -- an init script a designer runs once to draw and label the
+stripes, then builds on. Nothing runs at submission that could connect a
+painted stripe to a project's own supplies, because nothing at submission
+knows where they are.
+
+Three facts already measured here point the same way, which is why this is a
+correction rather than a guess: the analog templates declare `SPECIALNETS 2`
+with **no geometry** and no supply among their pins
+(`template.special_nets()`), the LEF the shuttle reads is the project's own,
+and the extent rule exists so the tiles above and below can join -- none of
+which works unless the geometry is ours.
+
+So the tile draws them, and what that costs is stated rather than assumed:
+
+  * **Where.** `stripe_lanes.STRIPE_X`, the corridor the DAC's lanes were cut
+    to open. One declaration, so moving a stripe moves the lane, the gate and
+    the drawn metal together.
+  * **Which net on which stripe.** The platform's script lists
+    `POWER_STRIPES { VDPWR 1um  VGND 4um }` -- supply first, ground second, by
+    ascending x -- and this follows that ordering. It is a convention and not
+    a rule, and it is worth following anyway: a reader comparing this tile
+    against the platform's example should not have to notice a swap.
+  * **How wide.** `stripe_lanes.STRIPE_WIDTH`, which is what this project's own
+    electromigration budget asks of metal4 (`model/pdn.width_for_current`) and
+    not the 1.2 um the process will etch. The platform's script draws 2.0, so
+    the drawn figure here is wider than both and the narrower two are the ones
+    a gate has to hold it against.
+  * **How far.** The script runs every stripe y = 5 um to 220.76 um on a tile
+    225.76 um tall, so 5 um clear at each end against a specification that
+    allows 10. This uses the same inset at both ends, derived from the die
+    rather than hard-coded, and the gate holds it to the specification's bound
+    rather than to the script's habit.
+
+**A stripe is a pin, and the pin is the whole stripe.** The specification says
+the metal "can be larger or have a different shape, but the area defined as a
+pin must comply with these constraints" -- so the declared pin cannot be the
+small square a signal port gets here, because a square complies with none of
+the extent rules. The pin rectangle and the drawn rectangle are the same
+rectangle, which is what `port make` does to the box the script has just
+painted.
+
+What this module does not do is connect anything. A stripe drawn and a stripe
+delivered are different claims, and this one is the first: the analog blocks'
+`vdd`/`vss` and the macro's `VPWR`/`VGND` straps are still separate islands
+after it runs. `tests/test_power_stripes.py` grades the geometry; connecting
+it is graded by extraction, because a short to a supply is merged metal and
+every DRC deck calls that clean (DD-20).
+"""
+
+from __future__ import annotations
+
+import sky130
+import stripe_lanes
+import tinytapeout as tt
+
+#: Net name per stripe, in the order `STRIPE_X` gives them. The platform's
+#: own example lists the supply at the lower x and ground above it.
+NETS = (tt.SUPPLY, tt.GROUND)
+
+#: How far a stripe stops short of the die's bottom and top edges. The figure
+#: the platform's script draws, which is half of what the specification
+#: allows -- so a stripe drawn here satisfies the rule with 5 um to spare at
+#: each end, and a reader who changes it has the bound to check against in
+#: `tt.POWER_STRIPE_INSET_MAX`.
+INSET = tt.POWER_STRIPE_INSET_DRAWN
+
+
+def geometry(die_height: float) -> dict[str, tuple[float, float, float, float]]:
+    """Each supply's stripe as (x0, y0, x1, y1) in tile coordinates.
+
+    Derived rather than tabulated: the x positions are the lane module's and
+    the y span is the die's, so neither can drift from what the rest of the
+    repository believes. Raises where the declaration itself is inconsistent,
+    because a stripe too narrow or a die too short is a wrong drawing and not
+    a wrong placement.
+    """
+    if len(NETS) != len(stripe_lanes.STRIPE_X):
+        raise ValueError(
+            f"{len(NETS)} supply name(s) against {len(stripe_lanes.STRIPE_X)} "
+            "stripe position(s): every stripe carries exactly one net"
+        )
+    if stripe_lanes.STRIPE_WIDTH < tt.POWER_STRIPE_WIDTH_MIN - 1e-9:
+        raise ValueError(
+            f"a stripe is {stripe_lanes.STRIPE_WIDTH:.3f} um wide against the "
+            f"platform's {tt.POWER_STRIPE_WIDTH_MIN:.3f} minimum"
+        )
+    if die_height <= 2 * INSET:
+        raise ValueError(f"a die {die_height:.3f} um tall has no room for a {INSET} um inset")
+    return {
+        net: (x, INSET, x + stripe_lanes.STRIPE_WIDTH, die_height - INSET)
+        for net, x in zip(NETS, stripe_lanes.STRIPE_X, strict=True)
+    }
+
+
+def spacing(die_height: float) -> float:
+    """The narrowest gap between two stripes, for the caller that has to
+    compare it against `METAL4_SPACING`. Reported rather than asserted here so
+    the number appears in the run that draws them."""
+    spans = sorted((x0, x1) for x0, _, x1, _ in geometry(die_height).values())
+    # Ragged on purpose: pairs of neighbours, so the last stripe has no
+    # successor and `strict` would raise on every call.
+    gaps = (b[0] - a[1] for a, b in zip(spans, spans[1:], strict=False))
+    return min(gaps, default=float("inf"))
+
+
+def draw(cell, die_height: float) -> dict[str, tuple[float, float, float, float]]:
+    """Paint every stripe into `cell`, each as metal, pin and one label.
+
+    The pin rectangle is the drawn rectangle: see the module docstring. The
+    label sits at the stripe's centre, which is a point inside the pin on
+    every stripe this can produce, so it cannot stand proud of the metal it
+    names -- the failure `dac_switch_route` guards for lanes narrower than a
+    pin square.
+    """
+    # Imported here and not at the top: `tests/test_layers.py` bars a layout
+    # module from importing the geometry package at module level, because a
+    # test module that reaches it then cannot skip on a runner without it.
+    import gdspy
+
+    boxes = geometry(die_height)
+    for net, (x0, y0, x1, y1) in sorted(boxes.items()):
+        rect = [(x0, y0), (x1, y1)]
+        cell.add(gdspy.Rectangle(*rect, layer=sky130.METAL4_GDS[0], datatype=sky130.METAL4_GDS[1]))
+        cell.add(
+            gdspy.Rectangle(
+                *rect, layer=sky130.METAL4_PIN_GDS[0], datatype=sky130.METAL4_PIN_GDS[1]
+            )
+        )
+        cell.add(
+            gdspy.Label(
+                net,
+                ((x0 + x1) / 2, (y0 + y1) / 2),
+                layer=sky130.METAL4_LABEL_GDS[0],
+                texttype=sky130.METAL4_LABEL_GDS[1],
+            )
+        )
+    return boxes
